@@ -1,0 +1,25 @@
+{
+  "name": "nonzero",
+  "version": "1.0.0",
+  "description": "A digital city",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jaxlo/nonzero.git"
+  },
+  "author": "Jackson Lohman",
+  "license": "GPL-3.0",
+  "bugs": {
+    "url": "https://github.com/jaxlo/nonzero/issues"
+  },
+  "homepage": "https://github.com/jaxlo/nonzero#readme",
+  "dependencies": {
+    "three": "^0.185.1",
+    "vite": "^8.1.4"
+  }
+}
