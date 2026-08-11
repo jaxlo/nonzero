@@ -1,12 +1,14 @@
 {
   "name": "nonzero",
   "version": "1.0.0",
+  "type": "module",
   "description": "A digital city",
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "dev": "vite",
-    "build": "vite build"
+    "dev": "concurrently \"npm run server\" \"vite\"",
+    "build": "vite build",
+    "server": "node src/server/index.js"
   },
   "repository": {
     "type": "git",
@@ -21,6 +23,10 @@
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.19.3",
     "three": "^0.185.1",
-    "vite": "^8.1.4"
+    "vite": "^8.1.4",
+    "ws": "^8.21.1"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.3"
   }
 }
