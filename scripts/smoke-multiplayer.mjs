@@ -51,6 +51,8 @@ function check(label, cond) {
 check('A and B have distinct ids', a.state.id !== b.state.id)
 check('A and B have distinct colors', a.state.color !== b.state.color)
 check('colors are valid hex', /^#[0-9a-f]{6}$/i.test(a.state.color) && /^#[0-9a-f]{6}$/i.test(b.state.color))
+check('welcome includes spawnX', typeof a.state.welcome.spawnX === 'number' && typeof b.state.welcome.spawnX === 'number')
+check('welcome includes spawnZ', typeof a.state.welcome.spawnZ === 'number' && typeof b.state.welcome.spawnZ === 'number')
 
 // Send forward input from client A repeatedly.
 function sendInput(client, forward) {
@@ -85,6 +87,10 @@ console.log(`[A] latest self pos =`, aPos)
 check('A received states', a.state.states.length > 0)
 check('A appears in state', !!aPos)
 check('A moved forward (z increased from spawn-ish)', aPos && aPos.z > 0.5)
+check('state includes velocity (vx,vy,vz)',
+  aPos && typeof aPos.vx === 'number' && typeof aPos.vy === 'number' && typeof aPos.vz === 'number')
+check('state includes tick',
+  a.state.states.some((s) => typeof s.tick === 'number'))
 
 // B should also see A in its state.
 const bSeesA = b.state.states.some((s) => s.players?.[a.state.id])

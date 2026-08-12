@@ -149,6 +149,21 @@ export function getCameraBasis(bodyQuaternion, pitch) {
 }
 
 /**
+ * Convenience: build the camera basis directly from a live yaw float + pitch.
+ * Delegates to getCameraBasis via orientationFromYawPitch, so there is still
+ * only one implementation of the camera-basis convention. Use this at render
+ * rate with the live yaw/pitch (not the body's tick-rate quaternion) so the
+ * camera updates smoothly every frame instead of stepping at tick rate.
+ *
+ * @param {number} yaw
+ * @param {number} pitch
+ * @returns {{ forward: THREE.Vector3, right: THREE.Vector3 }}
+ */
+export function getCameraBasisFromYaw(yaw, pitch) {
+  return getCameraBasis(orientationFromYawPitch(yaw, 0), pitch)
+}
+
+/**
  * Convenience: derive the full basis directly from a yaw / pitch pair. Builds
  * the quaternion via orientationFromYawPitch() and delegates to
  * getBasisFromQuaternion(), so there is still only one definition of

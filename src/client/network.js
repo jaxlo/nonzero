@@ -1,109 +1,60 @@
 // Client-side WebSocket transport.
 //
-// Connects to the authoritative server, dispatches incoming messages to
-// registered handlers (welcome / state / playerLeft), and exposes send() for
-// outgoing input. Uses the browser's built-in WebSocket — the `ws` package is
-// server-only.
+// Uses the browser's built-in WebSocket; the `ws` package is server-only.
 
 import { MSG } from '../shared/protocol.js'
 
-/**
- * Derive the WebSocket URL from the current page host, defaulting to the
- * configured dev server port. Works for `localhost` dev and any host the page
- * is served from.
- *
- * @param {number} port
- * @returns {string}
- */
+// Derive the WebSocket URL from the page origin.
+//   - Dev (http):  ws://hostname:port
+//   - Prod (https): wss://page-host (assumes reverse proxy; override with VITE_WS_URL)
+// An explicit URL can be supplied via the VITE_WS_URL env var.
 function defaultUrl(port) {
-  const host = typeof location !== 'undefined' ? location.hostname : 'localhost'
-  return `ws://${host}:${port}`
+  try {
+    const envUrl = import.meta.env && import.meta.env.VITE_WS_URL
+    if (envUrl) return envUrl
+  } catch { /* import.meta.env undefined in plain Node */ }
+
+  if (typeof location === 'undefined') return `ws://localhost:${port}`
+  if (location.protocol === 'https:') return `wss://${location.host}`
+  return `ws://${location.hostname}:${port}`
 }
 
-/**
- * Create the client network connection.
- *
- * @param {object} [opts]
- * @param {string} [opts.url]
- * @param {number} [opts.port]
- * @returns {{
- *   onWelcome: (cb: (msg: any) => void) => void,
- *   onState: (cb: (msg: any) => void) => void,
- *   onPlayerLeft: (cb: (msg: any) => void) => void,
- *   onDisconnect: (cb: () => void) => void,
- *   send: (msg: any) => void,
- *   isConnected: () => boolean,
- * }}
- */
 export function createNetwork({ url, port } = {}) {
   const wsUrl = url || defaultUrl(port || 8787)
   const ws = new WebSocket(wsUrl)
 
-  let welcomeCb = null
-  let stateCb = null
-  let playerLeftCb = null
-  let disconnectCb = null
-
-  ws.onopen = () => {
-    console.log(`[client] Connected to ${wsUrl}`)
+  const handlers = {
+    [MSG.WELCOME]: null, [MSG.STATE]: null,
+    [MSG.PLAYER_LEFT]: null, [MSG.PONG]: null,
   }
+
+  ws.onopen = () => console.log(`[client] Connected to ${wsUrl}`)
 
   ws.onmessage = (e) => {
     let msg
-    try {
-      msg = JSON.parse(e.data)
-    } catch {
-      console.warn('[client] Received malformed message, ignoring')
-      return
-    }
-    switch (msg.type) {
-      case MSG.WELCOME:
-        welcomeCb?.(msg)
-        break
-      case MSG.STATE:
-        stateCb?.(msg)
-        break
-      case MSG.PLAYER_LEFT:
-        playerLeftCb?.(msg)
-        break
-      default:
-        // Unknown message type — ignore.
-        break
-    }
+    try { msg = JSON.parse(e.data) } catch { return }
+    handlers[msg.type]?.(msg)
   }
 
   ws.onclose = () => {
     console.warn('[client] Disconnected from server')
-    disconnectCb?.()
+    handlers._disconnect?.()
   }
 
-  ws.onerror = (err) => {
-    console.error('[client] WebSocket error', err)
-  }
+  ws.onerror = () => console.error('[client] WebSocket error')
 
   return {
-    onWelcome(cb) {
-      welcomeCb = cb
-    },
-    onState(cb) {
-      stateCb = cb
-    },
-    onPlayerLeft(cb) {
-      playerLeftCb = cb
-    },
-    onDisconnect(cb) {
-      disconnectCb = cb
-    },
+    on(type, cb) { handlers[type] = cb },
+    onWelcome(cb) { handlers[MSG.WELCOME] = cb },
+    onState(cb) { handlers[MSG.STATE] = cb },
+    onPlayerLeft(cb) { handlers[MSG.PLAYER_LEFT] = cb },
+    onPong(cb) { handlers[MSG.PONG] = cb },
+    onDisconnect(cb) { handlers._disconnect = cb },
 
-    /** Send a message only while the socket is open. */
     send(msg) {
-      if (ws.readyState === 1) {
-        ws.send(JSON.stringify(msg))
-      }
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
     },
 
-    isConnected() {
-      return ws.readyState === 1
-    },
+    isConnected() { return ws.readyState === WebSocket.OPEN },
   }
 }

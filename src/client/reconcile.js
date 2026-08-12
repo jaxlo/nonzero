@@ -1,118 +1,98 @@
-// Client-side prediction reconciliation: "snap-to-server, no replay".
+// Client-side prediction reconciliation: clock-matched, tick-replayed.
 //
-// The client predicts the local player every tick for responsiveness and
-// records the predicted state (position + rotation) tagged with the client
-// clock time. When an authoritative server state arrives for tick T (stamped
-// with serverTime), we:
+// The client predicts every tick and records {tick, input, state, time}. When
+// a server state arrives:
+//   1. Convert serverTime to client time via the clock offset (captured before
+//      the clock is updated for this state, to avoid one-way-latency bias).
+//   2. Find the nearest predicted history entry (time-based, not tick-based —
+//      client/server tick counters are independent).
+//   3. If position agrees within tolerance, cull confirmed history and return.
+//   4. If diverged (or first state): snap position+velocity to authority, then
+//      replay buffered inputs to the present. Rotation is NOT snapped — the
+//      body's rotation is locked and the client's yaw is authoritative.
+//   5. Cull confirmed history.
 //
-//   1. Convert the state's instant to the client clock: target = serverTime + C
-//      (C = clock offset, see clock.js).
-//   2. Find the predicted history entry recorded at ~that same instant.
-//   3. Compare it to the server's authoritative state. If position/rotation
-//      diverge beyond threshold, SNAP the local body to the server state.
-//
-// Crucially we compare at the SAME instant (via the clock), not "server-now"
-// vs "client-now" — otherwise the 100ms-ish staleness of the server snapshot
-// would look like constant divergence and rubberband every packet. There is
-// no replay of buffered inputs here (that's a future task); after a snap the
-// prediction simply continues from the corrected state with the current
-// input.
+// The first state always snaps to correct the spawn-position discrepancy.
 
 import RAPIER from '@dimforge/rapier3d-compat'
-import { orientationFromYawPitch, yawFromQuaternion } from '../shared/orientation.js'
-import {
-  SNAP_POSITION_THRESHOLD,
-  SNAP_ROTATION_THRESHOLD,
-  PREDICTION_HISTORY_MAX,
-} from '../shared/constants.js'
+import { applyMovementInput } from '../shared/movement.js'
+import { SNAP_POSITION_THRESHOLD, PREDICTION_HISTORY_MAX, FIXED_DT } from '../shared/constants.js'
 
-function wrapAngle(a) {
-  return Math.atan2(Math.sin(a), Math.cos(a))
+function readState(body) {
+  const t = body.translation()
+  const v = body.linvel()
+  return { x: t.x, y: t.y, z: t.z, vx: v.x, vy: v.y, vz: v.z }
 }
 
-/**
- * @param {{ offset: () => number|null }} clock
- * @returns {{
- *   record: (body: RAPIER.RigidBody) => void,
- *   reconcile: (state: any, localPlayerId: string, body: RAPIER.RigidBody) => void,
- * }}
- */
-export function createReconciler(clock) {
-  // Predicted-state history: { t: clientNowSec, x, y, z, rotY }, newest last.
-  const history = []
+export function createReconciler({ world, body, clock }) {
+  const history = [] // { tick, input, state, time }, newest last
+  let lastServerTick = -1
+  let firstState = true
+  let corrected = false
+
+  function cullUpTo(index) {
+    if (index >= 0 && index < history.length) history.splice(0, index + 1)
+  }
 
   return {
-    record(body) {
-      const t = body.translation()
-      history.push({
-        t: performance.now() / 1000,
-        x: t.x,
-        y: t.y,
-        z: t.z,
-        rotY: yawFromQuaternion(body.rotation()),
-      })
-      // Cap the buffer to ~3s of history.
+    record(tick, input, b) {
+      history.push({ tick, input, state: readState(b), time: performance.now() / 1000 })
       if (history.length > PREDICTION_HISTORY_MAX) {
         history.splice(0, history.length - PREDICTION_HISTORY_MAX)
       }
     },
 
-    reconcile(state, localPlayerId, body) {
+    reconcile(state, localPlayerId, skew) {
       const me = state.players?.[localPlayerId]
       if (!me) return
 
-      const C = clock.offset()
-      if (C === null) return // no clock sync yet — can't compare at the same instant
+      const serverTick = state.tick
+      if (typeof serverTick !== 'number' || serverTick <= lastServerTick) return
 
-      // The client-clock time that corresponds to the server state's instant.
-      const target = state.serverTime + C
+      const C = skew !== undefined ? skew : clock.offset()
+      if (C === null) return
 
-      // Find the predicted history entry nearest to that instant. The array
-      // is sorted by t, so a linear scan for the minimum |t - target| is fine
-      // for a ~90-entry buffer.
-      let nearest = null
-      let nearestDelta = Infinity
-      for (const entry of history) {
-        const d = Math.abs(entry.t - target)
-        if (d < nearestDelta) {
-          nearestDelta = d
-          nearest = entry
+      // Find the history entry nearest to the server's instant in client time.
+      const targetTime = state.serverTime + C
+      let nearest = -1, nearestDelta = Infinity
+      for (let i = 0; i < history.length; i++) {
+        const d = Math.abs(history[i].time - targetTime)
+        if (d < nearestDelta) { nearestDelta = d; nearest = i }
+      }
+      if (nearest === -1 || nearestDelta > 2 * FIXED_DT) return
+
+      lastServerTick = serverTick
+      const predicted = history[nearest].state
+      const isFirst = firstState
+      firstState = false
+
+      if (!isFirst) {
+        const dx = me.x - predicted.x, dy = me.y - predicted.y, dz = me.z - predicted.z
+        if (Math.sqrt(dx * dx + dy * dy + dz * dz) <= SNAP_POSITION_THRESHOLD) {
+          cullUpTo(nearest)
+          return
         }
       }
-      if (!nearest) return
 
-      // Only compare if we actually have a history entry close to that
-      // instant (within ~2 ticks); otherwise the state is too old/new to
-      // meaningfully compare.
-      if (nearestDelta > 2 / 30) return
+      // Snap position + velocity to authority, then replay buffered inputs.
+      body.setTranslation(new RAPIER.Vector3(me.x, me.y, me.z), true)
+      body.setLinvel(new RAPIER.Vector3(me.vx, me.vy, me.vz), true)
 
-      const dx = me.x - nearest.x
-      const dy = me.y - nearest.y
-      const dz = me.z - nearest.z
-      const posDist = Math.sqrt(dx * dx + dy * dy + dz * dz)
-      const rotDelta = Math.abs(wrapAngle(me.rotY - nearest.rotY))
-
-      if (posDist <= SNAP_POSITION_THRESHOLD && rotDelta <= SNAP_ROTATION_THRESHOLD) {
-        // Agrees within tolerance — just cull the consumed history.
-        cullBefore(target)
-        return
+      history[nearest].state = readState(body)
+      for (let i = nearest + 1; i < history.length; i++) {
+        applyMovementInput(body, history[i].input)
+        world.step()
+        history[i].state = readState(body)
       }
 
-      // Diverged — snap the body to the authoritative state.
-      body.setTranslation(new RAPIER.Vector3(me.x, me.y, me.z), true)
-      const q = orientationFromYawPitch(me.rotY, 0)
-      body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true)
-
-      // After a snap, the future predicted history is stale (predicted from the
-      // pre-snap trajectory) — clear it and let fresh predictions refill.
-      history.length = 0
+      corrected = true
+      cullUpTo(nearest)
     },
-  }
 
-  /** Drop history entries older than (or equal to) a given client-clock time. */
-  function cullBefore(time) {
-    let i = 0
-    while (i < history.length && history[i].t < time) i++
-    if (i > 0) history.splice(0, i)
+    consumeCorrection() {
+      const c = corrected
+      corrected = false
+      return c
+    },
   }
 }

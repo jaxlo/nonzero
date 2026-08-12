@@ -1,14 +1,8 @@
 // Server-side fixed-timestep game loop.
 //
-// Each tick:
-//   1. Apply every player's latest input to their authoritative body (the
-//      shared applyMovementInput path, identical to the client's prediction).
-//   2. Step the authoritative Rapier world at the fixed dt.
-//   3. Every BROADCAST_EVERY_TICKS, snapshot all players and broadcast a
-//      state message at the lower broadcast rate (10Hz) to save bandwidth.
-//
-// The server has no render loop, but still uses the accumulator pattern so
-// world.step() is always called with the fixed FIXED_DT — never a variable dt.
+// Each tick: apply every player's latest input, step the authoritative Rapier
+// world, and broadcast state at the lower rate (10Hz). Uses the accumulator
+// pattern so world.step() is always called with FIXED_DT.
 
 import { FixedTimestepAccumulator } from '../shared/timestep.js'
 import { FIXED_DT, BROADCAST_EVERY_TICKS, BROADCAST_RATE_HZ } from '../shared/constants.js'
@@ -16,78 +10,53 @@ import { applyMovementInput } from '../shared/movement.js'
 import { yawFromQuaternion } from '../shared/orientation.js'
 import { buildStateMessage } from '../shared/protocol.js'
 
-/**
- * Run the server's fixed-timestep loop.
- *
- * @param {RAPIER.World} world
- * @param {ReturnType<import('./players.js').createPlayersRegistry>} players
- * @param {function(number): void} [onTick] — called after each physics step with the tick index
- */
+// Prevent spiral-of-death: clamp the per-frame delta and cap steps per iteration.
+const MAX_FRAME_DELTA = 0.1
+const MAX_STEPS_PER_FRAME = 5
+
 export function startServerLoop(world, players, onTick) {
   const acc = new FixedTimestepAccumulator()
   let lastTime = performance.now()
 
-  /**
-   * Snapshot every player into a state message and broadcast it. Called at
-   * the broadcast rate (every BROADCAST_EVERY_TICKS ticks).
-   */
   function broadcastState(tick) {
-    const serverTime = performance.now() / 1000
     const playersObj = {}
     for (const p of players.all()) {
       const t = p.body.translation()
+      const v = p.body.linvel()
       playersObj[p.id] = {
-        x: t.x,
-        y: t.y,
-        z: t.z,
+        x: t.x, y: t.y, z: t.z,
+        vx: v.x, vy: v.y, vz: v.z,
         rotY: yawFromQuaternion(p.body.rotation()),
         color: p.color,
       }
     }
-    const msg = JSON.stringify(buildStateMessage({ serverTime, tick, players: playersObj }))
+    const msg = JSON.stringify(buildStateMessage({
+      serverTime: performance.now() / 1000, tick, players: playersObj,
+    }))
     for (const p of players.all()) {
-      if (p.ws.readyState === 1) {
-        p.ws.send(msg)
-      }
+      if (p.ws.readyState === 1) p.ws.send(msg)
     }
   }
 
   function loop() {
     const now = performance.now()
-    const realDeltaSeconds = (now - lastTime) / 1000
+    acc.update(Math.min((now - lastTime) / 1000, MAX_FRAME_DELTA))
     lastTime = now
 
-    // Accumulate real elapsed time
-    acc.update(realDeltaSeconds)
-
-    // Step physics in fixed chunks
-    while (acc.shouldStep()) {
-      // 1. Apply each player's latest input to their authoritative body.
-      for (const p of players.all()) {
-        applyMovementInput(p.body, p.input)
-      }
-
-      // 2. Step the physics world with the fixed dt.
+    let steps = 0
+    while (acc.shouldStep() && steps < MAX_STEPS_PER_FRAME) {
+      for (const p of players.all()) applyMovementInput(p.body, p.input)
       world.step()
 
       const tick = acc.tick
-
-      // 3. Broadcast at the lower rate.
-      if (tick % BROADCAST_EVERY_TICKS === 0) {
-        broadcastState(tick)
-      }
+      if (tick % BROADCAST_EVERY_TICKS === 0) broadcastState(tick)
 
       acc.consume()
-
-      if (onTick) {
-        onTick(tick)
-      }
+      if (onTick) onTick(tick)
+      steps++
     }
 
-    // Sleep until approximately 1ms before the next tick is due; the
-    // accumulator handles any drift / catch-up.
-    const timeUntilNextTick = FIXED_DT - acc.accumulator
-    const sleepMs = Math.max(0, timeUntilNextTick * 1000 - 1)
+    const sleepMs = Math.max(0, (FIXED_DT - acc.accumulator) * 1000 - 1)
     setTimeout(loop, sleepMs)
   }
 

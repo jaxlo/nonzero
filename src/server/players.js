@@ -56,6 +56,7 @@ export function createPlayersRegistry(world) {
         id,
         body,
         color,
+        spawn,
         ws,
         // The last received input; re-applied every tick until a new one
         // arrives (so holding W keeps moving forward between input packets).

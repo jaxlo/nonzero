@@ -27,11 +27,13 @@ export const INPUT_SEND_EVERY_TICKS = Math.round(TICK_RATE_HZ / INPUT_SEND_RATE_
 // At 10Hz broadcasts (100ms apart) 150ms keeps ~1.5 snapshots of cushion.
 export const INTERPOLATION_DELAY = 0.15
 
-// --- Prediction reconciliation (snap-to-server, no replay) ---
-// When a server state arrives, the local predicted state at the same instant
-// is compared; if position/rotation diverge beyond these thresholds the local
-// body is snapped to the server's authoritative state. Small drift is ignored
-// to avoid jitter, large errors are corrected.
+// --- Prediction reconciliation (tick-based replay) ---
+// When a server state arrives for tick T, the predicted state at T is
+// compared to the server's authoritative state; if position/rotation diverge
+// beyond these thresholds the local body is snapped to authority at T and
+// the buffered inputs T+1..now are replayed (re-stepped) to reconstruct the
+// present. Small drift is ignored to avoid jitter; large errors are corrected
+// through the input history so there is no backward teleport.
 export const SNAP_POSITION_THRESHOLD = 0.05 // meters
 export const SNAP_ROTATION_THRESHOLD = 0.1 // radians
 

@@ -22,7 +22,7 @@
   },
   "homepage": "https://github.com/jaxlo/nonzero#readme",
   "dependencies": {
-    "@dimforge/rapier3d-compat": "^0.19.3",
+    "@dimforge/rapier3d-compat": "^0.20.0",
     "three": "^0.185.1",
     "vite": "^8.1.4",
     "ws": "^8.21.3"

@@ -1,9 +1,8 @@
-// Client entry point — wires together rendering, input, physics, the
-// network connection, prediction/reconciliation, and the fixed-timestep loop.
+// Client entry point — wires rendering, input, physics, networking,
+// prediction/reconciliation, and the fixed-timestep loop.
 //
-// Local player: predicted locally for responsiveness, snapped to the server's
-// authoritative state when it disagrees (no replay yet).
-// Remote players: rendered as interpolated wireframe capsules.
+// Local player: predicted locally for responsiveness, reconciled to server
+// authority via tick-based replay. Remote players: interpolated wireframes.
 
 import { initClientPhysics } from './physics.js'
 import { createRenderer, createFloor, createFpsCounter, updateFpsCounter } from './renderer.js'
@@ -13,89 +12,74 @@ import { createNetwork } from './network.js'
 import { createClock } from './clock.js'
 import { createReconciler } from './reconcile.js'
 import { createRemotePlayers } from './remote-players.js'
-import { FIXED_DT, TICK_RATE_HZ, WS_PORT } from '../shared/constants.js'
+import { TICK_RATE_HZ, WS_PORT } from '../shared/constants.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
+import { buildPingMessage } from '../shared/protocol.js'
 import player from './player.js'
 
 // --- Bootstrap ---
 
-// 1. Three.js renderer, scene, camera
 const canvas = document.querySelector('canvas.webgl')
-const { scene, camera, renderer, sizes } = createRenderer(canvas)
-
-// 2. Visual floor
+const { scene, camera, renderer } = createRenderer(canvas)
 createFloor(scene)
-
-// 3. Input (pointer lock for mouse look, keyboard for WASD)
 setupPointerLock(canvas)
 
-// 4. Local predicted physics world (same gravity/floor as server)
 const { world, playerBody } = await initClientPhysics()
-
-// 4a. Validate the orientation convention once at startup (dev invariant).
 assertValidBasis(getBasis(0), 'init yaw=0')
-
-// 5. Add the local player mesh to the scene
 scene.add(player)
 
-// 6. Multiplayer wiring: clock sync, reconciliation, remote players, network
 const clock = createClock()
-const reconciler = createReconciler(clock)
+const reconciler = createReconciler({ world, body: playerBody, clock })
 const remotePlayers = createRemotePlayers(scene, clock)
 
-// The server assigns our id on connect; until then we don't know who we are.
 let localPlayerId = null
-
 const network = createNetwork({ port: WS_PORT })
 
 network.onWelcome((msg) => {
   localPlayerId = msg.playerId
-  // The server assigns each player a unique color — show it on the local mesh.
   player.material.color.set(msg.color)
-  console.log(`[client] Joined as player ${msg.playerId} (color ${msg.color})`)
+  // Snap to the server's spawn and zero velocity (the body has been falling
+  // since page load; without resetting it overshoots until the first state).
+  playerBody.setTranslation({ x: msg.spawnX, y: 10, z: msg.spawnZ }, true)
+  playerBody.setLinvel({ x: 0, y: 0, z: 0 }, true)
+})
+
+network.onPong((msg) => {
+  if (typeof msg.t === 'number') clock.recordPong(msg.t)
 })
 
 network.onState((state) => {
-  // Sync the client/server clock first (needed for reconcile + interpolation).
+  // Capture the skew BEFORE updating the clock — using the post-update offset
+  // for this same state would re-introduce the one-way-latency bias.
+  const skew = clock.offset()
   clock.update(state.serverTime)
 
-  if (localPlayerId === null) return // don't know who we are yet — skip
+  if (localPlayerId === null) return
 
-  // Snap local player to server authority if prediction diverged.
-  reconciler.reconcile(state, localPlayerId, playerBody)
-
-  // Feed remote-player snapshots for interpolation (skips the local player).
+  reconciler.reconcile(state, localPlayerId, skew)
   remotePlayers.onState(state, localPlayerId)
 })
 
-network.onPlayerLeft((msg) => {
-  remotePlayers.removePlayer(msg.playerId)
-})
+network.onPlayerLeft((msg) => remotePlayers.removePlayer(msg.playerId))
 
 network.onDisconnect(() => {
   console.warn('[client] Lost connection to the server')
+  clearInterval(pingInterval)
 })
 
-// 7. FPS counter
+// Probe RTT for clock-skew correction (see clock.js).
+const pingInterval = setInterval(() => {
+  if (network.isConnected()) network.send(buildPingMessage(performance.now() / 1000))
+}, 1000)
+
+// --- Start the loop ---
+
 const fpsCounter = createFpsCounter()
-
-// --- Start the fixed-timestep game loop ---
-
-console.log(`[client] Starting fixed-timestep loop at ${TICK_RATE_HZ}Hz (FIXED_DT=${FIXED_DT.toFixed(4)}s)`)
+console.log(`[client] Starting fixed-timestep loop at ${TICK_RATE_HZ}Hz`)
 
 startClientLoop({
-  world,
-  playerBody,
-  playerMesh: player,
-  camera,
-  renderer,
-  scene,
-  network,
-  reconciler,
-  remotePlayers,
+  world, playerBody, playerMesh: player, camera, renderer, scene,
+  network, reconciler, remotePlayers,
   getPlayerId: () => localPlayerId,
-  onTick: (tick) => {
-    // Update the FPS counter (and report total player count: local + remotes)
-    updateFpsCounter(fpsCounter, 1 + remotePlayers.count())
-  },
+  onTick: () => updateFpsCounter(fpsCounter, 1 + remotePlayers.count()),
 })

@@ -1,52 +1,38 @@
 // Client/server clock synchronisation.
 //
-// The server stamps every state with `serverTime` = seconds since the server
-// started (performance.now()/1000 on the server). The client has its own
-// performance.now()/1000 clock. The difference between them is a constant
-// offset C = clientNow - serverTime (measured at the instant a state arrives),
-// so:
+// The server stamps every state with serverTime (performance.now()/1000).
+// We want the offset C such that serverTime = clientNow - C, so
+// estimatedServerNow = clientNow - C.
 //
-//   estimatedServerNow = clientNow - C
-//
-// This offset is used for two things:
-//   1. Remote-player interpolation: render at estimatedServerNow - delay so we
-//      always have a bracketing pair of received snapshots.
-//   2. Snap-to-server comparison: find the local prediction-history entry
-//      recorded at the same instant as the server state (entry recorded at
-//      clientNow = serverTime + C).
-//
-// The offset is smoothed with an EWMA to reduce jitter from network latency
-// variation without snapping on every packet.
+// Naively C = clientNow - serverTime, but that includes one-way download
+// latency (L_down): the server stamped the message L_down before we received
+// it. Using that for reconciliation matches the state to a prediction made
+// L_down later, causing spurious snaps. We also measure RTT via ping/pong
+// probes and correct: skew = (clientNow - serverTime) - RTT/2 (assuming
+// symmetric latency). Both offset and RTT are EWMA-smoothed.
 
-const SMOOTHING = 0.1 // EWMA factor for the clock offset
+const SMOOTHING = 0.1
 
-/**
- * @returns {{
- *   update: (serverTime: number) => void,
- *   serverNow: () => number,   // estimated current server time (seconds)
- *   offset: () => number|null, // C = clientNow - serverTime
- * }}
- */
 export function createClock() {
-  let offset = null
+  let offset = null // latency-corrected skew: serverTime = clientNow - offset
+  let rtt = 0       // smoothed round-trip time (seconds)
 
   return {
+    // Record a state's serverTime; updates the offset.
     update(serverTime) {
       const now = performance.now() / 1000
-      const measured = now - serverTime
-      if (offset === null) {
-        offset = measured
-      } else {
-        offset += (measured - offset) * SMOOTHING
-      }
+      const measured = (now - serverTime) - rtt / 2
+      offset = offset === null ? measured : offset + (measured - offset) * SMOOTHING
     },
 
-    serverNow() {
-      return offset === null ? 0 : performance.now() / 1000 - offset
+    // Record a pong reply: t is the client timestamp the ping was stamped with.
+    recordPong(t) {
+      const sample = Math.max(0, performance.now() / 1000 - t)
+      rtt = rtt === 0 ? sample : rtt + (sample - rtt) * SMOOTHING
     },
 
-    offset() {
-      return offset
-    },
+    serverNow() { return offset === null ? 0 : performance.now() / 1000 - offset },
+    offset() { return offset },
+    rtt() { return rtt },
   }
 }
