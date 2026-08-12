@@ -5,18 +5,22 @@
 import { MSG } from '../shared/protocol.js'
 
 // Derive the WebSocket URL from the page origin.
-//   - Dev (http):  ws://hostname:port
-//   - Prod (https): wss://page-host (assumes reverse proxy; override with VITE_WS_URL)
-// An explicit URL can be supplied via the VITE_WS_URL env var.
+//
+//   - Dev (http):           ws://hostname:port/ws
+//   - Prod (same-origin):   wss://page-host/ws  (e.g. behind Caddy/nginx)
+//   - Override:             VITE_WS_URL env var (full URL, e.g. wss://example.com/ws)
 function defaultUrl(port) {
   try {
-    const envUrl = import.meta.env && import.meta.env.VITE_WS_URL
+    const envUrl = import.meta?.env?.VITE_WS_URL
     if (envUrl) return envUrl
-  } catch { /* import.meta.env undefined in plain Node */ }
+  } catch { /* import.meta.env unavailable outside bundler */ }
 
-  if (typeof location === 'undefined') return `ws://localhost:${port}`
-  if (location.protocol === 'https:') return `wss://${location.host}`
-  return `ws://${location.hostname}:${port}`
+  if (typeof location === 'undefined') return `ws://localhost:${port}/ws`
+
+  // Same-origin: inherit scheme + host from the page, add the port + /ws path.
+  // Caddy/reverse-proxies typically forward all requests from :443 → upstream :8080,
+  // so wss://example.com works even though the app listens on a different port.
+  return `wss://${location.host}/ws`
 }
 
 export function createNetwork({ url, port } = {}) {
