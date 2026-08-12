@@ -7,11 +7,25 @@
 // For step 1 (no networking) this is used by both the client (keyboard)
 // and the server (test input) to produce a uniform InputSnapshot that
 // gets applied to the physics world at each fixed tick.
+//
+// IMPORTANT: this module contains NO orientation knowledge — no sin/cos, no
+// yaw->vector mapping. The facing basis is derived from the Rapier body's
+// quaternion in shared/movement.js (the single source of truth) and passed
+// in here. inputToImpulse() only knows how to combine a {forward, right}
+// basis with the WASD intents. There is therefore structurally no way for
+// movement and facing to disagree.
 
+import { Vector3 } from 'three'
 import { MOVEMENT_SPEED, IMPULSE_MULTIPLIER, FIXED_DT } from './constants.js'
 
 /**
  * A snapshot of discrete input for a single fixed tick.
+ *
+ * yaw/pitch are carried so the body's orientation can be reconstructed from
+ * the snapshot (and later serialized over the network); the movement basis
+ * itself is NOT stored — it is derived from the authoritative body
+ * quaternion in shared/movement.js.
+ *
  * @typedef {Object} InputSnapshot
  * @property {number} tick         — the fixed-tick index this input belongs to
  * @property {boolean} forward     — W
@@ -40,26 +54,32 @@ export function createEmptyInput(tick = 0) {
 }
 
 /**
- * Convert an InputSnapshot into a movement impulse vector (x, z) that can
- * be applied to a Rapier rigid body.
+ * Convert an InputSnapshot into a horizontal movement impulse (x, z) using a
+ * pre-derived movement basis (forward / right). The basis is produced by
+ * shared/orientation.js from the authoritative body quaternion — this
+ * function does no trig and holds no convention knowledge; it only combines
+ * the basis with the WASD intents.
  *
- * The yaw rotation is applied so that "forward" always means "in the
- * direction the player is currently facing", matching the Three.js
- * convention used in the original code.
+ *   move = forward * moveZ + right * moveX
+ *
+ * where moveZ is the forward/backward intent (W/S) and moveX is the
+ * strafe intent (A/D). The result is scaled by speed, fixed dt, and the
+ * impulse multiplier so the force is identical on client and server.
  *
  * @param {InputSnapshot} input
+ * @param {{ forward: import('three').Vector3, right: import('three').Vector3 }} basis
  * @returns {{x: number, z: number}}  — impulse vector (y is handled by gravity)
  */
-export function inputToImpulse(input) {
-  let moveX = 0
-  let moveZ = 0
+export function inputToImpulse(input, basis) {
+  let moveX = 0 // strafe intent: +1 = right (D), -1 = left (A)
+  let moveZ = 0 // forward intent: +1 = forward (W), -1 = backward (S)
 
   if (input.forward) moveZ += 1
   if (input.backward) moveZ -= 1
   if (input.left) moveX -= 1
   if (input.right) moveX += 1
 
-  // Normalize diagonal movement
+  // Normalize diagonal movement so it isn't faster than cardinal movement.
   const lenSq = moveX * moveX + moveZ * moveZ
   if (lenSq > 0) {
     const len = Math.sqrt(lenSq)
@@ -67,31 +87,15 @@ export function inputToImpulse(input) {
     moveZ /= len
   }
 
-  // Rotate the local movement vector into world space.
-  //
-  // Three.js uses a right-handed coordinate system. With the player's
-  // forward = (sin(yaw), 0, cos(yaw)) and up = +Y, the player's *right* is
-  //   right = forward × up = (-cos(yaw), 0, sin(yaw))
-  // i.e. at yaw=0 (forward = +Z) the player's right is -X, NOT +X.
-  //
-  // So the local movement frame is (right=-X, forward=+Z). Mapping the
-  // input intent (moveX = "right", moveZ = "forward") into that local
-  // frame gives the local vector (-moveX, moveZ), which we then rotate
-  // by yaw around the Y axis:
-  //   worldX = (-moveX)·cos + moveZ·sin  =  moveZ·sin - moveX·cos
-  //   worldZ = -(-moveX)·sin + moveZ·cos =  moveX·sin + moveZ·cos
-  //
-  // Using the previous (left-handed) convention here caused A/D to be
-  // reversed at yaw 0/π and W/S to be reversed at yaw ±π/2.
-  const sinYaw = Math.sin(input.yaw)
-  const cosYaw = Math.cos(input.yaw)
-  const rotatedX = moveZ * sinYaw - moveX * cosYaw
-  const rotatedZ = moveX * sinYaw + moveZ * cosYaw
+  // Combine the (already world-space) basis vectors. No trig, no convention
+  // knowledge — the basis is the single source of truth from orientation.js.
+  const move = new Vector3()
+    .addScaledVector(basis.forward, moveZ)
+    .addScaledVector(basis.right, moveX)
 
-  // Scale by speed, fixed dt, and impulse multiplier — identical on both sides
   const scale = MOVEMENT_SPEED * FIXED_DT * IMPULSE_MULTIPLIER
   return {
-    x: rotatedX * scale,
-    z: rotatedZ * scale,
+    x: move.x * scale,
+    z: move.z * scale,
   }
 }

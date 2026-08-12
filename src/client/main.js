@@ -14,6 +14,7 @@ import { createRenderer, createFloor, createFpsCounter, updateFpsCounter } from 
 import { setupPointerLock } from './input.js'
 import { startClientLoop } from './loop.js'
 import { FIXED_DT, TICK_RATE_HZ } from '../shared/constants.js'
+import { getBasis, assertValidBasis } from '../shared/orientation.js'
 import player from './player.js'
 
 // --- Bootstrap ---
@@ -30,6 +31,12 @@ setupPointerLock(canvas)
 
 // 4. Initialize the client's physics world (same gravity, floor, player body as server)
 const { world, playerBody } = await initClientPhysics()
+
+// 4a. Validate the orientation convention once at startup. In dev this
+// throws immediately if forward/right ever stop being orthonormal — catching
+// the entire class of "movement disagrees with facing" bug at load / on
+// hot-reload instead of at runtime. (It is a no-op in production.)
+assertValidBasis(getBasis(0), 'init yaw=0')
 
 // 5. Add the player mesh to the scene
 scene.add(player)

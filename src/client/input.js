@@ -1,9 +1,12 @@
 // This module tracks keyboard state (WASD) and mouse look (yaw/pitch),
 // and produces an InputSnapshot at each fixed tick.
+//
+// Note: yaw is tracked here only so it can be sampled into the InputSnapshot
+// and later written into the Rapier body's quaternion (in shared/movement.js).
+// Nothing reads yaw directly for rendering anymore — the body's quaternion is
+// the single source of truth for facing, read back via shared/orientation.js.
+// Pitch stays a live camera-only value (see getPitch).
 
-import { createEmptyInput } from '../shared/input.js'
-
-// Keyboard state — updated on every keydown/keyup event
 const keys = { w: false, a: false, s: false, d: false }
 
 window.addEventListener('keydown', (e) => {
@@ -80,15 +83,9 @@ export function sampleInput(tick) {
 }
 
 /**
- * Get the current yaw for rendering (mouse look).
- * @returns {number}
- */
-export function getYaw() {
-  return yaw
-}
-
-/**
- * Get the current pitch for rendering (mouse look).
+ * Get the current pitch for rendering (mouse look). Pitch is a camera-only
+ * value: it is composed with the body's yaw quaternion in
+ * shared/orientation.js#getCameraBasis, never applied to the body itself.
  * @returns {number}
  */
 export function getPitch() {

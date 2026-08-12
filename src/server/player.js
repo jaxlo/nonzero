@@ -7,8 +7,8 @@
 // test player with no input.  This module is structured so that adding
 // networked players later is a natural extension.
 
-import RAPIER from '@dimforge/rapier3d-compat'
-import { createEmptyInput, inputToImpulse } from '../shared/input.js'
+import { createEmptyInput } from '../shared/input.js'
+import { applyMovementInput } from '../shared/movement.js'
 
 /**
  * A server-side player record.
@@ -36,16 +36,16 @@ export function createServerPlayer(id, body) {
 /**
  * Apply a player's input to their rigid body for the current tick.
  *
+ * Delegates to shared/movement.js#applyMovementInput, which writes the
+ * player's yaw into the body's quaternion (the single source of truth for
+ * facing) and applies the movement impulse derived from it. This keeps the
+ * server's "input -> body" path identical to the client's, so Rapier steps
+ * identically in isolation on both sides.
+ *
  * Per netcode.md §4: inputs are applied before world.step().
- * The impulse is scaled by MOVEMENT_SPEED * FIXED_DT * IMPULSE_MULTIPLIER
- * (computed in shared/input.js) so the force is identical on both sides.
  *
  * @param {ServerPlayer} player
  */
 export function applyInputToPlayer(player) {
-  const impulse = inputToImpulse(player.input)
-  player.body.applyImpulse(
-    new RAPIER.Vector3(impulse.x, 0, impulse.z),
-    true
-  )
+  applyMovementInput(player.body, player.input)
 }

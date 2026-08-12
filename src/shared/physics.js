@@ -51,7 +51,13 @@ export function createPhysicsWorld() {
  * @returns {RAPIER.RigidBody}
  */
 export function createPlayerBody(world, x = 0, y = 10, z = 0) {
-  const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic())
+  // Rotations are locked so physics (contacts, impulses) can never spin the
+  // capsule. The body's orientation is driven exclusively by setRotation()
+  // in shared/movement.js, which writes the player's yaw into the body's
+  // quaternion. That makes the body's quaternion the single source of truth
+  // for facing — movement, the mesh, and the camera all read it back, and it
+  // can never drift from the yaw we wrote.
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().lockRotations())
 
   world.createCollider(
     RAPIER.ColliderDesc.capsule(
