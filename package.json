@@ -9,7 +9,8 @@
     "dev": "concurrently \"npm run server\" \"vite\"",
     "build": "vite build",
     "start": "node src/server/index.js",
-    "server": "node src/server/index.js"
+    "server": "node src/server/index.js",
+    "prod": "node src/prod.js"
   },
   "repository": {
     "type": "git",
