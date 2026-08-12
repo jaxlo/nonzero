@@ -10,9 +10,9 @@ import { WebSocketServer } from 'ws'
 
 import { initServerPhysics } from './server/physics.js'
 import { createPlayersRegistry } from './server/players.js'
-import { createServerNetwork } from './server/network.js'
 import { startServerLoop } from './server/loop.js'
-import { WS_PORT, FIXED_DT, TICK_RATE_HZ, BROADCAST_RATE_HZ } from './shared/constants.js'
+import { buildWelcomeMessage, MSG, buildPlayerLeftMessage, buildPongMessage } from './shared/protocol.js'
+import { FIXED_DT, TICK_RATE_HZ, BROADCAST_RATE_HZ } from './shared/constants.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST_DIR = path.join(__dirname, '..', 'dist')
@@ -86,8 +86,6 @@ wss.on('connection', (ws) => {
   ws.isAlive = true
   ws.on('pong', () => { ws.isAlive = true })
 
-  const { buildWelcomeMessage, MSG, buildPlayerLeftMessage, buildPongMessage } = await import('./shared/protocol.js')
-
   ws.send(JSON.stringify(buildWelcomeMessage({
     playerId: player.id, color: player.color,
     spawnX: player.spawn.x, spawnZ: player.spawn.z,
@@ -122,7 +120,6 @@ wss.on('connection', (ws) => {
 })
 
 function broadcastPlayerLeft(playerId) {
-  const { buildPlayerLeftMessage } = await import('./shared/protocol.js')
   const msg = JSON.stringify(buildPlayerLeftMessage({ playerId }))
   for (const p of players.all()) {
     if (p.id !== playerId && p.ws.readyState === 1) p.ws.send(msg)
@@ -151,15 +148,17 @@ httpServer.listen(process.env.PORT || 8080, () => {
 })
 
 // ── Graceful shutdown ───────────────────────────────────────
-process.on('SIGINT', async () => {
+async function shutdown() {
   console.log('[prod] Shutting down…')
   clearInterval(heartbeatInterval)
 
   httpServer.close()
   wss.close()
-  world.signalStepStart() // unblock step() if stuck
-  world.dispose()
+  try { world.signalStepStart() } catch { /* already disposed */ }
+  try { world.dispose() } catch { /* ignore dispose errors */ }
 
-  // Wait briefly then force exit
   setTimeout(() => process.exit(1), 2000)
-})
+}
+
+process.on('SIGINT', shutdown)
+process.on('SIGTERM', shutdown)
