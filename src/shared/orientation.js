@@ -163,6 +163,27 @@ export function getBasis(yaw, pitch = 0) {
 }
 
 /**
+ * Recover the yaw angle from an orientation quaternion. Yaw is defined as the
+ * heading of the forward vector on the XZ plane, consistent with
+ * getBasis()/forward = (sin(yaw), 0, cos(yaw)):
+ *
+ *   yaw = atan2(forward.x, forward.z)
+ *
+ * This is the inverse of orientationFromYawPitch for the yaw component and is
+ * used to serialize the body's authoritative orientation as the single `rotY`
+ * field in state broadcasts. Reading it from the quaternion (rather than a
+ * stored yaw float) keeps the body's quaternion the single source of truth.
+ *
+ * @param {{x:number,y:number,z:number,w:number}|THREE.Quaternion} quaternion
+ * @returns {number} yaw in radians
+ */
+export function yawFromQuaternion(quaternion) {
+  const q = asQuaternion(quaternion)
+  const forward = LOCAL_FORWARD.clone().applyQuaternion(q)
+  return Math.atan2(forward.x, forward.z)
+}
+
+/**
  * Dev-only invariant: a valid movement basis is orthonormal — forward is
  * unit-length and forward ⊥ right. Running this on init / every tick in dev
  * catches any future regression in the convention instantly and costs

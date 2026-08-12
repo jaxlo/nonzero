@@ -1,54 +1,101 @@
-// Client entry point — wires together rendering, input, physics, and the
-// fixed-timestep game loop.
+// Client entry point — wires together rendering, input, physics, the
+// network connection, prediction/reconciliation, and the fixed-timestep loop.
 //
-// Per netcode.md §11 step 1:
-//   "Fixed-timestep loop on both client and server, Rapier stepping
-//    identically in isolation (no networking yet) — verify stability first."
-//
-// For step 1 there is NO WebSocket connection.  The client runs its own
-// local Rapier world, reads keyboard/mouse input, and renders via Three.js.
-// The server runs its own identical world independently.
+// Local player: predicted locally for responsiveness, snapped to the server's
+// authoritative state when it disagrees (no replay yet).
+// Remote players: rendered as interpolated wireframe capsules.
 
 import { initClientPhysics } from './physics.js'
 import { createRenderer, createFloor, createFpsCounter, updateFpsCounter } from './renderer.js'
 import { setupPointerLock } from './input.js'
 import { startClientLoop } from './loop.js'
-import { FIXED_DT, TICK_RATE_HZ } from '../shared/constants.js'
+import { createNetwork } from './network.js'
+import { createClock } from './clock.js'
+import { createReconciler } from './reconcile.js'
+import { createRemotePlayers } from './remote-players.js'
+import { FIXED_DT, TICK_RATE_HZ, WS_PORT } from '../shared/constants.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
 import player from './player.js'
 
 // --- Bootstrap ---
 
-// 1. Create the Three.js renderer, scene, camera
+// 1. Three.js renderer, scene, camera
 const canvas = document.querySelector('canvas.webgl')
 const { scene, camera, renderer, sizes } = createRenderer(canvas)
 
-// 2. Create the floor (visual)
+// 2. Visual floor
 createFloor(scene)
 
-// 3. Set up input handling (pointer lock for mouse look, keyboard for WASD)
+// 3. Input (pointer lock for mouse look, keyboard for WASD)
 setupPointerLock(canvas)
 
-// 4. Initialize the client's physics world (same gravity, floor, player body as server)
+// 4. Local predicted physics world (same gravity/floor as server)
 const { world, playerBody } = await initClientPhysics()
 
-// 4a. Validate the orientation convention once at startup. In dev this
-// throws immediately if forward/right ever stop being orthonormal — catching
-// the entire class of "movement disagrees with facing" bug at load / on
-// hot-reload instead of at runtime. (It is a no-op in production.)
+// 4a. Validate the orientation convention once at startup (dev invariant).
 assertValidBasis(getBasis(0), 'init yaw=0')
 
-// 5. Add the player mesh to the scene
+// 5. Add the local player mesh to the scene
 scene.add(player)
 
-// 6. Set up FPS counter
+// 6. Multiplayer wiring: clock sync, reconciliation, remote players, network
+const clock = createClock()
+const reconciler = createReconciler(clock)
+const remotePlayers = createRemotePlayers(scene, clock)
+
+// The server assigns our id on connect; until then we don't know who we are.
+let localPlayerId = null
+
+const network = createNetwork({ port: WS_PORT })
+
+network.onWelcome((msg) => {
+  localPlayerId = msg.playerId
+  // The server assigns each player a unique color — show it on the local mesh.
+  player.material.color.set(msg.color)
+  console.log(`[client] Joined as player ${msg.playerId} (color ${msg.color})`)
+})
+
+network.onState((state) => {
+  // Sync the client/server clock first (needed for reconcile + interpolation).
+  clock.update(state.serverTime)
+
+  if (localPlayerId === null) return // don't know who we are yet — skip
+
+  // Snap local player to server authority if prediction diverged.
+  reconciler.reconcile(state, localPlayerId, playerBody)
+
+  // Feed remote-player snapshots for interpolation (skips the local player).
+  remotePlayers.onState(state, localPlayerId)
+})
+
+network.onPlayerLeft((msg) => {
+  remotePlayers.removePlayer(msg.playerId)
+})
+
+network.onDisconnect(() => {
+  console.warn('[client] Lost connection to the server')
+})
+
+// 7. FPS counter
 const fpsCounter = createFpsCounter()
 
 // --- Start the fixed-timestep game loop ---
 
 console.log(`[client] Starting fixed-timestep loop at ${TICK_RATE_HZ}Hz (FIXED_DT=${FIXED_DT.toFixed(4)}s)`)
 
-startClientLoop(world, playerBody, player, camera, renderer, scene, (tick) => {
-  // Update FPS counter
-  updateFpsCounter(fpsCounter, 1)
+startClientLoop({
+  world,
+  playerBody,
+  playerMesh: player,
+  camera,
+  renderer,
+  scene,
+  network,
+  reconciler,
+  remotePlayers,
+  getPlayerId: () => localPlayerId,
+  onTick: (tick) => {
+    // Update the FPS counter (and report total player count: local + remotes)
+    updateFpsCounter(fpsCounter, 1 + remotePlayers.count())
+  },
 })

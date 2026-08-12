@@ -4,9 +4,43 @@
 // --- Simulation timing ---
 // Fixed timestep for physics on both client and server.
 // Per netcode.md §1: "Never call world.step() with a variable dt".
-// 30Hz = 33.33ms per tick — recommended range is 20-30Hz.
+// 30Hz = 33.33ms per tick. Client prediction MUST step at this same dt as
+// the server so a future replay-based reconciliation would reproduce server
+// results; both sides read this single shared value so the rate can be
+// changed (e.g. to 60Hz) in one place.
 export const TICK_RATE_HZ = 30
 export const FIXED_DT = 1 / TICK_RATE_HZ // ~0.0333 seconds
+
+// --- Network rates ---
+// The server simulates every tick but only BROADCASTS state at a lower rate
+// to save bandwidth; the client SENDS input at the same lower rate. Both are
+// expressed as "every N physics ticks" so they stay locked to FIXED_DT if it
+// ever changes.
+export const BROADCAST_RATE_HZ = 10
+export const BROADCAST_EVERY_TICKS = Math.round(TICK_RATE_HZ / BROADCAST_RATE_HZ) // 3
+export const INPUT_SEND_RATE_HZ = 10
+export const INPUT_SEND_EVERY_TICKS = Math.round(TICK_RATE_HZ / INPUT_SEND_RATE_HZ) // 3
+
+// Remote players are rendered this far in the past (seconds) so there is
+// always a bracketing pair of received snapshots to interpolate between,
+// trading a small fixed latency for smooth motion despite network jitter.
+// At 10Hz broadcasts (100ms apart) 150ms keeps ~1.5 snapshots of cushion.
+export const INTERPOLATION_DELAY = 0.15
+
+// --- Prediction reconciliation (snap-to-server, no replay) ---
+// When a server state arrives, the local predicted state at the same instant
+// is compared; if position/rotation diverge beyond these thresholds the local
+// body is snapped to the server's authoritative state. Small drift is ignored
+// to avoid jitter, large errors are corrected.
+export const SNAP_POSITION_THRESHOLD = 0.05 // meters
+export const SNAP_ROTATION_THRESHOLD = 0.1 // radians
+
+// Max prediction-history entries retained (~3s at 30Hz) for clock-based
+// snap comparison.
+export const PREDICTION_HISTORY_MAX = 90
+
+// --- WebSocket transport ---
+export const WS_PORT = 8787
 
 // --- Movement configuration ---
 export const MOVEMENT_SPEED = 10 // units per second
