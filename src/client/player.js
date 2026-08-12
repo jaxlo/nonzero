@@ -7,7 +7,7 @@ const player = new THREE.Mesh(
 )
 player.position.set(0, 1, 0) // Raise off the ground
 
-// Forward indicator (yellow line pointing in facing direction)
+// Forward indicator (line pointing in facing direction)
 const forwardLine = new THREE.Line(
   new THREE.BufferGeometry().setFromPoints([
     new THREE.Vector3(0, 0, 0.5),

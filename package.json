@@ -8,6 +8,7 @@
     "test": "echo \"Error: no test specified\" && exit 1",
     "dev": "concurrently \"npm run server\" \"vite\"",
     "build": "vite build",
+    "start": "node src/server/index.js",
     "server": "node src/server/index.js"
   },
   "repository": {
@@ -23,8 +24,7 @@
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.19.3",
     "three": "^0.185.1",
-    "vite": "^8.1.4",
-    "ws": "^8.21.1"
+    "vite": "^8.1.4"
   },
   "devDependencies": {
     "concurrently": "^10.0.3"

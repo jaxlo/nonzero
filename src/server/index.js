@@ -1,164 +1,40 @@
-/**
- * WebSocket server for multiplayer
- * Runs Rapier physics at 60Hz, broadcasts at 10Hz
- * Server is the authority for all game configuration
- */
+// Server entry point — standalone physics simulation (no networking yet).
+//
+// Per netcode.md §11 step 1:
+//   "Fixed-timestep loop on both client and server, Rapier stepping
+//    identically in isolation (no networking yet) — verify stability first."
+//
+// The server creates its own Rapier World (same gravity, same floor, same
+// player body as the client) and steps it at a fixed 30Hz.  State is logged
+// periodically so we can verify stability and compare against the client.
 
-import { WebSocketServer } from 'ws'
-import RAPIER from '@dimforge/rapier3d-compat'
-import { MOVEMENT_SPEED, SERVER_BROADCAST_HZ, PLAYER_COLORS } from '../shared/constants.js'
+import { initServerPhysics } from './physics.js'
+import { startServerLoop } from './loop.js'
+import { createServerPlayer } from './player.js'
+import { FIXED_DT, TICK_RATE_HZ, GRAVITY } from '../shared/constants.js'
 
-// Initialize Rapier
-await RAPIER.init({})
+// --- Bootstrap ---
 
-// Create physics world
-const world = new RAPIER.World(new RAPIER.Vector3(0, -9.81, 0))
+const { world, playerBody } = await initServerPhysics()
+const player = createServerPlayer('server-test', playerBody)
 
-// Store player data
-const players = new Map() // playerId -> { rigidBody, input, yaw, color }
+// --- Stability verification ---
 
-// Create floor collider
-const floorCollider = world.createCollider(
-  RAPIER.ColliderDesc.cuboid(100, 0.1, 100) // large floor
-)
+let lastLogTick = 0
+const LOG_INTERVAL_TICKS = TICK_RATE_HZ // log every second (30 ticks at 30Hz)
 
-// WebSocket server on separate port
-const wss = new WebSocketServer({ port: 8080 })
-console.log('WebSocket server on ws://localhost:8080')
+console.log(`[server] Starting fixed-timestep loop at ${TICK_RATE_HZ}Hz (FIXED_DT=${FIXED_DT.toFixed(4)}s)`)
 
-wss.on('connection', (ws) => {
-  // Send config first (server is authority over game rules)
-  ws.send(JSON.stringify({
-    type: 'config',
-    config: { MOVEMENT_SPEED, BROADCAST_HZ: SERVER_BROADCAST_HZ, PLAYER_COLORS }
-  }))
-
-  // Assign player ID and random color
-  const playerId = Math.random().toString(36).slice(2, 9)
-  const color = PLAYER_COLORS[Math.floor(Math.random() * PLAYER_COLORS.length)]
-
-  // Create player rigid body with capsule collider for gravity
-  const rigidBody = world.createRigidBody(
-    RAPIER.RigidBodyDesc.dynamic()
-  )
-
-  // Create capsule collider (matches visual capsule geometry)
-  world.createCollider(
-    RAPIER.ColliderDesc.capsule(0.5, 0.5), // halfHeight, radius
-    rigidBody
-  )
-
-  // Set initial position (player falls from above)
-  rigidBody.setTranslation(new RAPIER.Vector3(0, 10, 0))
-
-  players.set(playerId, {
-    rigidBody,
-    input: { forward: false, backward: false, left: false, right: false },
-    yaw: 0,
-    color
-  })
-
-  // Send player ID to client
-  ws.send(JSON.stringify({
-    type: 'assignId',
-    playerId,
-    color
-  }))
-
-  ws.on('message', (data) => {
-    const msg = JSON.parse(data)
-    if (msg.type === 'input' && players.has(playerId)) {
-      players.get(playerId).input = {
-        forward: msg.forward || false,
-        backward: msg.backward || false,
-        left: msg.left || false,
-        right: msg.right || false
-      }
-      // Also track yaw for movement direction
-      if (msg.yaw !== undefined) {
-        players.get(playerId).yaw = msg.yaw
-      }
-    }
-  })
-
-  ws.on('close', () => {
-    const player = players.get(playerId)
-    if (player) {
-      world.removeRigidBody(player.rigidBody)
-    }
-    players.delete(playerId)
-  })
+startServerLoop(world, (tick) => {
+  // Log periodically to verify stability
+  if (tick - lastLogTick >= LOG_INTERVAL_TICKS) {
+    lastLogTick = tick
+    const pos = playerBody.translation()
+    const linvel = playerBody.linvel()
+    // console.log(
+    //   `[server] tick=${tick} ` +
+    //   `pos=(${pos.x.toFixed(4)}, ${pos.y.toFixed(4)}, ${pos.z.toFixed(4)}) ` +
+    //   `vel=(${linvel.x.toFixed(4)}, ${linvel.y.toFixed(4)}, ${linvel.z.toFixed(4)})`
+    // )
+  }
 })
-
-// Timing
-const PHYSICS_DT = 1 / 60
-const BROADCAST_DT = 1 / SERVER_BROADCAST_HZ
-
-function gameLoop() {
-  // Run physics at 60Hz
-  for (const [playerId, player] of players) {
-    // Calculate movement based on yaw and input
-    // In Three.js: forward is +Z when yaw=0
-    let moveX = 0, moveZ = 0
-    if (player.input.forward) moveZ += 1
-    if (player.input.backward) moveZ -= 1
-    if (player.input.left) moveX -= 1
-    if (player.input.right) moveX += 1
-
-    // Normalize diagonal movement
-    const lenSq = moveX * moveX + moveZ * moveZ
-    if (lenSq > 0) {
-      const len = Math.sqrt(lenSq)
-      moveX /= len
-      moveZ /= len
-    }
-
-    // Apply rotation to movement vector
-    const sinYaw = Math.sin(player.yaw)
-    const cosYaw = Math.cos(player.yaw)
-    const rotatedX = moveX * cosYaw - moveZ * sinYaw
-    const rotatedZ = moveX * sinYaw + moveZ * cosYaw
-
-    // For dynamic bodies, apply impulse at center of mass
-    player.rigidBody.applyImpulse(
-      new RAPIER.Vector3(
-        rotatedX * MOVEMENT_SPEED * PHYSICS_DT * 10,
-        0, // No vertical impulse - gravity handles that
-        rotatedZ * MOVEMENT_SPEED * PHYSICS_DT * 10
-      ),
-      true
-    )
-  }
-
-  world.step()
-
-  // Broadcast state at 10Hz
-  const serverTime = performance.now()
-  const stateUpdate = {
-    type: 'state',
-    serverTime,
-    players: {}
-  }
-
-  for (const [playerId, player] of players) {
-    const pos = player.rigidBody.translation()
-    stateUpdate.players[playerId] = {
-      x: pos.x,
-      y: pos.y,
-      z: pos.z,
-      rotY: player.yaw,
-      color: player.color
-    }
-  }
-
-  const msg = JSON.stringify(stateUpdate)
-  wss.clients.forEach(client => {
-    if (client.readyState === WebSocket.OPEN) {
-      client.send(msg)
-    }
-  })
-
-  setTimeout(gameLoop, BROADCAST_DT * 1000)
-}
-
-gameLoop()
