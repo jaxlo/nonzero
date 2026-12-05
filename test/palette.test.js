@@ -38,6 +38,26 @@ test('neon entries, and only light sources, are flagged emissive', () => {
   assert.ok(neon.length >= 3)
   for (const entry of neon) assert.equal(entry.emissive, true, entry.name)
   assert.equal(PALETTE.find(({ name }) => name === 'concrete').emissive, undefined)
+  // A light source is named after what gives the light. window.dark is the
+  // unlit window, and is not one.
+  const lightSource = /^(neon|screen|lamp|led|candle)\.?|^window\.(lit|warm|cool|tv)$/
+  for (const { name, emissive } of PALETTE) assert.equal(Boolean(emissive), lightSource.test(name), name)
+})
+
+test('the vocabulary runs from pale to dark structure, has a range of greens, and sixteen player colours', () => {
+  for (const name of ['concrete.pale', 'plaster.white', 'concrete.black', 'void', 'leaf.deep', 'leaf.sun', 'fern', 'flower.pink', 'awning.red', 'glass.green', 'screen.blue', 'lamp.warm']) {
+    assert.doesNotThrow(() => materialIndex(name), name)
+  }
+  const players = PALETTE.filter(({ name }) => name.startsWith('player.'))
+  assert.equal(players.length, 16)
+  assert.equal(new Set(players.map(({ color }) => color)).size, 16, 'sixteen different colours')
+})
+
+test('the entries the first scenes were baked with keep their indices', () => {
+  // Indices are baked into files; entries are appended, never inserted.
+  assert.equal(materialIndex('concrete'), 0)
+  assert.equal(materialIndex('window.lit'), 47)
+  assert.equal(materialIndex('player'), 48)
 })
 
 test('paletteRGB is 256 RGB triples indexed by palette index, black past the end', () => {
