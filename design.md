@@ -481,6 +481,16 @@ Design rules that follow:
   was looked at when the branches were merged and left alone: the world's
   light selects a colormap row for a palette entry, and a player's colour
   is free RGB, so it needs a decision first (open question Q10).
+- **Q10 decided (2026-12-05):** a player's colour is one of the sixteen
+  `player.*` palette entries. The server hands out their colours, the wire
+  still carries `'#rrggbb'`, and the client uses the nearest player entry
+  (`nearestPlayerEntry()` in `src/client/avatars.js`), so any colour still
+  gives a lit figure. The figure's shader includes the world's lighting
+  code and reads the world's uniform objects: colormap row by light level,
+  the night's colour drain, the grain and the fog, and the world's
+  lighting, grain and fog modes. No surface noise on figures (it would
+  swim). A moving figure faces the way it moves and a standing one the
+  camera's yaw, turning with a 0.1 s time constant; drawing only.
 
 ### D13. Crowd size: design for 200, fall back to 50 `DECIDED`
 
@@ -545,6 +555,14 @@ Design rules that follow:
   palette entries plus additive halo quads (instanced).
 - **Revisit when:** phase 8 measurements show headroom on the reference
   machine.
+- **Halos as implemented (2026-12-05, `src/client/halos.js`).** Found at
+  load from the level mesh: emissive triangles (alpha 255 in the colormap)
+  binned into 2 m cubes, one halo per bin at the area-weighted middle of
+  its light, lifted 15 cm along the mean normal, radius 1.2 * sqrt(area)
+  within 0.9 to 3.5 m, at most 256, largest first. One instanced draw of
+  camera-facing squares, additive, no depth write, a (1 - r)^2 falloff in
+  four dithered steps, faded by the fog; a quarter strength in full sun,
+  full at night. The `halos` feature removes the draw.
 
 ### D18. Camera collision `DEFAULT`
 
@@ -697,6 +715,12 @@ Design rules that follow:
   keyframe of the colormap. The shader adds a sky-fill term (30% of a
   face's light depends on how far it faces up), or every surface would sit
   on one colormap row during the hand-over.
+- **After review (2026-12-05).** With a fixed 30% fill the ground at dawn
+  and dusk was darker than at midnight. The fill now grows while the
+  directional light is weak, 0.3 + 0.4 * (1 - intensity), so at the
+  hand-over the ground gets 70% of full light from the sky: dim, a little
+  brighter than under the midnight moon (`skyFill()` in
+  `src/client/world-material.js`).
 
 ---
 
@@ -1082,14 +1106,6 @@ To be filled in during phase 8, on the reference machine at 1080p.
   beside the body would remove the extra collider update per player per
   tick. It would also end "the body's quaternion is the source of truth"
   (CLAUDE.md, Orientation).
-- **Q10.** How is a player's colour lit? The world looks every colour up
-  in the colormap by palette entry, which is what gives night its tone. A
-  player's colour comes from the server as free RGB, so the avatar has its
-  own fixed light and glows at night (D12). Either the player colours
-  become palette entries (the server then hands out an index), or the
-  avatar shader derives a tint from how the colormap treats one reference
-  entry and multiplies the free colour by it (approximate, no wire
-  change).
 - **Q11.** A server starts its day at fraction 0, the moment the sun
   hands over to the moon, when the directional light is 0 (D22). The
   first minute after every restart is therefore the dimmest of the day.
@@ -1098,7 +1114,8 @@ To be filled in during phase 8, on the reference machine at 1080p.
 
 Closed on 2026-12-04: Q1 (kinematic controller, D19), Q2 (speed kept,
 D21), Q3 (layout accepted), Q4 (amendments accepted), Q5 (both lighting
-lookups built behind a toggle, D4).
+lookups built behind a toggle, D4). Closed on 2026-12-05: Q10 (player
+colours are palette entries, the figure is lit by the world's code; D12).
 
 ---
 
@@ -1231,3 +1248,13 @@ lookups built behind a toggle, D4).
   - Not done: the avatar still has its own fixed light (D12, Q10).
   - Section 6 now records the underpass exemption of the blockout's
     clearance rule. Q10 and Q11 are new.
+- 2026-12-05: the client's look (branch `overnight/w3-look`). Avatars lit
+  through the colormap from the palette's player entries (Q10 closed,
+  D12); a moving figure faces its way; neon halos (D17); the sky has a
+  ground fog at the horizon and a darker depth below it, and the horizon
+  is exactly the fog colour; the surface noise has 4 cm cells, half
+  strength near the camera and fades out between 10 and 22 m (D2); the
+  sky fill grows while the directional light is weak, so the ground at
+  dawn and dusk is dim, not darker than at midnight (D22); `worldNoise`
+  and `fog` are compile-time switches; the wireframe view counts its
+  triangles.
