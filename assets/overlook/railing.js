@@ -13,7 +13,11 @@
 // geometry from src/bake/thin.js: a painted railing with three rails, a pale
 // handrail on top, and here and there (seeded) a missing mid rail with a
 // sagging chain tied across the gap instead, and a few tufts of moss on the
-// kerb. Thin geometry never collides, so the asset returns a collisionTree:
+// kerb. On the kerb's plaza face, under every other post, sits a small
+// cyan marker light (thin, single-sided, a hair in front of the face): at
+// night the edge of the world is a dotted line you can see from across the
+// plaza, where otherwise the railing would vanish into the dark sky. Thin
+// geometry never collides, so the asset returns a collisionTree:
 // one plain box 1.1 m tall over the kerb. The player cannot fall off the
 // overlook (the brief leaves that open; a wall is the simpler, safer choice,
 // and the game's respawn below y = -20 still catches anyone who gets past).
@@ -22,17 +26,18 @@
 // section 2), which is 0.85 m above the kerb it stands on.
 
 import { box, translate, union } from '../../src/bake/sdf.js'
-import { cablePath, mergeMeshes, railing, tube } from '../../src/bake/thin.js'
+import { cablePath, mergeMeshes, panel, railing, tube } from '../../src/bake/thin.js'
 
 const KERB = { height: 0.25, depth: 0.5 }
 const FOUNDATION = 0.5
 const TOP = 1.1 // top rail above the plaza floor
 const POST_SPACING = 2
+const MARKER = { every: 4, width: 0.4, height: 0.08 } // kerb lights: one per two bays; 8 cm reads from 30 m
 
 export default {
   cellSize: 0.125,
 
-  build({ length = 12, steel = 'steel.painted', handrail = 'metal.light', kerb = 'concrete.pale' } = {}, rng) {
+  build({ length = 12, steel = 'steel.painted', handrail = 'metal.light', kerb = 'concrete.pale', light = 'neon.cyan' } = {}, rng) {
     if (!(length >= 2 && Number.isInteger(length * 4))) throw new Error(`overlook/railing: length must be a multiple of 0.25 m, at least 2, got ${length}`)
     const half = length / 2
 
@@ -68,6 +73,15 @@ export default {
       const b = a + bay
       if (rng.next() < 0.17) parts.push(tube(cablePath([a, mid + 0.1, 0], [b, mid + 0.1, 0], 0.25, 5), 0.02, { material: 'rust', sides: 4 }))
       else parts.push(tube([[a, mid, 0], [b, mid, 0]], 0.03, { material: steel, sides: 4 }))
+    }
+
+    // Marker lights on the kerb's front face, centred on every other post.
+    const fz = KERB.depth / 2 + 0.01
+    const my = KERB.height / 2
+    for (let x = -half + 0.125; x <= half; x += MARKER.every) {
+      const a = Math.max(-half, x - MARKER.width / 2)
+      const b = Math.min(half, x + MARKER.width / 2)
+      parts.push(panel([[a, my - MARKER.height / 2, fz], [b, my - MARKER.height / 2, fz], [b, my + MARKER.height / 2, fz], [a, my + MARKER.height / 2, fz]], { material: light, doubleSided: false }))
     }
 
     const collisionTree = translate([0, (TOP - FOUNDATION) / 2, 0], box([length, TOP + FOUNDATION, KERB.depth]))
