@@ -391,6 +391,27 @@ test('a scene is re-baked when its data or an asset it places changes, and not o
   assert.equal(await skipped(), false, 'a missing output file is baked again')
 })
 
+test('a scene that places an asset with a custom() node is baked every time, like the asset itself', async () => {
+  const assetsDir = tempDir()
+  const scenesDir = tempDir()
+  const outDir = tempDir()
+  writeYardAssets(assetsDir)
+  // A ball whose radius the function captures: the same source text for every radius.
+  const ball = (radius) => `{ build: () => {
+    const radius = ${radius}
+    return custom((x, y, z) => Math.hypot(x, y - 1, z) - radius, { min: [-1, 0, -1], max: [1, 2, 1] }, 'stone')
+  } }`
+  writeAsset(assetsDir, 'ball', ball(1))
+  writeScene(scenesDir, 'yard', { ...YARD, placements: [...YARD.placements, { asset: 'ball', at: [0, 0, 4] }] })
+  const [big] = await bakeScenes({ scenesDir, assetsDir, outDir })
+
+  writeAsset(assetsDir, 'ball', ball(0.5))
+  const [small] = await bakeScenes({ scenesDir, assetsDir, outDir })
+  assert.equal(small.skipped, false)
+  assert.ok(small.triangles < big.triangles, `the smaller ball is in the scene: ${small.triangles} triangles, ${big.triangles} before`)
+  assert.equal((await bakeScenes({ scenesDir, assetsDir, outDir }))[0].skipped, false, 'nothing changed, but nothing can prove that')
+})
+
 test('a scene that fails a check stops the bake, named, with nothing written for it', async () => {
   const assetsDir = tempDir()
   writeYardAssets(assetsDir)
@@ -450,6 +471,12 @@ test('the repository\'s scenes bake, the same bytes every time, and the test yar
   for (const field of ['name', 'bounds', 'spawns', 'points', 'cameraViews']) assert.ok(field in info, `testyard.json has ${field}`)
   assert.deepEqual(Object.keys(info.spawns[0]), ['x', 'y', 'z', 'yaw'])
   assert.deepEqual(Object.keys(info.cameraViews[0]), ['name', 'position', 'target'])
+  // Each file holds the mesh its name says. The yard's two meshes differ in
+  // size (the cable is only drawn, a railing collides as a wall), so the
+  // counts tell them apart.
+  assert.notEqual(info.triangles, info.collisionTriangles)
+  assert.equal(decodeMesh(readFileSync(path.join(first, 'testyard.mesh.bin'))).materials.length, info.triangles)
+  assert.equal(decodeMesh(readFileSync(path.join(first, 'testyard.col.bin'))).materials.length, info.collisionTriangles)
 })
 
 // --- The sandbox -------------------------------------------------------------------
