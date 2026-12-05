@@ -2,7 +2,7 @@
 // 0.3 x 5 x 0.3 m (propKinds in scenes/sump.blockout.js), front +Z.
 //
 // A square steel post on a concrete plinth, with an arm reaching 0.75 m
-// toward +Z at the top and a hooded head whose underside glows. Everything
+// toward +Z at the top and a hooded head over a lens that glows. Everything
 // is a box square to the grid, so the mesher keeps it to a few dozen flat
 // faces even on a 5 cm grid. What the grid cannot hold (the bracket stays,
 // the cable taped up the post, the flyers) is thin geometry.
@@ -39,7 +39,9 @@ export default {
     // The arm leaves the post toward +Z, and the head hangs off its end.
     const arm = translate([0, HEIGHT - 0.1, 0.4], box([0.1, 0.1, 0.8], 'metal.dark'))
     const head = translate([0, HEIGHT - 0.1, 0.85], box([0.3, 0.2, 0.5], 'metal.black'))
-    const glow = translate([0, HEIGHT - 0.25, 0.85], box([0.2, 0.1, 0.4], light))
+    // The lit lens is as wide and long as the hood, so its sides glow too: a
+    // lamp seen from across the plaza, not only from under it, reads as lit.
+    const glow = translate([0, HEIGHT - 0.25, 0.85], box([0.3, 0.1, 0.5], light))
     const parts = [plinth, post, hatch, arm, head, glow]
     if (ring) parts.push(translate([0, 2.5, 0], box([0.2, 0.15, 0.2], ring)))
 
