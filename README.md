@@ -60,7 +60,7 @@ motion.
 
 Read the modules in this order to follow the whole path:
 
-1. `src/shared/constants.js` – every tunable, with the reasoning for each value
+1. `src/shared/constants.js` – every shared tunable, with the reasoning for each value (the render-only tunables for smoothing and the clock sit at the top of `src/client/smoothing.js` and `src/client/clock.js`)
 2. `src/shared/orientation.js`, `movement.js`, `rules.js` – what a tick does to a player, identically on both sides
 3. `src/server/input-queue.js`, `game.js` – how the server consumes inputs and acknowledges them
 4. `src/client/prediction.js` – prediction and replay reconciliation
