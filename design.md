@@ -342,7 +342,8 @@ Design rules that follow:
   - Spawn points come from the level: feet height in the file, capsule
     centre in the game, standing from the first tick.
   - Everything `test/character.test.js` asserts on the box level also
-    holds, unchanged, on the same geometry as a trimesh, including
+    holds, unchanged, on the same geometry as a trimesh (twelve triangles
+    per box, and again with every top face cut into 64 pieces), including
     bit-exact prediction against a crowded server and after a forced
     rewind. The acceptance test has a trimesh session with zero
     corrections.

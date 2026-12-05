@@ -2,8 +2,9 @@
 // ramps, a slope that is too steep, a kerb, a wall, ledges, and the property
 // everything else rests on: a client that has only its own character predicts
 // bit for bit what a server full of other players computes. Every test runs
-// on the level as boxes and again on the same geometry as a triangle mesh
-// (test/helpers/mesh-level.js); the last two are about finely cut meshes.
+// on the level as boxes and again on the same geometry as a triangle mesh,
+// plain and finely cut (test/helpers/mesh-level.js); the last two tests are
+// about tessellation alone.
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -64,13 +65,16 @@ function assertAtRest(character, where) {
 const near = (actual, expected, tolerance, what) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `${what}: expected ${expected} +/- ${tolerance}, got ${actual}`)
 
-// Every test in this loop runs twice: on the level as a compound of boxes, and
-// on the same geometry as a triangle mesh, which is the form a baked level
-// has (shared/level.js). Nothing is relaxed for the mesh: the assertions are
-// the same lines of code.
+// Every test in this loop runs three times: on the level as a compound of
+// boxes, on the same geometry as a triangle mesh, which is the form a baked
+// level has (shared/level.js), and on that mesh with every top face cut into
+// 8 x 8 pieces (the ramps become 0.5 m by 1 m rectangles, the floor 5 m
+// squares), because a baked mesh is not two triangles per face. Nothing is
+// relaxed for the meshes: the assertions are the same lines of code.
 const VARIANTS = [
   { on: 'boxes', LEVEL: TEST_LEVEL, FLOOR: FLAT_FLOOR },
   { on: 'mesh', LEVEL: meshLevelFromBoxes(TEST_LEVEL.boxes), FLOOR: meshLevelFromBoxes(FLAT_FLOOR.boxes) },
+  { on: 'fine mesh', LEVEL: meshLevelFromBoxes(TEST_LEVEL.boxes, { topCells: 8 }), FLOOR: meshLevelFromBoxes(FLAT_FLOOR.boxes, { topCells: 8 }) },
 ]
 
 for (const { on, LEVEL, FLOOR } of VARIANTS) {
