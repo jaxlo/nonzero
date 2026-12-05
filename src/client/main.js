@@ -208,6 +208,15 @@ if (debug) {
       // "llvmpipe" or "SwiftShader" here means software rendering, and frame
       // times measured on it say nothing about a real GPU.
       gpu: gpuInfo ? gl.getParameter(gpuInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+      // 0 when WebGL has no complaint. A wrong attribute, buffer size or enum
+      // draws nothing and logs nothing a script can read (Firefox's "WebGL
+      // warning" lines do not reach scripts/shot.mjs), so this is the only
+      // place such a mistake shows. It is the FIRST error since the previous
+      // call, as a WebGL constant: 1280 INVALID_ENUM, 1281 INVALID_VALUE,
+      // 1282 INVALID_OPERATION, 1285 OUT_OF_MEMORY, 1286
+      // INVALID_FRAMEBUFFER_OPERATION. Asking costs a round trip to the GPU
+      // process, which is fine once per screenshot and not per frame.
+      glError: gl.getError(),
     }
   }
 }
