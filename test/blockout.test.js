@@ -167,6 +167,9 @@ test('camera clearance: only a catwalk deck is measured to its walking surface',
 test('catwalk deck: a deck off the +6 m level or under 2 m wide is reported', () => {
   assert.match(checkCatwalk(broken((s) => { volume(s, 'k-spur').size[2] = 1.5 })).join('\n'), /k-spur is 1.5 m wide/)
   assert.match(checkCatwalk(broken((s) => { volume(s, 'k-yard').centre[1] -= 1 })).join('\n'), /k-yard has its deck at 5 m/)
+  // The balcony is a ring round the stack: what counts is its rim, not the
+  // 13 m of the disc. A stack 10 m across leaves a rim of 1.5 m.
+  assert.match(checkCatwalk(broken((s) => { volume(s, 'root-stack').size = [10, 25, 10] })).join('\n'), /root-balcony is 1.5 m wide/)
 })
 
 test('spawns: a spawn inside the stack, off the floor or hard against a wall is reported', () => {

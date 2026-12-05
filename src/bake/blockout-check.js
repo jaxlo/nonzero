@@ -406,13 +406,19 @@ export function checkClearance(scene) {
   return [...worst].map(([pair, clearance]) => `${pair} with ${round2(clearance)} m of clearance; the minimum is ${RULES.minClearance}`)
 }
 
-/** Every catwalk deck has its walking surface at the catwalk level and is at least 2 m wide. */
+/**
+ * Every catwalk deck has its walking surface at the catwalk level and is at
+ * least 2 m wide. A box is as wide as its shorter side. A disc with a disc
+ * cut out of it (the balcony round the stack) is as wide as its rim, taking
+ * the two as concentric.
+ */
 export function checkCatwalk(scene) {
   const problems = []
   for (const v of scene.volumes.filter((v) => v.kind === 'catwalk')) {
     const top = v.centre[1] + v.size[1] / 2
     if (Math.abs(top - scene.levels.catwalk) > EPS) problems.push(`catwalk ${v.name} has its deck at ${top} m; it must be at ${scene.levels.catwalk}`)
-    const width = Math.min(v.size[0], v.size[2])
+    const hole = scene.volumes.find((h) => h.shape === 'cylinder' && v.holes?.includes(h.name))
+    const width = v.shape === 'cylinder' && hole ? (v.size[0] - hole.size[0]) / 2 : Math.min(v.size[0], v.size[2])
     if (width < RULES.minCatwalkWidth - EPS) problems.push(`catwalk ${v.name} is ${width} m wide; the minimum is ${RULES.minCatwalkWidth}`)
   }
   return problems
