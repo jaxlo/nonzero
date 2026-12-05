@@ -143,7 +143,7 @@ Things that are easy to get wrong:
 - Colours go to the screen as the colormap holds them (sRGB bytes). Do not add `colorspace_fragment`, tone mapping, or `THREE.Color` uniforms (they convert).
 - The modes are `#define`s (`LIGHTING`, `GRAIN`, `NOISE`, `FOG`), changed with `setDefine()`, never a uniform tested or multiplied by 0 per pixel: switching a feature off must remove its cost, or the profiler measures nothing.
 - The shader uses 5 of the 32 light rows (`LIGHT_BANDS` = 4) and dithers between neighbours. With all 32 the dither would be invisible. The look constants (`LIGHT_BANDS`, `SKY_FILL`, `NOISE_CELL`, `FOG_DENSITY`) are at the top of `world-material.js`; the colours (lit, shade, tints, sky, fog per time of day) are `MOODS` in `src/bake/colormap.js` and need `npm run bake`.
-- At sunset and sunrise the light's direction jumps to the other side of the sky while its intensity is exactly 0 (D22). The sky-fill term in the shader is what keeps shapes readable at that moment.
+- At sunset and sunrise the light's direction jumps to the other side of the sky while its intensity is exactly 0 (D22). The sky-fill term in the shader is what keeps shapes readable at that moment; it grows while the directional light is weak (`skyFill()` in `world-material.js`), or the ground at dawn and dusk is darker than at midnight.
 - A world mesh may be translated but not rotated or scaled: the shader uses the stored normal as it is.
 - The wireframe view replaces the world's shader with a plain one and hides the sky.
 

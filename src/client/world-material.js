@@ -94,6 +94,27 @@ const LIGHT_BANDS = 4
 // hand-over between sun and moon, when there is no directional light at all.
 const SKY_FILL = 0.3
 
+// How much more of the light comes from the sky while the directional light
+// is weak: the fill is SKY_FILL + HANDOVER_FILL * (1 - intensity). At dawn
+// and dusk the sun or moon is at the horizon with an intensity near 0 (D22),
+// and with the plain 30% fill the ground sat on the second band of the
+// table, darker than at midnight under a full moon. The sky is never
+// brighter than at those hours, so it is the sky that lights the hand-over:
+// at intensity 0 the ground gets 70% of full light from it, a little more
+// than the moon gives it at midnight, and walls half of that. In full sun
+// or moon nothing changes.
+const HANDOVER_FILL = 0.4
+
+/**
+ * The share of a face's light that comes from the sky (the uniform
+ * `skyFill` of the world shader), for a directional light of this intensity.
+ * @param {number} intensity  0..1, from shared/daytime.js directionalLight()
+ * @returns {number}
+ */
+export function skyFill(intensity) {
+  return SKY_FILL + HANDOVER_FILL * (1 - intensity)
+}
+
 // Edge of a cell of surface noise, in metres: about a coarse grain of
 // concrete or the gap between paving joints. At 8 cm, the size of a brick's
 // short side, a floor near the camera read as two-tone camouflage: a pattern,
@@ -215,6 +236,7 @@ const WORLD_VERTEX = /* glsl */ `
 uniform highp sampler3D colormap;
 uniform vec3 lightDirection;  // unit vector toward the sun or the moon, world space
 uniform float lightIntensity; // 0..1
+uniform float skyFill;        // the share of light from the sky, skyFill() below
 uniform ivec2 keyframes;      // the two colormap keyframes around now
 uniform float keyframeBlend;  // 0 = the first, 1 = the second
 uniform float noiseStrength;
@@ -244,7 +266,7 @@ void main() {
   vNoisePos = world.xyz / ${glsl(NOISE_CELL)} - normal * ${glsl(NOISE_INSET)};
 
   float light = lightIntensity * max(dot(normal, lightDirection), 0.0);
-  light = mix(light, 0.5 + 0.5 * normal.y, ${glsl(SKY_FILL)});
+  light = mix(light, 0.5 + 0.5 * normal.y, skyFill);
 #if NOISE == 1
   light += (face.y / 255.0 - 0.5) * ${glsl(FACET_VARIATION)} * noiseStrength;
 #endif
@@ -363,6 +385,7 @@ export function createWorldMaterials(camera) {
       colormap: { value: null },
       lightDirection: { value: new THREE.Vector3(0, 1, 0) },
       lightIntensity: { value: 1 },
+      skyFill: { value: SKY_FILL },
       keyframes: { value: new THREE.Vector2(1, 2) },
       keyframeBlend: { value: 0 },
       noiseStrength: { value: 0 },

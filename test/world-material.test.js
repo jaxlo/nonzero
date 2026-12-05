@@ -13,7 +13,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { NOISE_CELL, NOISE_INSET, createWorldMaterials } from '../src/client/world-material.js'
+import { NOISE_CELL, NOISE_INSET, createWorldMaterials, skyFill } from '../src/client/world-material.js'
+import { buildColormap } from '../src/bake/colormap.js'
+import { colormapKeyframes, directionalLight } from '../src/shared/daytime.js'
+import { SAMPLE_PALETTE } from './helpers/sample-palette.js'
 
 const { world, sky } = createWorldMaterials(new THREE.PerspectiveCamera())
 
@@ -64,5 +67,25 @@ test('the modes are compile-time: a pixel runs no branch on a uniform for a mode
     const uniforms = [...material.fragmentShader.matchAll(/uniform (\w+) (\w+);/g)].map((match) => `${match[1]} ${match[2]}`)
     for (const uniform of uniforms) assert.match(uniform, /^(float|vec2|vec3) /, `${uniform} looks like a mode switch`)
     assert.doesNotMatch(material.fragmentShader, /\bif\s*\(/, 'no if statement per pixel')
+  }
+})
+
+test('the hand-over is lit by the sky: the ground at dawn and dusk is dim, not darker than at midnight', () => {
+  // A concrete floor (normal straight up) as the shader colours it: the
+  // light is the directional part mixed with the sky by skyFill, and picks a
+  // row of the real colormap for the time of day.
+  const colormap = buildColormap(SAMPLE_PALETTE)
+  const entry = SAMPLE_PALETTE.findIndex((colour) => colour.name === 'concrete')
+  const brightness = (fraction) => {
+    const light = directionalLight(fraction)
+    const amount = light.intensity * light.y * (1 - skyFill(light.intensity)) + skyFill(light.intensity)
+    const row = Math.round(amount * (colormap.lightLevels - 1))
+    const at = ((colormapKeyframes(fraction).from * colormap.lightLevels + row) * colormap.entries + entry) * 4
+    return colormap.data[at] + colormap.data[at + 1] + colormap.data[at + 2]
+  }
+  assert.equal(skyFill(1), 0.3, 'in full sun or moon the fill is the plain 30%')
+  for (const fraction of [0, 0.5]) {
+    assert.ok(brightness(fraction) > brightness(0.75), `the ground at ${fraction}: ${brightness(fraction)}, at midnight ${brightness(0.75)}`)
+    assert.ok(brightness(fraction) < brightness(0.25), `and darker than at noon (${brightness(0.25)})`)
   }
 })

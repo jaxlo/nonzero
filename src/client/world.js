@@ -45,7 +45,7 @@ import { decodeColormap } from '../shared/colormap-format.js'
 import { colormapKeyframes, dayFraction, directionalLight } from '../shared/daytime.js'
 import { decodeMesh } from '../shared/mesh-format.js'
 import { buildWorldAttributes } from './world-geometry.js'
-import { FOG_DENSITY, createWorldMaterials, setDefine } from './world-material.js'
+import { FOG_DENSITY, createWorldMaterials, setDefine, skyFill } from './world-material.js'
 
 // Where the bake's output is served (public/baked/ in the repository).
 const BAKED_URL = '/baked/'
@@ -199,6 +199,7 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
     const light = directionalLight(fraction)
     uniforms.lightDirection.value.set(light.x, light.y, light.z)
     uniforms.lightIntensity.value = light.intensity
+    uniforms.skyFill.value = skyFill(light.intensity)
     const { from, to, blend } = colormapKeyframes(fraction)
     uniforms.keyframes.value.set(from, to)
     uniforms.keyframeBlend.value = blend
