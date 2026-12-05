@@ -11,7 +11,8 @@
 //
 // Pipes are tubes (src/bake/thin.js), seeded in radius and material, on
 // concrete saddles every `saddleSpacing` metres and with a steel strap over
-// them at each saddle. The pipes collide with nothing, so the asset adds a
+// them at each saddle, and a small marker light on the wall above each
+// saddle (`glow`). The pipes collide with nothing, so the asset adds a
 // plain box 0.6 m deep and 0.9 m tall along the run (`collisionTree`): the
 // player is kept out of the pipes instead of walking through them, and 0.9
 // is well above what reads as a step. Nothing of it reaches past 0.6 m from
@@ -19,14 +20,16 @@
 
 import { box, translate, union } from '../../src/bake/sdf.js'
 import { mergeMeshes, panel, tube } from '../../src/bake/thin.js'
+import { decal } from './_decal.js'
 
 const DEPTH = 0.6 // how far the run reaches out from the wall
+const LAMP = 0.15 // how far a marker light's box stands off the wall
 
 export default {
   cellSize: 0.125,
   collisionCellSize: 0.25,
 
-  build({ length = 64, height = 3, saddleSpacing = 4, materials = ['metal', 'rust', 'copper.patina', 'metal.dark', 'steel.painted'] } = {}, rng) {
+  build({ length = 64, height = 3, saddleSpacing = 4, glow = 'neon.cyan', materials = ['metal', 'rust', 'copper.patina', 'metal.dark', 'steel.painted'] } = {}, rng) {
     if (!(length >= 4 && height >= 1)) throw new Error('trench/pipes: length must be 4 m or more and height 1 m or more')
     // Two big pipes side by side on the saddles, a smaller one on top.
     const pipes = [
@@ -59,6 +62,14 @@ export default {
       const x = -half + 1 + (i * (length - 2)) / count
       saddles.push(translate([x, -0.0625, 0.3125], box([0.25, 0.625, 0.625], 'concrete.stained')))
       thin.push(panel([[x - 0.04, 0.12, DEPTH], [x + 0.04, 0.12, DEPTH], [x + 0.04, 0.72, 0.02], [x - 0.04, 0.72, 0.02]], { material: 'metal.dark', thickness: 0.02 }))
+      // A marker light over each saddle: a glowing slot in a small steel
+      // box on the wall, just above the pipes. The box stands on the wall
+      // itself and reaches 0.025 m past the face of trench/wall's plinth
+      // (0.125 m proud), so it sits on the plinth where there is one and
+      // does not float where there is none (under the footbridge). At night
+      // the two rows of dots are the low light that leads down the channel.
+      thin.push(panel([[x - 0.2, 0.76, LAMP / 2], [x + 0.2, 0.76, LAMP / 2], [x + 0.2, 0.92, LAMP / 2], [x - 0.2, 0.92, LAMP / 2]], { material: 'metal.dark', thickness: LAMP }))
+      thin.push(decal([[x - 0.15, 0.8, LAMP + 0.006], [x + 0.15, 0.8, LAMP + 0.006], [x + 0.15, 0.88, LAMP + 0.006], [x - 0.15, 0.88, LAMP + 0.006]], [0, 0, 1], glow))
     }
 
     return {
