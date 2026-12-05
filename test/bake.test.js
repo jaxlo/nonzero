@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bakeAll, bakeScenes, findAssets } from '../scripts/bake.mjs'
+import { buildAsset } from '../src/bake/asset.js'
 import { decodeMesh } from '../src/shared/mesh-format.js'
 import { signedVolume } from './helpers/mesh-topology.js'
 
@@ -79,13 +80,21 @@ test('the demo assets bake into decodable, outward-facing meshes, with the thin-
   assert.deepEqual(seen, names, 'onResult reports each as it finishes')
   for (const demo of ['boulder', 'kiosk', 'lamp-post']) assert.ok(names.includes(demo), `${demo} is one of the assets`)
 
+  // Which assets have thin geometry (src/bake/thin.js). A bare panel is a
+  // sheet with no inside: an asset made of panels is neither closed nor has
+  // a volume, and that is right. Only an asset that is all SDF must be a
+  // closed, outward-facing surface (the thin primitives have their own tests).
+  const hasThin = new Set()
+  for (const { name, file } of await findAssets(fileURLToPath(new URL('../assets', import.meta.url)))) {
+    if (buildAsset((await import(pathToFileURL(file).href)).default).thin) hasThin.add(name)
+  }
+
   for (const { name, skipped, triangles, seconds, warnings } of results) {
     assert.equal(skipped, false)
     assert.ok(seconds > 0)
     const mesh = decodeMesh(readFileSync(path.join(outDir, `${name}.mesh.bin`)))
     assert.equal(mesh.materials.length, triangles)
     assert.ok(triangles > 0, `${name} has triangles`)
-    assert.ok(signedVolume(mesh) > 0, `${name} faces outward`)
 
     const info = JSON.parse(readFileSync(path.join(outDir, `${name}.json`), 'utf8'))
     assert.equal(info.name, name)
@@ -97,8 +106,11 @@ test('the demo assets bake into decodable, outward-facing meshes, with the thin-
     const png = readFileSync(path.join(outDir, `${name}.png`))
     assert.ok(png.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), `${name}.png is a PNG`)
     assert.equal(info.report.triangles, triangles)
-    assert.equal(info.report.closed, true, `${name} is a closed surface`)
-    assert.ok(info.report.signedVolume > 0, `${name} is reported as facing outward`)
+    if (!hasThin.has(name)) {
+      assert.ok(signedVolume(mesh) > 0, `${name} faces outward`)
+      assert.equal(info.report.closed, true, `${name} is a closed surface`)
+      assert.ok(info.report.signedVolume > 0, `${name} is reported as facing outward`)
+    }
     assertInsideBounds(mesh, info.bounds, name)
   }
 
