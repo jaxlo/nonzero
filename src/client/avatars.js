@@ -81,8 +81,13 @@ const RUN_MIN_SPEED = 1
 // respawned, or a correction snapped it. The legs must not spin for that.
 const TELEPORT_SPEED = 3 * MOVEMENT_SPEED
 // How long a player must have been in the air before the fall clip plays, in
-// seconds. Stepping off a 0.3 m kerb takes a quarter of a second, and that
-// should stay a run, not a flash of raised arms.
+// seconds. Walking off a kerb or down a ramp is not a fall at all: the
+// character controller keeps a walking player on ground that is up to 0.3 m
+// below (CHARACTER_SNAP_DISTANCE). What is left is a tick in the air at such
+// an edge now and then, and drops just over that limit, which last a quarter
+// of a second. Neither should flash raised arms. The 1 m drop at a spawn
+// lasts 0.4 s, so the last part of it does show the fall.
+// test/avatars.test.js walks a real character over a kerb, a ramp and a ledge.
 const FALL_AFTER = 0.25
 
 const VERTEX_SHADER = /* glsl */ `
