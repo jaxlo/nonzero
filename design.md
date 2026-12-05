@@ -948,6 +948,11 @@ lookups built behind a toggle, D4).
     not `palette.bin`.
   - Section 9 is still empty: nothing was measured on the reference
     machine.
+  - After review, on the real test yard: the surface noise is sampled 0.47
+    of a cell behind a face, not half a cell. Half a cell put every wall
+    at an odd number of metres exactly between two cells, where the cell
+    of a pixel depended on the rasteriser's rounding; llvmpipe drew
+    streaks there, the Intel GPU did not.
 - 2026-12-05: second wave merged on `overnight/integration` as six sets of
   modules that nothing calls yet: `src/bake/qef.js`, `simplify-planar.js`,
   `thin.js`, `rig.js` with `quat.js` and `assets/avatar/`, `colormap.js`,
