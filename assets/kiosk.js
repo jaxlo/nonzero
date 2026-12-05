@@ -20,9 +20,16 @@
 //   repeat() makes the row of vents at the back from one box.
 // - A subtraction keeps the material of what is being cut, so the reveals
 //   are concrete like the walls.
+// - No two parallel faces are closer together than one cell. Two creases
+//   inside one grid cell share a single vertex and come out as one bevel
+//   between them. That is why the front windows are 1 m wide: at 1.25 m they
+//   left a 12.5 cm jamb beside the corner of the room, and it baked as a
+//   slant.
 //
-// Expect every corner to come out rounded off by a few centimetres: that is
-// the surface-nets mesher (src/bake/mesher.js), not this file.
+// Corners and edges come out sharp and every flat face as a few triangles
+// (264 for the whole kiosk): the mesher keeps creases and merges flat areas
+// (src/bake/mesher.js). A shape that should look soft instead says so, see
+// assets/boulder.js.
 
 import { box, mirror, repeat, subtract, translate, union } from '../src/bake/sdf.js'
 
@@ -43,7 +50,7 @@ export default {
 
     const front = depth / 2 - wall / 2 // z of the middle of the front wall
     const door = translate([0, 0.7, front], box([1.25, 3.4, 1.5])) // top edge at 2.4 m
-    const frontWindows = mirror('x', translate([1.75, 1.75, front], box([1.25, 1.25, 1.5])))
+    const frontWindows = mirror('x', translate([1.75, 1.75, front], box([1, 1.25, 1.5])))
     const sideWindows = mirror('x', translate([width / 2 - wall / 2, 1.75, 0], box([1.5, 1.25, 1.5])))
     const vents = translate([-1.5, 2.5, -front], repeat('x', 1.5, 3, box([0.75, 0.75, 1.5])))
 
