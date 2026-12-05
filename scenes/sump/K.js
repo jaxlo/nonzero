@@ -175,5 +175,8 @@ export default {
     { name: 'catwalk-from-court', position: [18, 2, -14], target: [10, 6, 0] },
     // Along the terrace, B1's face on the left, the trench below on the right.
     { name: 'catwalk-terrace', position: [33, 9.5, 23], target: [6, 6, 28] },
+    // From the court's far side up at the balcony: the ring on its struts,
+    // its planters' vines, the spur and the market run behind.
+    { name: 'catwalk-balcony-from-court', position: [-14, 3, -12], target: [-3, 6, 0] },
   ],
 }
