@@ -10,7 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Object3D, Quaternion, Vector3 } from 'three'
-import { quatFromAxisAngle, quatIdentity, quatMultiply, quatNormalize, quatRotate } from '../src/bake/quat.js'
+import { quatFromAxisAngle, quatMultiply, quatNormalize, quatRotate } from '../src/bake/quat.js'
 import { applyBone, createRig, sampleAnimations, solvePose } from '../src/bake/rig.js'
 import { JOINTS, RIG, SOLES } from '../assets/avatar/skeleton.js'
 import { CLIPS, FRAMES_PER_CLIP } from '../assets/avatar/animations.js'
@@ -54,7 +54,7 @@ test('quaternion rotations follow the right-hand rule documented in quat.js', ()
   assertClose(quatRotate(quatFromAxisAngle([1, 0, 0], QUARTER), [0, 1, 0]), [0, 0, 1], 1e-12, 'around X, +Y goes to +Z')
   assertClose(quatRotate(quatFromAxisAngle([0, 1, 0], QUARTER), [0, 0, 1]), [1, 0, 0], 1e-12, 'around Y, +Z goes to +X')
   assertClose(quatRotate(quatFromAxisAngle([0, 0, 1], QUARTER), [1, 0, 0]), [0, 1, 0], 1e-12, 'around Z, +X goes to +Y')
-  assertClose(quatRotate(quatIdentity(), [1, 2, 3]), [1, 2, 3], 0, 'identity')
+  assertClose(quatRotate([0, 0, 0, 1], [1, 2, 3]), [1, 2, 3], 0, 'identity')
 })
 
 test('quatMultiply(a, b) applies b first and then a', () => {

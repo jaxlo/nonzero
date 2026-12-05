@@ -19,11 +19,6 @@
 // - quatMultiply(a, b) is "b first, then a", like matrices: rotating v by
 //   the product equals rotating by b and then rotating the result by a.
 
-/** The rotation that does nothing. */
-export function quatIdentity() {
-  return [0, 0, 0, 1]
-}
-
 /**
  * Rotation by `radians` around `axis`, which must be unit length.
  * @param {number[]} axis [x, y, z]
