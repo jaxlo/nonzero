@@ -51,6 +51,9 @@ export default {
       [0, (height - FOUNDATION) / 2, run + platformDepth / 2],
       box([platformWidth, height + FOUNDATION, platformDepth], 'concrete.dark')
     )
-    return union(ramp, platform)
+    // The platform first: where the two overlap (the ramp's block ends inside
+    // the platform, with its top in the platform's top), a union takes the
+    // material of the child listed first, and that strip belongs to the platform.
+    return union(platform, ramp)
   },
 }
