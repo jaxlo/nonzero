@@ -55,7 +55,9 @@
 //           catwalk. `walkable: true` means the top face is a walking surface.
 //           `holes` names other volumes whose outline is cut out of this one,
 //           which is how the round court is sunk into the plaza floor and how
-//           the steps around it are rings.
+//           the steps around it are rings. `underpass: true` marks a short
+//           span that may roof a walkway below the usual 6 m (see
+//           checkClearance in the checker); the footbridge is the only one.
 // ramps     A straight slope from `start` to `end` (the centres of its two
 //           ends), `width` across. Solid underneath down to its lower end, so
 //           nobody walks under a ramp. `kind: 'stairs'` is a hint to draw
@@ -67,6 +69,9 @@
 //           capsule's centre is 1 m higher. Landmarks are places a player can
 //           stand, one or more per zone, and the checker proves each can be
 //           walked to from the spawn ring.
+// routes    A walk that must exist from one landmark to another without
+//           leaving the surfaces of one zone. The trench is one: it is a way
+//           through, not two ways in.
 // cameras   Eye position, yaw, pitch, and `sees`: names of volumes, ramps or
 //           landmarks that should be in the picture taken from there. The
 //           checker proves the camera FACES each of them, not that nothing
@@ -78,9 +83,14 @@
 //
 // DECISIONS MADE WHILE MEASURING (each is a question for the maintainer)
 // ----------------------------------------------------------------------
-// - The footbridge is a solid causeway, so the trench is two dead-end halves,
-//   each with its own ramp. A deck at plaza level over a 3 m trench would roof
-//   the trench at 3 m, and the camera rule wants 6 m.
+// - The footbridge is an open span (confirmed by the maintainer, 2026-12-05):
+//   a 0.25 m deck at plaza level, 3 m wide, with the trench running through
+//   under it. The camera rule wants 6 m over every walkway and a deck at plaza
+//   level over a 3 m trench leaves 2.75 m, so the rule cannot hold there. The
+//   alternatives were a trench 6 m deep at the crossing (a pit, and two more
+//   ramps) or an exemption; the footbridge is marked `underpass: true`, which
+//   the checker allows for a span of at most 3 m with 2.5 m under it. What
+//   that costs the camera is worked out at checkClearance.
 // - The court is sunk 1 m by four 0.25 m steps with 1 m treads all round, so
 //   it can be left in any direction and no riser is near the 0.35 m auto-step
 //   limit.
@@ -113,8 +123,8 @@ export const sump = {
     M: 'market lane',
     A1: 'the alley: trench-side terrace, then a dog-leg north and east',
     P: 'pocket yard, a dead end with a vending-machine shrine',
-    T: 'service trench, 3 m deep',
-    F: 'footbridge across the trench',
+    T: 'service trench, 3 m deep, a through-route from one end ramp to the other',
+    F: 'footbridge across the trench, an open span',
     K: 'catwalk loop at +6 m',
     G: 'roof garden at +9 m',
     D: 'cart depot',
@@ -181,14 +191,15 @@ export const sump = {
     { name: 'depot-bed-south', zone: 'D', kind: 'structure', level: 'plaza', centre: [-22.5, 0.5, -8], size: [3, 1, 12], yaw: 0 },
 
     // --- T and F: the trench and the footbridge --------------------------
-    // The trench is the 6 m gap between plaza-floor and north-floor. Its two
-    // ends are landings at plaza level where the trench ramps come up; the
-    // footbridge is a solid causeway, which splits the trench in two.
+    // The trench is the 6 m gap between plaza-floor and north-floor: one
+    // floor from the foot of one end ramp to the foot of the other. Its two
+    // ends are landings at plaza level where the ramps come up. The
+    // footbridge is a deck across it on the Root's north-south axis, an open
+    // span with nothing standing in the trench under it.
     { name: 'trench-landing-west', zone: 'T', kind: 'floor', level: 'plaza', centre: [38.5, -2, 21], size: [3, 4, 6], yaw: 0, walkable: true },
     { name: 'trench-landing-east', zone: 'T', kind: 'floor', level: 'plaza', centre: [-48.5, -2, 21], size: [3, 4, 6], yaw: 0, walkable: true },
-    { name: 'trench-floor-west', zone: 'T', kind: 'floor', level: 'trench', centre: [14.25, -3.5, 21], size: [25.5, 1, 6], yaw: 0, walkable: true },
-    { name: 'trench-floor-east', zone: 'T', kind: 'floor', level: 'trench', centre: [-19.25, -3.5, 21], size: [35.5, 1, 6], yaw: 0, walkable: true },
-    { name: 'footbridge', zone: 'F', kind: 'floor', level: 'plaza', centre: [0, -2, 21], size: [3, 4, 6], yaw: 0, walkable: true },
+    { name: 'trench-floor', zone: 'T', kind: 'floor', level: 'trench', centre: [-5, -3.5, 21], size: [64, 1, 6], yaw: 0, walkable: true },
+    { name: 'footbridge', zone: 'F', kind: 'floor', level: 'plaza', centre: [0, -0.125, 21], size: [3, 0.25, 6], yaw: 0, walkable: true, underpass: true },
 
     // --- A1: the alley ----------------------------------------------------
     // First leg: the 4 m terrace between the trench and the buildings.
@@ -282,9 +293,12 @@ export const sump = {
     { name: 'catwalk-over-trench', zone: 'K', position: [30.25, 6, 21] },
     { name: 'catwalk-over-yard', zone: 'K', position: [-10, 6, 37.75] },
     { name: 'footbridge-middle', zone: 'F', position: [0, 0, 21] },
-    // The two dead ends of the trench, either side of the footbridge causeway.
-    { name: 'culvert-west', zone: 'T', position: [4, -3, 21] },
-    { name: 'culvert-east', zone: 'T', position: [-4, -3, 21] },
+    // In the trench: on the west ramp where the catwalk crosses 8 m overhead
+    // (the ramp is 2.1 m down at x = 30), and on the floor under the footbridge
+    // (south of the trench's centre line, where its name is clear of the
+    // floor's on the drawing).
+    { name: 'trench-under-catwalk', zone: 'T', position: [30, -2.1, 21] },
+    { name: 'under-footbridge', zone: 'T', position: [0, -3, 19.5] },
     { name: 'trench-ramp-top-west', zone: 'T', position: [38, 0, 21] },
     { name: 'trench-ramp-top-east', zone: 'T', position: [-48, 0, 21] },
     { name: 'alley-mouth', zone: 'A1', position: [0, 0, 29] },
@@ -298,6 +312,11 @@ export const sump = {
     { name: 'depot-roller-door', zone: 'D', position: [-39.5, 0, 0] },
   ],
 
+  // Walks that must exist, each on the surfaces of one zone only.
+  routes: [
+    { name: 'trench-through', zone: 'T', from: 'trench-ramp-top-west', to: 'trench-ramp-top-east', note: 'down the west ramp, under the catwalk, along the floor, under the footbridge, up the east ramp' },
+  ],
+
   // Viewpoints for screenshots once the place exists. Eye height 3 m above
   // the walking surface is where the game's own camera rides. Negative
   // pitch looks down.
@@ -309,8 +328,8 @@ export const sump = {
     { name: 'alley-mouth-view', position: [0, 3, 14], yaw: 0, pitch: 0, sees: ['footbridge', 'a1-leg-north', 'k-alley', 'b2-front'], note: 'the alley mouth between B1 and B2' },
     { name: 'alley-reveal-view', position: [0, 3, 37], yaw: 180 * DEG, pitch: 0, sees: ['root-stack', 'footbridge'], note: 'looking back out of the alley: the Root on axis' },
     { name: 'yard-view', position: [-15, 4, 37], yaw: -110 * DEG, pitch: -10 * DEG, sees: ['vending-shrine', 'k-roof-stairs'], note: 'entering the yard: shrine ahead, stairs to the roof overhead' },
-    { name: 'trench-west-view', position: [25, -1, 21], yaw: -90 * DEG, pitch: 0, sees: ['trench-floor-west', 'footbridge'], note: 'along the west half of the trench to the causeway' },
-    { name: 'trench-east-view', position: [-35, -1, 21], yaw: 90 * DEG, pitch: 0, sees: ['trench-floor-east', 'footbridge'], note: 'along the east half of the trench to the causeway' },
+    { name: 'trench-west-view', position: [25, -1, 21], yaw: -90 * DEG, pitch: 0, sees: ['trench-floor', 'footbridge'], note: 'east along the trench from the foot of the west ramp: the footbridge crosses overhead and the trench carries on under it' },
+    { name: 'trench-east-view', position: [-35, -1, 21], yaw: 90 * DEG, pitch: 0, sees: ['trench-floor', 'footbridge'], note: 'west along the trench from the foot of the east ramp, the footbridge 35 m ahead' },
     { name: 'spur-view', position: [33, 9, 0], yaw: -90 * DEG, pitch: -15 * DEG, sees: ['k-spur', 'root-balcony', 'root-stack'], note: 'from the catwalk junction along the spur' },
     { name: 'roof-garden-view', position: [-30, 13, 38], yaw: 142 * DEG, pitch: -15 * DEG, sees: ['root-stack', 'service-lane-north'], note: 'the reward for climbing: the court from the roof garden. The footbridge is hidden by B2 and the yard wall' },
     { name: 'depot-view', position: [-27, 3, -9], yaw: -65 * DEG, pitch: -5 * DEG, sees: ['depot-shed', 'depot-apron'], note: 'the depot apron and the roller door' },

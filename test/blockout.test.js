@@ -57,8 +57,8 @@ test('the measurements design.md section 6 gives are the ones in the scene', () 
   const top = (name) => volume(sump, name).centre[1] + size(name)[1] / 2
   // M: a lane 4 m wide and 30 m long.
   assert.deepEqual([size('market-lane')[0], size('market-lane')[2]], [4, 30])
-  // T: 6 m wide and 3 m deep, in two halves either side of the footbridge.
-  for (const half of ['trench-floor-west', 'trench-floor-east']) assert.deepEqual([size(half)[2], top(half)], [6, -3])
+  // T: 6 m wide and 3 m deep.
+  assert.deepEqual([size('trench-floor')[2], top('trench-floor')], [6, -3])
   // C: the court is sunk 1 m and the stack is 25 m tall.
   assert.deepEqual([top('court-floor'), size('root-stack')[1]], [-1, 25])
   // P: about 10 m square.
@@ -85,6 +85,39 @@ test('the catwalk is a loop: with either R1 or R2 gone, every landmark is still 
     s.volumes = s.volumes.filter((v) => v.name !== 'k-terrace')
   })
   assert.deepEqual(checkReachable(cut).map((p) => p.split(' ')[0]), ['catwalk-over-yard', 'r2-top', 'roof-garden-walk', 'greenhouse-door'])
+})
+
+test('the trench is a through-route under the open span of the footbridge and under the catwalk', () => {
+  // One floor from the foot of one end ramp to the foot of the other.
+  const floor = volume(sump, 'trench-floor')
+  const feet = sump.ramps.filter((r) => r.zone === 'T').map((r) => r.start[0]).sort((a, b) => a - b)
+  assert.deepEqual([floor.centre[0] - floor.size[0] / 2, floor.centre[0] + floor.size[0] / 2], feet)
+  // The footbridge is a thin deck at plaza level across the whole 6 m, and the
+  // only volume that claims the underpass exemption. Without the exemption
+  // the clearance rule reports what is really under it: 2.75 m.
+  const bridge = volume(sump, 'footbridge')
+  assert.deepEqual([bridge.centre[1] + bridge.size[1] / 2, bridge.size[1], bridge.size[2]], [0, 0.25, 6])
+  assert.deepEqual(sump.volumes.filter((v) => v.underpass).map((v) => v.name), ['footbridge'])
+  assert.deepEqual(
+    checkClearance(broken((s) => { delete volume(s, 'footbridge').underpass })),
+    ['footbridge roofs trench-floor with 2.75 m of clearance; the minimum is 6']
+  )
+  // The walk is listed as a route, so the routes rule holds it to the trench.
+  assert.deepEqual(sump.routes.map((r) => [r.zone, r.from, r.to]), [['T', 'trench-ramp-top-west', 'trench-ramp-top-east']])
+  // It passes under both crossings: each landmark is on a trench surface, and
+  // straight above it is the thing it is named after.
+  const under = (landmark, name) => {
+    const [x, y, z] = point(sump, landmark).position
+    const v = volume(sump, name)
+    return Math.abs(x - v.centre[0]) < v.size[0] / 2 && Math.abs(z - v.centre[2]) < v.size[2] / 2 && y < v.centre[1]
+  }
+  assert.ok(under('under-footbridge', 'footbridge') && under('trench-under-catwalk', 'k-market'))
+  for (const name of ['under-footbridge', 'trench-under-catwalk']) assert.equal(point(sump, name).zone, 'T')
+  // With either end ramp gone the trench is still walked into from the other
+  // end. (Without the west ramp, the landmark that stood on it stands on nothing.)
+  const without = (name) => broken((s) => { s.ramps = s.ramps.filter((r) => r.name !== name) })
+  assert.deepEqual(checkReachable(without('trench-ramp-east')), [])
+  assert.deepEqual(checkReachable(without('trench-ramp-west')).map((p) => p.split(' ')[0]), ['trench-under-catwalk'])
 })
 
 test('every zone of design.md section 6 is present', () => {
@@ -220,13 +253,13 @@ test('camera clearance: a roof lower than 6 m over a walkable place is reported'
     checkClearance(broken((s) => { volume(s, 'solar-canopy').centre[1] -= 1 })),
     ['solar-canopy roofs b3-podium with 5 m of clearance; the minimum is 6']
   )
-  // A deck at plaza level across the trench: the reason the footbridge is a
-  // causeway. It is a floor, not a catwalk, so the 3 m from trench floor to
-  // deck level is measured to the 0.25 m deck's underside.
+  // A second deck at plaza level across the trench. It is a floor, not a
+  // catwalk, so the 3 m from trench floor to deck level is measured to the
+  // 0.25 m deck's underside.
   const decked = broken((s) => {
     s.volumes.push({ name: 'deck', zone: 'F', kind: 'floor', level: 'plaza', centre: [10, -0.125, 21], size: [3, 0.25, 6], yaw: 0, walkable: true })
   })
-  assert.deepEqual(checkClearance(decked), ['deck roofs trench-floor-west with 2.75 m of clearance; the minimum is 6'])
+  assert.deepEqual(checkClearance(decked), ['deck roofs trench-floor with 2.75 m of clearance; the minimum is 6'])
 })
 
 test('camera clearance: a short span marked as an underpass may be low, and nothing else may', () => {
@@ -242,14 +275,14 @@ test('camera clearance: a short span marked as an underpass may be low, and noth
   // Too long: 4 m of deck is said so, and is held to the 6 m again.
   assert.deepEqual(checkClearance(decked((deck) => { deck.size[0] = 4 })), [
     'deck is marked as an underpass but is 4 m long; the limit is 3, so it is held to 6 m of clearance',
-    'deck roofs trench-floor-west with 2.75 m of clearance; the minimum is 6',
+    'deck roofs trench-floor with 2.75 m of clearance; the minimum is 6',
   ])
   // Too low: a 1 m thick deck leaves 2 m, which is the capsule and no air.
   const low = decked((deck) => {
     deck.size[1] = 1
     deck.centre[1] = -0.5
   })
-  assert.deepEqual(checkClearance(low), ['deck roofs trench-floor-west with 2 m of clearance; the minimum is 2.5'])
+  assert.deepEqual(checkClearance(low), ['deck roofs trench-floor with 2 m of clearance; the minimum is 2.5'])
 })
 
 test('camera clearance: a prop hung on a wall is a roof too', () => {
@@ -308,9 +341,29 @@ test('reachable: walling off the alley mouth cuts off the alley and the yard, an
   assert.deepEqual(checkReachable(walled).map((p) => p.split(' ')[0]), ['alley-mouth', 'ladder-to-nowhere', 'vending-shrine'])
 })
 
-test('reachable: without its ramp a trench half can only be fallen into, which does not count', () => {
-  const problems = checkReachable(broken((s) => { s.ramps = s.ramps.filter((r) => r.name !== 'trench-ramp-east') }))
-  assert.deepEqual(problems.map((p) => p.split(' ')[0]), ['culvert-east'])
+test('reachable: without its ramps the trench can only be fallen into, which does not count', () => {
+  const problems = checkReachable(broken((s) => { s.ramps = s.ramps.filter((r) => r.zone !== 'T') }))
+  // The first of the two stood on the west ramp, so now it stands on nothing.
+  assert.deepEqual(problems.map((p) => p.split(' ')[0]), ['trench-under-catwalk', 'under-footbridge'])
+})
+
+test('routes: a causeway in place of the span, or a pier under it, stops the trench being a way through', () => {
+  const causeway = broken((s) => {
+    Object.assign(volume(s, 'footbridge'), { centre: [0, -2, 21], size: [3, 4, 6] })
+  })
+  const blocked = ['route trench-through: trench-ramp-top-east cannot be walked to from trench-ramp-top-west on the surfaces of zone T']
+  assert.deepEqual(checkRoutes(causeway), blocked)
+  // A pier that leaves half a metre either side: a point would pass, the 1 m wide player does not.
+  const pier = broken((s) => {
+    s.volumes.push({ name: 'pier', zone: 'F', kind: 'structure', level: 'trench', centre: [0, -1.625, 21], size: [1, 2.75, 5], yaw: 0 })
+  })
+  assert.deepEqual(checkRoutes(pier), blocked)
+  // A slimmer pier in the middle leaves 2.5 m either side, and the way is open.
+  assert.deepEqual(checkRoutes(broken((s) => {
+    s.volumes.push({ name: 'pier', zone: 'F', kind: 'structure', level: 'trench', centre: [0, -1.625, 21], size: [1, 2.75, 1], yaw: 0 })
+  })), [])
+  // Both trench halves stay reachable behind the causeway, which is why reachability was not enough.
+  assert.deepEqual(checkReachable(causeway).filter((p) => !p.startsWith('under-footbridge')), [])
 })
 
 test('reachable: a gap narrower than the capsule is not a way through', () => {
