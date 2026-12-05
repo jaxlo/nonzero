@@ -99,13 +99,15 @@ export default {
       panel([[SIDE - 0.03, -0.1, z1], [SIDE - 0.03, -0.1, z0], [SIDE - 0.03, 0.4, z0 + 0.25], [SIDE - 0.03, 0.4, z1 - 0.25]], { material: 'moss.wet', thickness: 0.02 }))
 
     // Collision: the ramp and the wing as solids, and a 1.1 m wall 0.25 m
-    // thick where the railing is.
+    // thick where the railing is. The wall starts where the railing does,
+    // at the foot (z = 0): carried on over the buried toe it was an unseen
+    // kerb 0.6 m tall on the terrace, a metre short of the first post.
     const solid = union(
       intersect(rampBlock, underSlope()),
       translate([0, (RISE - FOUNDATION) / 2, wingZ], box([WIDTH, RISE + FOUNDATION, LANDING])),
     )
     const railWall = intersect(
-      translate([SIDE + 0.125, (RISE + 1.1 - FOUNDATION) / 2, (LENGTH - TOE) / 2], box([0.25, RISE + 1.1 + FOUNDATION, LENGTH + TOE])),
+      translate([SIDE + 0.125, (RISE + 1.1 - FOUNDATION) / 2, LENGTH / 2], box([0.25, RISE + 1.1 + FOUNDATION, LENGTH])),
       underSlope(1.1),
     )
 
