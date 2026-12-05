@@ -11,7 +11,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm install
 COPY . .
-RUN npx vite build --outDir dist-client
+# Meshes are baked at build time, never in the browser (design.md D8). Vite
+# then copies public/baked/ into the build output.
+RUN node scripts/bake.mjs && npx vite build --outDir dist-client
 
 # ---- runtime ----
 FROM docker.io/library/node:24-slim
