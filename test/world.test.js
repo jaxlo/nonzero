@@ -123,8 +123,9 @@ test('a page instead of a mesh (the dev server\'s answer for a missing file) cou
 })
 
 test('without the colormap nothing is drawn and the reason is logged once', async (t) => {
-  const { scene, floor, errors } = await setup(t, { '/baked/scenes/testyard.mesh.bin': BOX_FILE })
+  const { scene, floor, errors, world } = await setup(t, { '/baked/scenes/testyard.mesh.bin': BOX_FILE })
   assert.equal(scene.children.length, 0)
+  assert.deepEqual(world.debugState(), {}, 'what a screenshot script sees while nothing is drawn')
   assert.equal(floor.visible, true)
   assert.equal(errors().length, 1)
   assert.match(errors()[0], /npm run bake.*\/baked\/colormap\.bin: HTTP 404/)

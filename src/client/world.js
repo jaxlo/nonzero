@@ -109,7 +109,8 @@ function createSky(material) {
  * @param {string} context.levelName           which scene under /baked/scenes/ is the level
  * @returns {{loaded: Promise<void>, debugState: () => object}}
  *   `loaded` settles when loading has ended, whether it worked or not (a
- *   failure is a console.error); `debugState` is for window.debugState.
+ *   failure is a console.error); `debugState` is for window.debugState and
+ *   is empty until something is drawn.
  */
 export function registerWorld({ features, scene, camera, clock, onFrame, floor, dayStart, levelName }) {
   const materials = createWorldMaterials(camera)
@@ -217,6 +218,6 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
 
   return {
     loaded,
-    debugState: () => ({ ...drawn, dayFraction: fraction, lightIntensity: uniforms.lightIntensity.value }),
+    debugState: () => (drawn ? { ...drawn, dayFraction: fraction, lightIntensity: uniforms.lightIntensity.value } : {}),
   }
 }
