@@ -242,6 +242,136 @@ test('degenerate input still returns a finite point inside the cell', () => {
   // Crossings that are not in the cell, or not numbers: still inside.
   assertInside(solveCellVertex([[5, 5, 5], [7, -3, 0.5]], [[1, 0, 0], [0, 1, 0]], UNIT_MIN, UNIT_MAX), UNIT_MIN, UNIT_MAX)
   assertInside(solveCellVertex([[NaN, 0.5, 0.5]], [[1, 0, 0]], UNIT_MIN, UNIT_MAX), UNIT_MIN, UNIT_MAX)
+
+  // Infinite crossings or normals (a division by zero upstream): still inside.
+  assertInside(solveCellVertex([[Infinity, 0.5, 0.5], [0.2, 0.5, 0.5]], [[1, 0, 0], [0, 1, 0]], UNIT_MIN, UNIT_MAX), UNIT_MIN, UNIT_MAX)
+  assertInside(solveCellVertex([[Infinity, 0, 0], [-Infinity, 0, 0]], [[1, 0, 0], [1, 0, 0]], UNIT_MIN, UNIT_MAX), UNIT_MIN, UNIT_MAX)
+  assertClose(solveCellVertex(points, [[Infinity, 0, 0], [0, -Infinity, 0]], UNIT_MIN, UNIT_MAX), [0.4, 0.5, 0.6], 1e-12)
+})
+
+test('a wall whose normals are a few degrees off is still treated as a wall', () => {
+  // Sampled normals are never exact. Four crossings of the wall y = 0.5, each
+  // normal leaning 3 degrees a different way, describe four planes that do
+  // meet in a point, but nowhere meaningful. The solver must not chase it:
+  // the vertex stays within a few percent of a cell of the mass point.
+  // (Three degrees is well under the 11 or so that RANK_TOLERANCE calls
+  // flat. Lower that constant below about 0.004 and this is the test that
+  // objects, with the vertex sliding a fifth of a cell along the wall.)
+  const lean = Math.tan((3 * Math.PI) / 180)
+  const points = [[0, 0.5, 0], [1, 0.5, 0], [0, 0.5, 1], [1, 0.5, 1]]
+  const normals = [[lean, 1, 0], [0, 1, lean], [-lean, 1, lean], [lean, 1, -lean]].map(normalize)
+  assertClose(solveCellVertex(points, normals, UNIT_MIN, UNIT_MAX), [0.5, 0.5, 0.5], 0.03)
+})
+
+test('the length and the sign of the normals do not matter, only their direction', () => {
+  // Gradients that were never normalised, or that point into the solid, are
+  // the same planes. (This holds because the rank cutoff is relative.)
+  const points = [[0.4, 0.1, 0.2], [0.4, 0.3, 0.9], [0.1, 0.5, 0.3], [0.2, 0.5, 0.6], [0.3, 0.2, 0.7]]
+  const normals = [[1, 0, 0], [1, 0, 0], [0, 1, 0], [0, 1, 0], [0, 0, 1]]
+  const corner = [0.4, 0.5, 0.7]
+  for (const scale of [-1, 1e-3, 1e3]) {
+    const scaled = normals.map((n) => n.map((c) => c * scale))
+    assertClose(solveCellVertex(points, scaled, UNIT_MIN, UNIT_MAX), corner, 1e-12)
+  }
+})
+
+test('a corner exactly on the cell boundary is kept', () => {
+  // Buildings placed on the grid put their corners on cell corners and faces.
+  const normals = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+  // Every crossing is the corner itself, at the cell's maximum corner.
+  assert.deepEqual(solveCellVertex([[1, 1, 1], [1, 1, 1], [1, 1, 1]], normals, UNIT_MIN, UNIT_MAX), [1, 1, 1])
+  // A corner in the middle of the -x face, seen from crossings elsewhere.
+  const points = [[0, 0.2, 0.9], [0.3, 0.5, 0.1], [0.7, 0.2, 0.5]]
+  assertClose(solveCellVertex(points, normals, UNIT_MIN, UNIT_MAX), [0, 0.5, 0.5], 1e-12)
+})
+
+test('many crossings are as good as a few', () => {
+  // Far more than the twelve a cell can have, to show nothing accumulates.
+  const corner = [0.4, 0.5, 0.7]
+  const random = seededRandom(7)
+  const points = new Float64Array(3 * 30000)
+  const normals = new Float64Array(3 * 30000)
+  for (let i = 0; i < 30000; i++) {
+    const wall = i % 3
+    for (let k = 0; k < 3; k++) points[3 * i + k] = k === wall ? corner[k] : random()
+    normals[3 * i + wall] = 1
+  }
+  assertClose(solveCellVertex(points, normals, UNIT_MIN, UNIT_MAX), corner, 1e-9)
+})
+
+/**
+ * What a mesher will do: walk a grid of 25 cm cells over a signed distance
+ * function, find where the surface crosses each cell's edges (bisection),
+ * take the normal there (central differences) and ask the solver for the
+ * cell's vertex. Returns how far the worst vertex is from the surface, for
+ * the solver and for the mass point, and the number of surface cells.
+ */
+function sampleShape(distance) {
+  const size = 0.25
+  const cellsPerAxis = 12
+  const origin = (-cellsPerAxis * size) / 2
+  const result = { cells: 0, worstVertex: 0, worstMass: 0 }
+  for (let cell = 0; cell < cellsPerAxis ** 3; cell++) {
+    const index = [cell % cellsPerAxis, Math.floor(cell / cellsPerAxis) % cellsPerAxis, Math.floor(cell / cellsPerAxis ** 2)]
+    const cellMin = index.map((i) => origin + i * size)
+    const cellMax = cellMin.map((low) => low + size)
+    const corners = []
+    for (let c = 0; c < 8; c++) corners.push(cellMin.map((low, k) => low + ((c >> k) & 1) * size))
+    const points = []
+    const normals = []
+    for (let a = 0; a < 8; a++) {
+      for (const b of [a | 1, a | 2, a | 4]) {
+        if (b === a || distance(corners[a]) < 0 === distance(corners[b]) < 0) continue
+        let inside = distance(corners[a]) < 0 ? corners[a] : corners[b]
+        let outside = inside === corners[a] ? corners[b] : corners[a]
+        for (let step = 0; step < 40; step++) {
+          const middle = inside.map((c, k) => (c + outside[k]) / 2)
+          if (distance(middle) < 0) inside = middle
+          else outside = middle
+        }
+        points.push(inside)
+        normals.push(normalize(inside.map((_, k) => {
+          const ahead = inside.slice()
+          const behind = inside.slice()
+          ahead[k] += 1e-4
+          behind[k] -= 1e-4
+          return distance(ahead) - distance(behind)
+        })))
+      }
+    }
+    if (points.length === 0) continue
+    const vertex = solveCellVertex(points, normals, cellMin, cellMax)
+    assertInside(vertex, cellMin, cellMax)
+    result.cells++
+    result.worstVertex = Math.max(result.worstVertex, Math.abs(distance(vertex)))
+    result.worstMass = Math.max(result.worstMass, Math.abs(distance(massPoint(points))))
+  }
+  return result
+}
+
+test('on a sampled box every vertex lies on the surface: faces, edges and corners', () => {
+  // A box that is not aligned with the grid lines (but is with the axes).
+  const centre = [0.07, 0.03, 0.11]
+  const half = [1.03, 0.61, 0.77]
+  const box = (p) => {
+    const q = p.map((c, k) => Math.abs(c - centre[k]) - half[k])
+    return Math.hypot(...q.map((c) => Math.max(c, 0))) + Math.min(Math.max(...q), 0)
+  }
+  const { cells, worstVertex, worstMass } = sampleShape(box)
+  assert.ok(cells > 200)
+  assert.ok(worstVertex < 1e-9, `worst vertex is ${worstVertex} m off the box`)
+  assert.ok(worstMass > 0.05) // the mass point bevels the corners by centimetres
+})
+
+test('on a sampled sphere no vertex spikes away from the surface', () => {
+  // Tangent planes of a convex surface meet slightly outside it, so the
+  // solver's vertex floats where the mass point sinks. Both stay within a
+  // tenth of a 25 cm cell of a 1 m sphere, and the solver is not much worse.
+  const sphere = (p) => Math.hypot(p[0] - 0.03, p[1] - 0.07, p[2] - 0.02) - 1
+  const { cells, worstVertex, worstMass } = sampleShape(sphere)
+  assert.ok(cells > 200)
+  assert.ok(worstVertex < 0.025, `worst vertex is ${worstVertex} m off the sphere`)
+  assert.ok(worstVertex < 1.25 * worstMass, `${worstVertex} against the mass point's ${worstMass}`)
 })
 
 test('triples may be typed arrays, and the two arguments may differ in layout', () => {
