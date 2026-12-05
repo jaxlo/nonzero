@@ -91,10 +91,12 @@ const LIGHT_BANDS = 4
 // hand-over between sun and moon, when there is no directional light at all.
 const SKY_FILL = 0.3
 
-// Edge of a cell of surface noise, in metres: about the size of a brick's
-// short side. Larger reads as camouflage, smaller turns to shimmer a few
-// metres away.
-export const NOISE_CELL = 0.08
+// Edge of a cell of surface noise, in metres: about a coarse grain of
+// concrete or the gap between paving joints. At 8 cm, the size of a brick's
+// short side, a floor near the camera read as two-tone camouflage: a pattern,
+// not a material. Smaller turns to shimmer, so the noise fades out sooner
+// (NOISE_FADE_*).
+export const NOISE_CELL = 0.04
 
 // The noise is sampled this far BEHIND the surface, in cells. Sampled on the
 // surface itself, a wall that lies exactly between two cells (and walls are
@@ -107,15 +109,25 @@ export const NOISE_CELL = 0.08
 // (Intel's GPUs happen to interpolate a constant exactly, so it looked fine
 // there). With 0.47 a wall at any multiple of 5 mm is at least 0.03 of a
 // cell away from a boundary. That holds for a cell of 8 cm; check again if
-// NOISE_CELL changes (test/world-material.test.js does).
+// NOISE_CELL changes (test/world-material.test.js does; at 4 cm it holds
+// with the same margin).
 export const NOISE_INSET = 0.47
 
 // The noise fades out between these two distances from the camera, in
-// metres. Further away a cell is smaller than a pixel (at 30 m a pixel of a
-// 720-line picture is 6 cm wide), where the noise no longer reads as texture
+// metres. Further away a cell is smaller than a pixel (at 19 m a pixel of a
+// 720-line picture is 4 cm wide), where the noise no longer reads as texture
 // and only crawls when the camera moves.
-const NOISE_FADE_START = 15
-const NOISE_FADE_END = 35
+const NOISE_FADE_START = 10
+const NOISE_FADE_END = 22
+
+// Near the camera a cell covers many pixels, and a strong noise flips whole
+// cells between the two light bands: blotches. So the noise is gentler there:
+// at NOISE_NEAR_GAIN of its strength up to NOISE_NEAR_GAIN * NOISE_FULL_AT
+// metres, rising linearly to full strength at NOISE_FULL_AT. Up close it then
+// only nudges the pixels the dither already put near a band's edge, which
+// reads as the grain of a material.
+const NOISE_NEAR_GAIN = 0.5
+const NOISE_FULL_AT = 8
 
 // The facet-to-facet variation (the random byte of a face): at a noise
 // strength of 1 a facet's light, which runs from 0 to 1, moves by up to plus
@@ -250,6 +262,7 @@ void main() {
 
 #if NOISE == 1
   float noise = (hash(uvec3(ivec3(floor(vNoisePos)))) - 0.5) * noiseStrength
+    * clamp(depth * ${glsl(1 / NOISE_FULL_AT)}, ${glsl(NOISE_NEAR_GAIN)}, 1.0)
     * clamp((${glsl(NOISE_FADE_END)} - depth) / ${glsl(NOISE_FADE_END - NOISE_FADE_START)}, 0.0, 1.0);
 #else
   float noise = 0.0;
