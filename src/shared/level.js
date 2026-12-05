@@ -18,7 +18,7 @@
 // vertex. Two triangles that share an edge then also share two indices, and
 // that is how Rapier knows they are neighbours (which it needs to treat the
 // edge between two coplanar triangles as part of a flat surface and not as a
-// ridge; see createPhysicsWorld).
+// ridge; see triangleMesh() in shared/physics.js).
 //
 // The rule is fixed, so that the same file gives the same arrays everywhere:
 //   - two corners are the same vertex when all three coordinates are equal as

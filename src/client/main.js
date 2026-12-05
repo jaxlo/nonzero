@@ -5,6 +5,10 @@
 //                 corrected against server states by exact replay.
 // Remote players: wireframes interpolated between server snapshots
 //                 (client/remote-players.js).
+// The level:      its collision mesh is fetched before the physics world is
+//                 created (client/load-level.js). The welcome message says
+//                 which level the server runs on; if this page has another
+//                 one, or none, the HUD says so in red.
 //
 // With `?debug` in the URL, the hooks in client/debug.js apply: a fixed
 // camera, scripted input, and window.debugState() for scripts/shot.mjs.
