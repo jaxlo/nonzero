@@ -70,6 +70,13 @@ const tree = (at, height, palette = 'green') =>
   ({ asset: 'foliage/tree', at, yaw: (next++ * 101) % 360 * DEG, params: { height, palette }, seed: next % 4 })
 const basket = (at, facing) =>
   ({ asset: 'foliage/hanging-basket', at, yaw: FACING[facing], seed: seed() })
+// Glowing mushrooms: the only plant that lights the night, so only a few
+// clusters, in the damp shaded corners (the trench, the Root's foot, the
+// yard and the alley), never on a route. They count their own seeds, so
+// adding them left every other plant's seed (and shape) as it was.
+let nextFungus = 1
+const fungus = (at, glow, radius = 0.4, size = 1.5) =>
+  ({ asset: 'foliage/glow-fungus', at, params: { glow, radius, size, count: Math.round(6 + radius * 10) }, seed: nextFungus++ })
 
 // --- The Root (zone C): vines on the stack, a fringe from the balcony, a
 // ring of ferns and moss at the foot, moss and weeds on the court's treads.
@@ -90,6 +97,7 @@ for (let i = 0; i < 8; i++) {
   const b = a + 22.5 * DEG
   root.push(fern([4.9 * Math.sin(b), -1, 4.9 * Math.cos(b)], 0.9, true))
   root.push(moss([5 * Math.sin(a), -1, 5 * Math.cos(a)], 2.2, 1.2, i % 2 ? 'dark' : 'moss', -a))
+  if (i % 2 === 0) root.push(fungus([4.6 * Math.sin(a - 8 * DEG), -1, 4.6 * Math.cos(a - 8 * DEG)], i % 4 ? 'neon.violet' : 'neon.teal', 0.45))
   if (i % 3 === 0) root.push(shrub([5.2 * Math.sin(b + 0.3), -1, 5.2 * Math.cos(b + 0.3)], 1.1, 'dark'))
   // On the treads (r 11..14, at -0.75, -0.5, -0.25): moss against each
   // riser and weeds in the joints.
@@ -182,6 +190,10 @@ for (const x of [-33, -20, -8, 8, 21]) {
   trench.push(fern([x, -3, 18.7], 0.7, true))
   trench.push(fern([x + 5, -3, 23.3], 0.7, true))
 }
+// Glowing mushrooms in the wall-foot strips, outside the middle 4 m (z 19..23).
+for (const [x, z, glow] of [[-31, 18.45, 'neon.cyan'], [-17, 23.55, 'neon.teal'], [-6.5, 18.45, 'neon.teal'], [10.5, 23.55, 'neon.cyan'], [14, 18.45, 'neon.lime'], [24, 23.55, 'neon.teal']]) {
+  trench.push(fungus([x, -3, z], glow, 0.4))
+}
 // Weeds along the south rim, outside the service lane (x -18..18).
 trench.push(weeds([-28, 0, 17.6], 8), weeds([24, 0, 17.6], 8), weeds([-38, 0, 17.6], 3))
 
@@ -216,6 +228,8 @@ const alley = [
   weeds([-11, 0, 38.75], 2, 0, { depth: 0.3 }),
   moss([-7, 0, 38.2], 5, 1, 'damp'),
   moss([-1, 0, 38.4], 2.5, 1, 'dark'),
+  fungus([1.8, 0, 36], 'neon.magenta', 0.15, 0.9),
+  fungus([-9, 0, 38.75], 'neon.cyan', 0.2, 0.9),
 ]
 
 // --- The pocket yard (zone P): the quiet find. Vines over its south wall
@@ -241,6 +255,8 @@ const yard = [
   moss([-18.5, 0, 37.5], 3, 2, 'dark'),
   moss([-20.5, 0, 31], 2.5, 1.4),
   weeds([-19, 0, 29.3], 6),
+  fungus([-23.4, 0, 37.2], 'neon.magenta', 0.45),
+  fungus([-15.2, 0, 37.4], 'neon.lime', 0.4),
 ]
 
 // --- B3 (zones B3, R2): green spilling over the podium's south edge (+9),
