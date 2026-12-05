@@ -66,8 +66,10 @@
 // The tint is proportional to the lightness L, so black stays black and no
 // colour is pushed further than its brightness can show. Lightness depends
 // only on step 1, which rises with t, so a darker level is never brighter
-// than a lighter one (give or take one step of 8-bit rounding, for colours so
-// saturated that the tint pushes them outside what sRGB can show).
+// than a lighter one. Rounding to 8 bits can still break that by one step
+// (red rounds up on one level, green and blue round down on the next), so
+// buildColormap() checks the stored bytes and repeats the level above
+// wherever it happens. The order of the levels is therefore exact.
 //
 // Emissive entries skip all of this: they are their palette colour scaled by
 // mood.glow on every level.
@@ -142,6 +144,9 @@ function oklabToRgb(L, a, b) {
 
 const mix = (from, to, t) => from + (to - from) * t
 
+/** Relative luminance (Rec. 709) of sRGB bytes: how much light the colour puts out. */
+const luminance = ([r, g, b]) => 0.2126 * toLinear(r / 255) + 0.7152 * toLinear(g / 255) + 0.0722 * toLinear(b / 255)
+
 /** One palette colour (already in OKLab) at light amount t in 0..1 under a mood, as sRGB bytes. */
 function shadeColour([L, a, b], mood, t) {
   const dim = mix(mood.shade, mood.lit, t)
@@ -178,10 +183,15 @@ export function buildColormap(palette) {
     const colour = rgbToOklab(rgb)
     KEYFRAME_NAMES.forEach((keyframeName, keyframe) => {
       const mood = MOODS[keyframeName]
-      for (let level = 0; level < COLORMAP_LIGHT_LEVELS; level++) {
-        const out = emissive
+      // From the brightest level down, so each level can be held to the one
+      // above it: where rounding made it brighter, it repeats that level.
+      let above = null
+      for (let level = COLORMAP_LIGHT_LEVELS - 1; level >= 0; level--) {
+        let out = emissive
           ? oklabToRgb(colour[0] * mood.glow, colour[1] * mood.glow, colour[2] * mood.glow)
           : shadeColour(colour, mood, level / (COLORMAP_LIGHT_LEVELS - 1))
+        if (above && luminance(out) > luminance(above)) out = above
+        above = out
         data.set([...out, emissive ? 255 : 0], ((keyframe * COLORMAP_LIGHT_LEVELS + level) * COLORMAP_ENTRIES + entry) * 4)
       }
     })

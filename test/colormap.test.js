@@ -62,8 +62,8 @@ test('a darker light level is never brighter than a lighter one, and level 31 is
       for (let keyframe = 0; keyframe < map.keyframes; keyframe++) {
         for (let level = 1; level <= LIT; level++) {
           const darker = cell(map, keyframe, level - 1, entry)
-          // "Not brighter" up to one step of 8-bit rounding per channel.
-          const lighter = cell(map, keyframe, level, entry).map((c) => c + 1)
+          const lighter = cell(map, keyframe, level, entry)
+          // Exact, on the stored bytes: no allowance for 8-bit rounding.
           assert.ok(luminance(darker) <= luminance(lighter),
             `${name}, ${KEYFRAME_NAMES[keyframe]}, level ${level - 1} [${darker}] is brighter than level ${level}`)
         }
