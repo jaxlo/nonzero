@@ -15,7 +15,7 @@
 // and `?panel` opens the panel, with or without `?debug`.
 
 import { initClientPhysics } from './physics.js'
-import { createRenderer, createFloor } from './renderer.js'
+import { createRenderer, createFloor, setWireframeOnly } from './renderer.js'
 import { createInput } from './input.js'
 import { startClientLoop } from './loop.js'
 import { createNetwork } from './network.js'
@@ -126,6 +126,8 @@ function applyResolution(frameMs) {
   // for an unchanged value, so only call it on a real change.
   if (scale !== renderer.getPixelRatio()) renderer.setPixelRatio(scale)
 }
+
+features.boolean('wireframe', false, (on) => setWireframeOnly(scene, on))
 
 // Register features above this line (or in the modules created above), so
 // that the check for misspelt names in `?set=` sees all of them.
