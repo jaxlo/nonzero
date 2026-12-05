@@ -37,20 +37,24 @@ export function createRenderer(canvas) {
  * and has its top surface at y = 0, where these panes are drawn.
  *
  * @param {THREE.Scene} scene
+ * @returns {THREE.Group} the floor, so it can be hidden once a baked level is drawn (client/world.js)
  */
 export function createFloor(scene) {
   // Four panes of FLOOR_SIZE in a 2x2 grid cover the same 2*FLOOR_SIZE square
   // as the physics floor, whose half-extent is FLOOR_SIZE. Splitting it into
   // panes gives the wireframe a visible horizon line.
   const floorMaterial = new THREE.MeshBasicMaterial({ color: 'grey', wireframe: true })
+  const floor = new THREE.Group()
   for (let x = -1; x <= 1; x += 2) {
     for (let z = -1; z <= 1; z += 2) {
       const pane = new THREE.Mesh(new THREE.PlaneGeometry(FLOOR_SIZE, FLOOR_SIZE), floorMaterial)
       pane.rotation.x = -Math.PI / 2 // PlaneGeometry faces +Z; lay it flat
       pane.position.set(x * FLOOR_SIZE / 2, 0, z * FLOOR_SIZE / 2)
-      scene.add(pane)
+      floor.add(pane)
     }
   }
+  scene.add(floor)
+  return floor
 }
 
 // The one material of the wireframe-only view. A single colour, so the view

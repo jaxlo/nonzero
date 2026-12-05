@@ -157,6 +157,7 @@ import { renderViews } from '../src/bake/preview.js'
 import { analyseMesh } from '../src/bake/report.js'
 import { buildScene, checkScene, meshScene } from '../src/bake/scene.js'
 import { encodeMesh } from '../src/shared/mesh-format.js'
+import { bakeColormap } from './bake-colormap.mjs'
 import { isMain } from './is-main.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -412,6 +413,7 @@ async function main() {
     console.error(USAGE)
     process.exit(2)
   }
+  await bakeColormap() // colormap.bin, the lighting table: see scripts/bake-colormap.mjs
   if (!args.includes('--watch')) {
     await bakeEverything()
     return

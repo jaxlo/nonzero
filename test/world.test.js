@@ -1,0 +1,284 @@
+// The drawn world without a browser (client/world.js): what is loaded and
+// put into the scene, that each feature reaches the shader, and that the
+// time of day follows the server's clock. The files come from a fake fetch;
+// their bytes are real (a baked colormap and encoded meshes). What the GLSL
+// does with all this can only be seen in a browser (scripts/shot.mjs).
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import * as THREE from 'three'
+import { buildColormap } from '../src/bake/colormap.js'
+import { createFeatures } from '../src/client/features.js'
+import { registerWireframe } from '../src/client/renderer.js'
+import { registerWorld } from '../src/client/world.js'
+import { encodeColormap } from '../src/shared/colormap-format.js'
+import { DAY_LENGTH_SECONDS } from '../src/shared/constants.js'
+import { directionalLight } from '../src/shared/daytime.js'
+import { encodeMesh } from '../src/shared/mesh-format.js'
+import { boxMesh } from './helpers/box-mesh.js'
+import { SAMPLE_PALETTE } from './helpers/sample-palette.js'
+
+const colormap = buildColormap(SAMPLE_PALETTE)
+const COLORMAP_FILE = encodeColormap(colormap)
+const BOX_FILE = encodeMesh(boxMesh([-1, 0, -1], [1, 2, 1])) // 12 triangles
+
+/**
+ * Register the world against a real registry and scene, with `files` (URL to
+ * bytes) as everything the server has, and wait until loading has ended.
+ * `frame()` runs the frame listeners, as the loop does before drawing.
+ */
+async function setup(t, files, { search = '', synced = true } = {}) {
+  t.mock.method(globalThis, 'fetch', async (url) => (
+    files[url]
+      ? new Response(files[url], { headers: { 'content-type': 'application/octet-stream' } })
+      : new Response('Not found', { status: 404 })
+  ))
+  const errors = t.mock.method(console, 'error', () => {})
+  const listeners = []
+  const state = { serverNow: 0, dayStart: null }
+  const context = {
+    features: createFeatures(search),
+    scene: new THREE.Scene(),
+    camera: new THREE.PerspectiveCamera(),
+    clock: { isSynced: () => synced, serverNow: () => state.serverNow },
+    onFrame: (listener) => { listeners.push(listener) },
+    floor: new THREE.Group(),
+    dayStart: () => state.dayStart,
+    levelName: 'testyard',
+  }
+  const world = registerWorld(context)
+  await world.loaded
+  const meshes = context.scene.children.filter((child) => child.isMesh)
+  return {
+    ...context,
+    world,
+    state,
+    errors: () => errors.mock.calls.map((call) => call.arguments[0]),
+    frame: () => { for (const listener of listeners) listener({ frameMs: 16, simMs: 0, sceneMs: 0, renderMs: 0 }) },
+    drawn: meshes.filter((mesh) => mesh.geometry.attributes.face),
+    sky: meshes.find((mesh) => !mesh.geometry.attributes.face),
+  }
+}
+
+const WITH_LEVEL = { '/baked/colormap.bin': COLORMAP_FILE, '/baked/scenes/testyard.mesh.bin': BOX_FILE }
+const near = (a, b) => Math.abs(a - b) < 1e-6
+
+test('the level is drawn as one mesh with a face per vertex, under a sky, and the wireframe floor is hidden', async (t) => {
+  const { drawn, sky, floor, world, errors } = await setup(t, WITH_LEVEL)
+  assert.deepEqual(errors(), [])
+  assert.equal(drawn.length, 1)
+  const { position, normal, face } = drawn[0].geometry.attributes
+  assert.equal(position.count, 36)
+  assert.equal(drawn[0].geometry.index, null, 'not indexed: a vertex belongs to one face')
+  assert.equal(normal.count, 36)
+  assert.equal(normal.normalized, true)
+  assert.equal(face.itemSize, 2)
+  assert.equal(face.normalized, false, 'the palette index must arrive as 0..255')
+  assert.equal(floor.visible, false)
+
+  assert.ok(sky, 'a sky is in the scene')
+  assert.equal(sky.frustumCulled, false)
+  assert.ok(sky.renderOrder > drawn[0].renderOrder, 'drawn after the world')
+  assert.equal(sky.material.depthWrite, false)
+
+  const texture = drawn[0].material.uniforms.colormap.value
+  assert.ok(texture.isData3DTexture)
+  assert.deepEqual([texture.image.width, texture.image.height, texture.image.depth], [256, 32, 4])
+  assert.deepEqual(texture.image.data, colormap.data)
+  assert.equal(texture.magFilter, THREE.NearestFilter)
+
+  assert.deepEqual({ level: world.debugState().level, triangles: world.debugState().triangles }, { level: 'testyard', triangles: 12 })
+})
+
+test('without a level the demo assets stand on the wireframe floor', async (t) => {
+  const { drawn, floor, world, errors } = await setup(t, {
+    '/baked/colormap.bin': COLORMAP_FILE,
+    '/baked/kiosk.mesh.bin': BOX_FILE,
+    '/baked/boulder.mesh.bin': BOX_FILE,
+  })
+  assert.deepEqual(errors(), [])
+  assert.equal(drawn.length, 2, 'the two assets that exist')
+  assert.notDeepEqual(drawn[0].position.toArray(), drawn[1].position.toArray())
+  assert.equal(drawn[0].material, drawn[1].material, 'one material for the whole world')
+  assert.equal(floor.visible, true)
+  assert.deepEqual({ level: world.debugState().level, triangles: world.debugState().triangles }, { level: null, triangles: 24 })
+})
+
+test('a page instead of a mesh (the dev server\'s answer for a missing file) counts as no level', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => (
+    url === '/baked/colormap.bin'
+      ? new Response(COLORMAP_FILE)
+      : new Response('<!doctype html>', { headers: { 'content-type': 'text/html' } })
+  ))
+  const errors = t.mock.method(console, 'error', () => {})
+  const scene = new THREE.Scene()
+  const floor = new THREE.Group()
+  const world = registerWorld({
+    features: createFeatures(), scene, camera: new THREE.PerspectiveCamera(), clock: { isSynced: () => false },
+    onFrame: () => {}, floor, dayStart: () => null, levelName: 'testyard',
+  })
+  await world.loaded
+  assert.equal(errors.mock.callCount(), 0)
+  assert.equal(world.debugState().level, null)
+  assert.equal(floor.visible, true)
+})
+
+test('without the colormap nothing is drawn and the reason is logged once', async (t) => {
+  const { scene, floor, errors, world } = await setup(t, { '/baked/scenes/testyard.mesh.bin': BOX_FILE })
+  assert.equal(scene.children.length, 0)
+  assert.deepEqual(world.debugState(), {}, 'what a screenshot script sees while nothing is drawn')
+  assert.equal(floor.visible, true)
+  assert.equal(errors().length, 1)
+  assert.match(errors()[0], /npm run bake.*\/baked\/colormap\.bin: HTTP 404/)
+})
+
+test('each feature reaches the shader: defines for the modes, uniforms for the rest', async (t) => {
+  const { features, drawn, sky, frame } = await setup(t, WITH_LEVEL)
+  const world = drawn[0].material
+  assert.deepEqual(features.list().map((f) => f.name), ['lighting', 'worldNoise', 'worldNoiseStrength', 'grain', 'fog', 'timeOfDay', 'dayFraction'])
+  assert.deepEqual(world.defines, { LIGHTING: 0, GRAIN: 1 })
+  assert.deepEqual(sky.material.defines, { GRAIN: 1 })
+
+  features.set('lighting', 'multiply')
+  assert.equal(world.defines.LIGHTING, 1)
+  features.set('lighting', 'colormap')
+  assert.equal(world.defines.LIGHTING, 0)
+
+  const versionBefore = world.version
+  for (const [mode, define] of [['off', 0], ['white', 2], ['pulse', 1], ['bayer', 1]]) {
+    features.set('grain', mode)
+    assert.deepEqual([world.defines.GRAIN, sky.material.defines.GRAIN], [define, define], mode)
+  }
+  assert.ok(world.version > versionBefore, 'a changed define asks Three.js for another program')
+  assert.equal(world.uniforms.grainShift, sky.material.uniforms.grainShift, 'world and sky share one dither')
+
+  const strength = world.uniforms.noiseStrength
+  assert.ok(strength.value > 0)
+  features.set('worldNoiseStrength', 0.4)
+  assert.equal(strength.value, 0.4)
+  features.set('worldNoise', false)
+  assert.equal(strength.value, 0)
+  features.set('worldNoiseStrength', 1.5)
+  assert.equal(strength.value, 0, 'the strength waits while the noise is off')
+  features.set('worldNoise', true)
+  assert.equal(strength.value, 1.5)
+
+  assert.ok(world.uniforms.fogDensity.value > 0)
+  features.set('fog', false)
+  assert.equal(world.uniforms.fogDensity.value, 0)
+
+  // Animated grain: a new seed every frame. Static dither: none.
+  features.set('grain', 'white')
+  frame()
+  const seed = world.uniforms.grainShift.value.x
+  frame()
+  assert.notEqual(world.uniforms.grainShift.value.x, seed)
+  features.set('grain', 'bayer')
+  frame()
+  assert.deepEqual(world.uniforms.grainShift.value.toArray(), [0, 0])
+})
+
+test('the pulsing dither holds its matrix still and moves it four times a second', async (t) => {
+  const { features, drawn, frame } = await setup(t, WITH_LEVEL)
+  const shift = drawn[0].material.uniforms.grainShift.value
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  features.set('grain', 'pulse')
+  const seen = new Set()
+  let changes = 0
+  let previous = null
+  for (now = 0; now < 4000; now += 1000 / 60) {
+    frame()
+    const offset = shift.toArray()
+    assert.ok(offset.every((value) => [0, 1, 2, 3].includes(value)), `an offset of the 4 x 4 matrix: ${offset}`)
+    if (previous !== null && String(offset) !== previous) changes++
+    previous = String(offset)
+    seen.add(previous)
+  }
+  assert.equal(changes, 15, 'four seconds, sixteen positions, each held for a quarter of a second')
+  assert.ok(seen.size >= 8, `not the same two positions over and over: ${seen.size} different ones`)
+})
+
+test('a fixed day fraction sets the light, the keyframes and the sky colours of that moment', async (t) => {
+  const { features, drawn, sky, frame, world } = await setup(t, WITH_LEVEL)
+  const uniforms = drawn[0].material.uniforms
+  /** which: 0 zenith, 1 horizon, 2 fog (bake/colormap.js). */
+  const skyColour = (keyframe, which) => [0, 1, 2].map((channel) => colormap.sky[keyframe * 9 + which * 3 + channel] / 255)
+  const assertColour = (uniform, expected, label) => {
+    uniform.value.toArray().forEach((value, channel) => assert.ok(near(value, expected[channel]), `${label}: ${uniform.value.toArray()} is not ${expected}`))
+  }
+
+  features.set('timeOfDay', 'fixed')
+  features.set('dayFraction', 0.75) // midnight: exactly the night keyframe (3), blending toward dawn (0)
+  frame()
+  assert.deepEqual(uniforms.keyframes.value.toArray(), [3, 0])
+  assert.equal(uniforms.keyframeBlend.value, 0)
+  const moon = directionalLight(0.75)
+  assert.deepEqual(uniforms.lightDirection.value.toArray(), [moon.x, moon.y, moon.z])
+  assert.equal(uniforms.lightIntensity.value, 1)
+  assertColour(sky.material.uniforms.skyZenith, skyColour(3, 0), 'zenith')
+  assertColour(sky.material.uniforms.skyHorizon, skyColour(3, 1), 'horizon')
+  assertColour(uniforms.fogColor, skyColour(3, 2), 'fog')
+  assert.equal(world.debugState().dayFraction, 0.75)
+
+  features.set('dayFraction', 0.375) // half way from noon (1) to dusk (2)
+  frame()
+  assert.deepEqual(uniforms.keyframes.value.toArray(), [1, 2])
+  assert.equal(uniforms.keyframeBlend.value, 0.5)
+  assertColour(uniforms.fogColor, skyColour(1, 2).map((c, i) => (c + skyColour(2, 2)[i]) / 2), 'fog between noon and dusk')
+
+  features.set('dayFraction', 0.5) // sunset: the hand-over, no directional light
+  frame()
+  assert.ok(uniforms.lightIntensity.value < 1e-9)
+})
+
+test('the time of day follows the server clock once the welcome has said when the day began', async (t) => {
+  const { drawn, frame, state, world, features } = await setup(t, WITH_LEVEL)
+  const uniforms = drawn[0].material.uniforms
+  frame()
+  assert.equal(world.debugState().dayFraction, 0.25, 'noon until the server\'s day is known')
+
+  state.dayStart = 1000
+  state.serverNow = 1000 + DAY_LENGTH_SECONDS * 2.75 // midnight, two days later
+  frame()
+  assert.ok(near(world.debugState().dayFraction, 0.75))
+  assert.deepEqual(uniforms.keyframes.value.toArray(), [3, 0])
+  assert.equal(world.debugState().lightIntensity, uniforms.lightIntensity.value)
+
+  // The override holds its own time, and going back to the server picks the clock up again.
+  features.set('timeOfDay', 'fixed')
+  frame()
+  assert.equal(world.debugState().dayFraction, 0.25)
+  features.set('timeOfDay', 'server')
+  frame()
+  assert.ok(near(world.debugState().dayFraction, 0.75))
+})
+
+test('the clock is not trusted before it is synchronised', async (t) => {
+  const { frame, state, world } = await setup(t, WITH_LEVEL, { synced: false })
+  state.dayStart = 0
+  state.serverNow = DAY_LENGTH_SECONDS * 0.75
+  frame()
+  assert.equal(world.debugState().dayFraction, 0.25)
+})
+
+test('the URL can fix the time of day and the modes', async (t) => {
+  const { features, drawn, frame, world } = await setup(t, WITH_LEVEL, { search: '?set=timeOfDay:fixed,dayFraction:0.5,grain:off,lighting:multiply,fog:0' })
+  frame()
+  assert.equal(world.debugState().dayFraction, 0.5)
+  assert.deepEqual(drawn[0].material.defines, { LIGHTING: 1, GRAIN: 0 })
+  assert.equal(drawn[0].material.uniforms.fogDensity.value, 0)
+  assert.deepEqual(features.unknownOverrides(), [])
+})
+
+test('the wireframe view hides the sky, whose triangle is not a place in the world', async (t) => {
+  const { features, scene, sky, frame } = await setup(t, WITH_LEVEL)
+  registerWireframe({ features, scene })
+  frame()
+  assert.equal(sky.visible, true)
+  features.set('wireframe', true)
+  frame()
+  assert.equal(sky.visible, false)
+  features.set('wireframe', false)
+  frame()
+  assert.equal(sky.visible, true)
+})

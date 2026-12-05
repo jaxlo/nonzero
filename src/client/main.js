@@ -34,6 +34,7 @@ import { createFeatures } from './features.js'
 import { createProfiler } from './profiler.js'
 import { registerResolution } from './resolution.js'
 import { registerFakePlayers } from './fake-players.js'
+import { registerWorld } from './world.js'
 import { createGpuTimer } from './gpu-timer.js'
 import { createCameraBoom, registerCameraCollision } from './camera.js'
 import { registerCollisionView } from './collision-view.js'
@@ -50,7 +51,7 @@ import player from './player.js'
 
 const canvas = document.querySelector('canvas.webgl')
 const { scene, camera, renderer } = createRenderer(canvas)
-createFloor(scene)
+const floor = createFloor(scene)
 const debug = parseDebugParams(location.search) // null unless the URL asks for it
 const script = debug?.script ? createScriptedInput(debug.script) : null
 const input = script ?? createInput({ canvas })
@@ -76,6 +77,7 @@ const remotePlayers = createRemotePlayers(scene, clock)
 
 let localPlayerId = null
 let spawn = null // from the welcome message; only read by window.debugState
+let dayStart = null // server time at which a day began, from the welcome message (shared/daytime.js)
 const network = createNetwork()
 
 // --- Network events ----------------------------------------------------------
@@ -83,6 +85,7 @@ const network = createNetwork()
 network.onWelcome((msg) => {
   localPlayerId = msg.playerId
   spawn = msg.spawn
+  dayStart = msg.dayStart
   player.material.color.set(msg.color)
 
   // Prediction is only exact on the server's own geometry. On any other the
@@ -144,8 +147,9 @@ const pingInterval = setInterval(() => {
 // module needs something else.
 const frameListeners = []
 const context = {
-  features, scene, camera, renderer, clock, remotePlayers, cameraBoom, level,
+  features, scene, camera, renderer, clock, remotePlayers, cameraBoom, level, floor,
   onFrame: (listener) => { frameListeners.push(listener) },
+  dayStart: () => dayStart,
 }
 
 // One line per module that has features. The order is the order of the
@@ -156,6 +160,7 @@ registerWireframe(context)
 registerFakePlayers(context)
 registerCameraCollision(context)
 registerCollisionView(context)
+const drawnWorld = registerWorld({ ...context, levelName: LEVEL_NAME })
 
 // Every feature is registered above this line, so that the check for misspelt
 // names in `?set=` sees all of them.
@@ -228,6 +233,7 @@ if (debug) {
       hud: hudElement.textContent,
       features: Object.fromEntries(features.list().map((f) => [f.name, f.value])),
       profiler: profiler.stats(), // frameMs, simMs, sceneMs, renderMs (half-second averages), gpuMs, drawCalls, triangles
+      world: drawnWorld.debugState(), // level (null: the demo assets), triangles, dayFraction, lightIntensity; {} while loading
       drawCalls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
       // "llvmpipe" or "SwiftShader" here means software rendering, and frame
