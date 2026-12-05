@@ -8,7 +8,7 @@
 // in this table, by three coordinates:
 //
 //   entry      0..255  which palette colour
-//   level      0..31   how much sun the face gets; 31 = facing the sun, 0 = none
+//   level      0..31   how much light the face gets; 31 = facing the light, 0 = none
 //   keyframe   0..K-1  time of day: dawn, noon, dusk, night (KEYFRAME_NAMES)
 //
 // Doom did the same with its COLORMAP lump. Because a shaded colour is looked
@@ -28,10 +28,12 @@
 // - RGB is the final display colour, sRGB-encoded. Write it to the screen as
 //   it is: no lighting on top, no colour-space conversion (texture colorSpace
 //   NoColorSpace), no tone mapping.
-// - Level 0 is NOT black. It is what a face turned away from the sun looks
-//   like, so the ambient light is already in the table. A shader computes
-//   light = sunIntensity * max(0, dot(normal, sunDirection)) in 0..1 and uses
-//   level = light * 31; it adds no ambient term of its own.
+// - Level 0 is NOT black. It is what a face turned away from the light looks
+//   like, so the ambient light is already in the table. A shader takes the
+//   one light of the moment from shared/daytime.js (the sun by day, a moon
+//   at night; D22), computes a light amount in 0..1 from
+//   intensity * max(0, dot(normal, direction)) and uses level = light * 31;
+//   it adds no ambient COLOUR of its own.
 // - Alpha is 255 for emissive entries (neon) and 0 for all others. Emissive
 //   entries hold the same colour on all 32 levels, so the lookup needs no
 //   branch; alpha is there for effects that want to know (halos, D17).
@@ -43,6 +45,16 @@
 //   centres ((entry + 0.5) / 256, (level + 0.5) / 32) so that nothing blends
 //   across entries or levels. REPEAT is what blends night back into dawn.
 // - Multiply mode (D4) reads level 31 only and darkens it itself.
+//
+// The sky and the fog
+// -------------------
+// `sky` holds three more colours per keyframe. They belong to the same mood
+// but are not palette entries: the sky overhead, the sky at the horizon, and
+// the fog that distance fades into. Nine bytes per keyframe, sRGB:
+//
+//   offset = keyframe * 9 + which * 3      which: 0 zenith, 1 horizon, 2 fog
+//
+// They blend between keyframes exactly as the table does.
 //
 // How the colours are made
 // ------------------------
@@ -56,7 +68,7 @@
 //   - adding to (a, b) moves the hue without changing the lightness, so a
 //     shadow can be made bluer without also making it darker or brighter.
 //
-// Each keyframe is a MOOD: six numbers (see MOODS). For one palette colour
+// Each keyframe is a MOOD: a few numbers (see MOODS). For one palette colour
 // and one level, with t = level / 31:
 //
 //   1. dim     scale the colour by mix(mood.shade, mood.lit, t)
@@ -86,29 +98,44 @@ export const COLORMAP_LIGHT_LEVELS = 32
 
 // One mood per keyframe. The brief (D11): an overgrown neon district, dim
 // even at noon; the day is a shift in TONE and neon strength, not a swing
-// from bright to dark. So `lit` never reaches 1 and night's `lit` is not far
-// below noon's.
+// from bright to dark. So `lit` never reaches 1, and night keeps its shade
+// readable.
 //
-//   lit          brightness of a face square-on to the sun (1 = the palette colour itself)
-//   shade        brightness of a face that gets no sun (the ambient light)
+//   lit          brightness of a face square-on to the light (1 = the palette colour itself)
+//   shade        brightness of a face that gets no light (the ambient light)
 //   shadeColour  how much of its colourfulness a shaded face keeps
 //   litTint      (a, b) cast of the direct light, per unit of lightness
 //   shadeTint    (a, b) cast of the shade, per unit of lightness
 //   glow         brightness of emissive entries
+//   skyZenith, skyHorizon, fog   the three colours of `sky`, as 0xRRGGBB
 //
 // Reading (a, b): +a is red/magenta, -a is green/teal; +b is yellow, -b is
 // blue. A tint of length 0.02 is a hint, 0.06 is unmistakable.
 const MOODS = {
   // Low pink-orange sun through haze; shade still holds the night's blue.
-  dawn: { lit: 0.88, shade: 0.66, shadeColour: 0.7, litTint: [0.02, 0.04], shadeTint: [-0.012, -0.05], glow: 0.9 },
+  dawn: {
+    lit: 0.88, shade: 0.66, shadeColour: 0.7, litTint: [0.02, 0.04], shadeTint: [-0.012, -0.05], glow: 0.9,
+    skyZenith: 0x46527a, skyHorizon: 0xc79a86, fog: 0x9a8a8e,
+  },
   // Overcast, smog-filtered light with a green-yellow cast from the plants;
-  // cool, slightly grey shade.
-  noon: { lit: 0.92, shade: 0.72, shadeColour: 0.8, litTint: [-0.012, 0.022], shadeTint: [-0.018, -0.035], glow: 0.82 },
+  // cool, slightly grey shade. The sky is a lid of haze, not blue.
+  noon: {
+    lit: 0.92, shade: 0.72, shadeColour: 0.8, litTint: [-0.012, 0.022], shadeTint: [-0.018, -0.035], glow: 0.82,
+    skyZenith: 0x6d8a8c, skyHorizon: 0xa9b5a2, fog: 0x93a296,
+  },
   // Magenta-amber sun; the shade goes purple as the neon takes over.
-  dusk: { lit: 0.86, shade: 0.62, shadeColour: 0.7, litTint: [0.05, 0.01], shadeTint: [0.025, -0.065], glow: 0.95 },
-  // No sun: "lit" is sky glow and neon spill, cold cyan. Shade is deep
-  // blue-violet, and stays readable instead of going to black.
-  night: { lit: 0.76, shade: 0.48, shadeColour: 0.5, litTint: [-0.03, -0.04], shadeTint: [0.045, -0.11], glow: 1 },
+  dusk: {
+    lit: 0.86, shade: 0.62, shadeColour: 0.7, litTint: [0.05, 0.01], shadeTint: [0.025, -0.065], glow: 0.95,
+    skyZenith: 0x3a2f5e, skyHorizon: 0xc0677a, fog: 0x7f5a76,
+  },
+  // The light is the moon (D22): "lit" is dim and cold, blue with a little
+  // cyan, well below any daylight. Shade is deep blue-violet, and stays
+  // readable instead of going to black. The horizon glows faintly violet:
+  // the district's own light on the haze.
+  night: {
+    lit: 0.7, shade: 0.46, shadeColour: 0.5, litTint: [-0.03, -0.055], shadeTint: [0.045, -0.11], glow: 1,
+    skyZenith: 0x0d1226, skyHorizon: 0x2c2650, fog: 0x1e1c38,
+  },
 }
 
 // --- sRGB <-> OKLab (Björn Ottosson, https://bottosson.github.io/posts/oklab/) ---
@@ -166,8 +193,8 @@ function shadeColour([L, a, b], mood, t) {
  *   Up to 256 entries; an entry's position in the array is its index. `rgb`
  *   is sRGB, 0..255 per channel: the colour as it should look in full light
  *   (for emissive entries: at night, when neon is strongest).
- * @returns {{data:Uint8Array, entries:number, lightLevels:number, keyframes:number}}
- *   `data` is laid out as described in the header of this file.
+ * @returns {{data:Uint8Array, entries:number, lightLevels:number, keyframes:number, sky:Uint8Array}}
+ *   `data` and `sky` are laid out as described in the header of this file.
  */
 export function buildColormap(palette) {
   if (palette.length > COLORMAP_ENTRIES) {
@@ -197,7 +224,12 @@ export function buildColormap(palette) {
     })
   })
 
-  return { data, entries: COLORMAP_ENTRIES, lightLevels: COLORMAP_LIGHT_LEVELS, keyframes }
+  const sky = Uint8Array.from(KEYFRAME_NAMES.flatMap((keyframeName) => {
+    const { skyZenith, skyHorizon, fog } = MOODS[keyframeName]
+    return [skyZenith, skyHorizon, fog].flatMap((colour) => [(colour >> 16) & 0xff, (colour >> 8) & 0xff, colour & 0xff])
+  }))
+
+  return { data, entries: COLORMAP_ENTRIES, lightLevels: COLORMAP_LIGHT_LEVELS, keyframes, sky }
 }
 
 /**

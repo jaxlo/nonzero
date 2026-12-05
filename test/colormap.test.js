@@ -102,6 +102,16 @@ test('shade is less colourful than light by day', () => {
   }
 })
 
+test('moonlight is dimmer than any daylight, and bluer', () => {
+  // D22: at night the one light is the moon. Its "lit" colour must not be
+  // mistaken for a sun that never set.
+  const lit = (keyframe) => cell(colormap, keyframe, LIT, indexOf('white'))
+  for (const keyframe of [DAWN, NOON, DUSK]) {
+    assert.ok(luminance(lit(NIGHT)) < 0.75 * luminance(lit(keyframe)), `night against ${KEYFRAME_NAMES[keyframe]}`)
+    assert.ok(lit(NIGHT)[2] / lit(NIGHT)[0] > lit(keyframe)[2] / lit(keyframe)[0], `night is not bluer than ${KEYFRAME_NAMES[keyframe]}`)
+  }
+})
+
 test('the mood is dim even at noon, and night is a change of tone, not darkness', () => {
   const white = indexOf('white')
   const noon = luminance(cell(colormap, NOON, LIT, white))
@@ -125,6 +135,28 @@ test('each keyframe lights white in its own tone: peach dawn, green-yellow noon,
   assert.equal(tone(NOON), 'grb', `noon ${lit(NOON)}`)
   assert.equal(tone(DUSK), 'rbg', `dusk ${lit(DUSK)}`)
   assert.equal(tone(NIGHT), 'bgr', `night ${lit(NIGHT)}`)
+})
+
+test('every keyframe has a sky and a fog colour: the horizon lighter than the zenith, the night sky the darkest', () => {
+  assert.ok(colormap.sky instanceof Uint8Array)
+  assert.equal(colormap.sky.length, colormap.keyframes * 9)
+  /** which: 0 zenith, 1 horizon, 2 fog, as documented in colormap.js. */
+  const sky = (keyframe, which) => [...colormap.sky.subarray(keyframe * 9 + which * 3, keyframe * 9 + which * 3 + 3)]
+  for (let keyframe = 0; keyframe < colormap.keyframes; keyframe++) {
+    const [zenith, horizon, fog] = [0, 1, 2].map((which) => luminance(sky(keyframe, which)))
+    assert.ok(horizon > zenith, `${KEYFRAME_NAMES[keyframe]}: the horizon is not lighter than the zenith`)
+    assert.ok(fog > zenith && fog <= horizon, `${KEYFRAME_NAMES[keyframe]}: the fog is not between zenith and horizon`)
+    if (keyframe !== NIGHT) {
+      for (const which of [0, 1, 2]) {
+        assert.ok(luminance(sky(NIGHT, which)) < luminance(sky(keyframe, which)), `night is not darker than ${KEYFRAME_NAMES[keyframe]}`)
+      }
+    }
+  }
+  // Dim even at noon (D11): the brightest sky of the day is well short of white.
+  assert.ok(luminance(sky(NOON, 1)) < 0.5)
+  // The night sky is blue, not grey or black.
+  const [r, g, b] = sky(NIGHT, 0)
+  assert.ok(b > r && b > g && b > 20, `night zenith ${[r, g, b]}`)
 })
 
 test('black stays black at every level and time of day', () => {
