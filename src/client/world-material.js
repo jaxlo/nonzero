@@ -1,0 +1,325 @@
+// The world shader and the sky shader (design.md section 2, D1, D2, D4, D16).
+// GLSL and the two materials only; loading, features and the clock that
+// feeds the uniforms are in client/world.js.
+//
+// The rule both follow (section 2): on an integrated GPU the cost of a frame
+// is pixels times work per pixel, and vertices are nearly free. So
+// everything that is the same across a face is computed per VERTEX and
+// handed to the pixels as a `flat` varying (not interpolated: every vertex
+// of a face carries the same values, see client/world-geometry.js), and a
+// pixel does three small things and reads no texture at all:
+//
+//   vertex stage (per face)                 fragment stage (per pixel)
+//   -----------------------                 --------------------------
+//   light = one directional light           one integer hash of the world
+//           + a little sky fill               position (surface noise)
+//   the face's colour at the two light      one dither threshold, which picks
+//   bands around that light, each             one of the two colours
+//   blended between two times of day        fog by depth
+//   (four colormap fetches)
+//
+// The colormap lookup
+// -------------------
+// The colormap (bake/colormap.js) is a 3D texture: palette entry x light
+// level x time-of-day keyframe. It must not be filtered across entries or
+// levels, but must blend along time, and WebGL cannot filter one axis of a
+// texture and not the others. So every read is a texelFetch (an exact texel,
+// no filtering) and the blend between the two keyframes is a mix() here.
+//
+// Light bands and the dither
+// --------------------------
+// The table has 32 light levels, close enough together that a dither between
+// NEIGHBOURS cannot be seen. That is right for smooth shading and wrong for
+// this look, where the grain is meant to be visible (D2). So the shader uses
+// only LIGHT_BANDS + 1 of the rows, evenly spread from the darkest to the
+// brightest; a face whose light falls between two of them is drawn in both
+// colours, mixed per pixel by the dither. `vFrac` is how far the light is
+// from the lower band to the upper, and a pixel shows the upper colour when
+// vFrac is above its threshold. The grain modes differ only in where the
+// threshold comes from:
+//
+//   GRAIN 0  none       0.5 everywhere: the nearer band, hard steps
+//   GRAIN 1  ordered    a 4 x 4 Bayer matrix indexed by the pixel coordinate
+//                       (static dither; shifted a few times a second it is
+//                       the "pulsing" mode)
+//   GRAIN 2  white      a hash of the pixel coordinate and the frame number
+//
+// Surface noise (the hash of the world position, in cells of NOISE_CELL)
+// shifts vFrac before the comparison. It is anchored to the world, not the
+// screen, so it reads as the material's texture and stays put when the
+// camera moves.
+//
+// Colormap or multiply (D4)
+// -------------------------
+// LIGHTING 0 looks the two band colours up in the table, so shade can change
+// hue. LIGHTING 1 reads only the brightest row and darkens it by a factor,
+// the ordinary way; shade is then only darker. Everything else is identical,
+// so switching between them compares exactly that one thing.
+//
+// GRAIN and LIGHTING are compile-time #defines, not uniforms: Three.js
+// compiles one program per combination in use and keeps it, and no pixel
+// ever executes a branch for a mode that is off.
+//
+// Colours are written to the screen exactly as the table holds them (sRGB
+// bytes). There is no colour-space conversion and no tone mapping: a
+// ShaderMaterial gets neither unless it asks for them.
+//
+// What these shaders assume
+// -------------------------
+// - A world mesh may be moved (mesh.position) but not rotated or scaled: the
+//   normal is used as it is stored.
+// - The sky is one triangle that covers the screen, drawn at the far plane
+//   after everything else, so the depth test discards it wherever something
+//   was drawn and it costs only the pixels of sky that are really visible.
+
+import * as THREE from 'three'
+
+// How many steps of light a surface can show (see "Light bands" above).
+// Fewer is more graphic and makes the dither coarser; more approaches smooth
+// shading and hides the grain.
+const LIGHT_BANDS = 4
+
+// How much of a face's light comes from the sky and not from the sun or
+// moon: a face gets this share of full light when it points straight up,
+// half of it when vertical, none when it points down. Without it every face
+// turned away from the light sits on the same band and the dark side of a
+// building is a flat silhouette, and so is everything at the moment of the
+// hand-over between sun and moon, when there is no directional light at all.
+const SKY_FILL = 0.3
+
+// Edge of a cell of surface noise, in metres: about the size of a brick's
+// short side. Larger reads as camouflage, smaller turns to shimmer a few
+// metres away.
+const NOISE_CELL = 0.08
+
+// The noise fades out between these two distances from the camera, in
+// metres. Further away a cell is smaller than a pixel (at 30 m a pixel of a
+// 720-line picture is 6 cm wide), where the noise no longer reads as texture
+// and only crawls when the camera moves.
+const NOISE_FADE_START = 15
+const NOISE_FADE_END = 35
+
+// The facet-to-facet variation (the random byte of a face) relative to the
+// per-pixel noise: at a noise strength of 1 a facet's light moves by up to
+// plus or minus half of this.
+const FACET_VARIATION = 0.2
+
+// Multiply mode's darkest factor, for a face that gets no light. The colormap
+// has its own shade colours; this stands in for them (it is roughly the
+// noon shade's brightness relative to lit).
+const MULTIPLY_SHADE = 0.62
+
+// Fog: how much of the fog colour a surface takes at distance d is
+// 1 - exp(-(d * FOG_DENSITY)^2). At 0.012 that is 6% at 20 m, 21% at 40 m,
+// 51% at 70 m: the far side of a plaza is clearly further away, and nothing
+// in it is lost.
+export const FOG_DENSITY = 0.012
+
+// The sky's gradient is drawn in this many steps from horizon to zenith,
+// dithered into each other like the light bands of the world.
+const SKY_BANDS = 8
+
+// A JavaScript number as a GLSL float literal. GLSL ES has no implicit
+// conversion from int, so a constant edited to "1" must still arrive as "1.0".
+const glsl = (number) => number.toFixed(4)
+
+// Shared by the world and the sky: the dither threshold of this pixel.
+const GRAIN_GLSL = /* glsl */ `
+uniform vec2 grainShift; // ordered: offset of the matrix in pixels; white: x is the frame number
+
+// A hash of three integers to a float in [0, 1): multiply-and-xor rounds
+// (after the "lowbias32" family of integer hashes). No trigonometry, no
+// texture.
+float hash(uvec3 p) {
+  uint h = p.x * 0x9e3779b1u ^ p.y * 0x85ebca77u ^ p.z * 0xc2b2ae3du;
+  h = (h ^ (h >> 15)) * 0x2c1b3c6du;
+  h = (h ^ (h >> 12)) * 0x297a2d39u;
+  h ^= h >> 15;
+  return float(h >> 8) * (1.0 / 16777216.0);
+}
+
+#if GRAIN == 1
+// The 4 x 4 Bayer matrix: the numbers 0..15 arranged so that any threshold
+// lights an evenly spread set of pixels.
+const float BAYER[16] = float[16](
+   0.0,  8.0,  2.0, 10.0,
+  12.0,  4.0, 14.0,  6.0,
+   3.0, 11.0,  1.0,  9.0,
+  15.0,  7.0, 13.0,  5.0);
+#endif
+
+float grainThreshold() {
+#if GRAIN == 1
+  ivec2 p = ivec2(gl_FragCoord.xy + grainShift) & 3;
+  return (BAYER[p.y * 4 + p.x] + 0.5) / 16.0;
+#elif GRAIN == 2
+  return hash(uvec3(gl_FragCoord.xy, grainShift.x));
+#else
+  return 0.5;
+#endif
+}
+`
+
+const WORLD_VERTEX = /* glsl */ `
+uniform highp sampler3D colormap;
+uniform vec3 lightDirection;  // unit vector toward the sun or the moon, world space
+uniform float lightIntensity; // 0..1
+uniform ivec2 keyframes;      // the two colormap keyframes around now
+uniform float keyframeBlend;  // 0 = the first, 1 = the second
+uniform float noiseStrength;
+
+attribute vec2 face; // x: palette index 0..255, y: the facet's random byte 0..255
+
+flat varying vec3 vLow;   // the face's colour on the light band below its light
+flat varying vec3 vHigh;  // and on the band above
+flat varying float vFrac; // where between the two the light is, 0..1
+varying vec3 vNoisePos;   // world position in units of noise cells
+
+const float BANDS = ${glsl(LIGHT_BANDS)};
+
+vec4 colourAt(int entry, int row) {
+  return mix(
+    texelFetch(colormap, ivec3(entry, row, keyframes.x), 0),
+    texelFetch(colormap, ivec3(entry, row, keyframes.y), 0),
+    keyframeBlend);
+}
+
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * world;
+
+  // Half a cell behind the surface. A wall often lies exactly on a multiple
+  // of the cell size, where the cell a pixel falls in would be decided by
+  // rounding noise; half a cell inside, it is decided by the wall.
+  vNoisePos = world.xyz / ${glsl(NOISE_CELL)} - normal * 0.5;
+
+  float light = lightIntensity * max(dot(normal, lightDirection), 0.0);
+  light = mix(light, 0.5 + 0.5 * normal.y, ${glsl(SKY_FILL)});
+  light += (face.y / 255.0 - 0.5) * ${glsl(FACET_VARIATION)} * noiseStrength;
+
+  float band = clamp(light, 0.0, 1.0) * BANDS;
+  float low = min(floor(band), BANDS - 1.0);
+  vFrac = band - low;
+
+  int entry = int(face.x + 0.5);
+  int top = textureSize(colormap, 0).y - 1; // the brightest row
+#if LIGHTING == 1
+  vec4 full = colourAt(entry, top);
+  // Emissive entries (alpha 1) are not darkened.
+  vLow = full.rgb * mix(mix(${glsl(MULTIPLY_SHADE)}, 1.0, low / BANDS), 1.0, full.a);
+  vHigh = full.rgb * mix(mix(${glsl(MULTIPLY_SHADE)}, 1.0, (low + 1.0) / BANDS), 1.0, full.a);
+#else
+  vLow = colourAt(entry, int(low / BANDS * float(top) + 0.5)).rgb;
+  vHigh = colourAt(entry, int((low + 1.0) / BANDS * float(top) + 0.5)).rgb;
+#endif
+}
+`
+
+const WORLD_FRAGMENT = /* glsl */ `
+uniform float noiseStrength;
+uniform vec3 fogColor;
+uniform float fogDensity; // 0 switches the fog off
+
+flat varying vec3 vLow;
+flat varying vec3 vHigh;
+flat varying float vFrac;
+varying vec3 vNoisePos;
+${GRAIN_GLSL}
+void main() {
+  // The distance in front of the camera, in metres, for free.
+  float depth = 1.0 / gl_FragCoord.w;
+
+  float noise = (hash(uvec3(ivec3(floor(vNoisePos)))) - 0.5) * noiseStrength
+    * clamp((${glsl(NOISE_FADE_END)} - depth) / ${glsl(NOISE_FADE_END - NOISE_FADE_START)}, 0.0, 1.0);
+  vec3 colour = vFrac + noise > grainThreshold() ? vHigh : vLow;
+
+  float d = depth * fogDensity;
+  gl_FragColor = vec4(mix(fogColor, colour, exp(-d * d)), 1.0);
+}
+`
+
+const SKY_VERTEX = /* glsl */ `
+uniform mat4 inverseProjection;
+uniform mat4 cameraWorld;
+varying vec3 vRay; // from the camera through this pixel, world space, not normalised
+
+void main() {
+  // The triangle's corners are already in clip space; z = w puts it exactly
+  // on the far plane.
+  gl_Position = vec4(position.xy, 1.0, 1.0);
+  vec4 view = inverseProjection * gl_Position;
+  vRay = mat3(cameraWorld) * (view.xyz / view.w);
+}
+`
+
+const SKY_FRAGMENT = /* glsl */ `
+uniform vec3 skyZenith;
+uniform vec3 skyHorizon;
+varying vec3 vRay;
+
+const float BANDS = ${glsl(SKY_BANDS)};
+${GRAIN_GLSL}
+void main() {
+  // 0 at and below the horizon, 1 straight up; the curve puts most of the
+  // change low in the sky, where haze is.
+  float up = max(normalize(vRay).y, 0.0);
+  float band = (1.0 - (1.0 - up) * (1.0 - up)) * BANDS;
+  float low = floor(band);
+  float level = min(low + step(grainThreshold(), band - low), BANDS) / BANDS;
+  gl_FragColor = vec4(mix(skyHorizon, skyZenith, level), 1.0);
+}
+`
+
+/**
+ * The two materials. They share the `grainShift` uniform, so one assignment
+ * moves the dither of both.
+ *
+ * Uniforms a caller sets: on `world`, colormap (a Data3DTexture),
+ * lightDirection, lightIntensity, keyframes, keyframeBlend, noiseStrength,
+ * fogColor, fogDensity; on `sky`, skyZenith and skyHorizon; on either,
+ * grainShift. Colours are THREE.Vector3 holding sRGB 0..1, not THREE.Color,
+ * which would convert them. To change a mode, use setDefine().
+ *
+ * @param {THREE.Camera} camera  the sky follows its projection and rotation
+ * @returns {{world: THREE.ShaderMaterial, sky: THREE.ShaderMaterial}}
+ */
+export function createWorldMaterials(camera) {
+  const grainShift = { value: new THREE.Vector2() }
+  const world = new THREE.ShaderMaterial({
+    defines: { LIGHTING: 0, GRAIN: 1 },
+    uniforms: {
+      colormap: { value: null },
+      lightDirection: { value: new THREE.Vector3(0, 1, 0) },
+      lightIntensity: { value: 1 },
+      keyframes: { value: new THREE.Vector2(1, 2) },
+      keyframeBlend: { value: 0 },
+      noiseStrength: { value: 0 },
+      fogColor: { value: new THREE.Vector3() },
+      fogDensity: { value: 0 },
+      grainShift,
+    },
+    vertexShader: WORLD_VERTEX,
+    fragmentShader: WORLD_FRAGMENT,
+  })
+  const sky = new THREE.ShaderMaterial({
+    defines: { GRAIN: 1 },
+    uniforms: {
+      // The camera's own matrices, not copies: Three.js reads them at draw time.
+      inverseProjection: { value: camera.projectionMatrixInverse },
+      cameraWorld: { value: camera.matrixWorld },
+      skyZenith: { value: new THREE.Vector3() },
+      skyHorizon: { value: new THREE.Vector3() },
+      grainShift,
+    },
+    vertexShader: SKY_VERTEX,
+    fragmentShader: SKY_FRAGMENT,
+    depthWrite: false,
+  })
+  return { world, sky }
+}
+
+/** Change a #define of a material; Three.js then switches to (or compiles) the matching program. */
+export function setDefine(material, name, value) {
+  material.defines[name] = value
+  material.needsUpdate = true
+}
