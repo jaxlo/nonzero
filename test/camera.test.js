@@ -43,6 +43,27 @@ test('in the open the camera is exactly where it wants to be', () => {
   world.free()
 })
 
+test('a capsule is never in the way: not the player\'s own, which the boom starts inside of, nor another one on the boom', () => {
+  // The worlds of the tests above hold only the level. The game's world also
+  // holds the player's own character, and the sweep starts in the middle of
+  // its head: if the query saw that capsule, the camera would sit inside the
+  // player on every frame. The second character floats halfway along the
+  // boom, where a later feature might put something that is not the level.
+  const world = createPhysicsWorld()
+  createCharacter(world, PLAYER.x, PLAYER.y, PLAYER.z)
+  const wanted = behind(PLAYER)
+  createCharacter(world, (HEAD.x + wanted.x) / 2, (HEAD.y + wanted.y) / 2, (HEAD.z + wanted.z) / 2)
+  world.step() // a query sees a new collider from the next step on
+  // The capsules really are where a query without the filter would hit them.
+  const ball = new RAPIER.Ball(CAMERA_RADIUS)
+  const boomVector = { x: wanted.x - HEAD.x, y: wanted.y - HEAD.y, z: wanted.z - HEAD.z }
+  assert.equal(world.castShape(HEAD, { x: 0, y: 0, z: 0, w: 1 }, boomVector, ball, 0, 1, true).time_of_impact, 0)
+
+  const boom = createCameraBoom(world)
+  assert.deepEqual(boom.place(PLAYER, wanted, FRAME), wanted)
+  world.free()
+})
+
 test('a wall behind the player pulls the camera in front of it at once, along the line from the head', () => {
   const world = createPhysicsWorld(WALLED)
   const boom = createCameraBoom(world)
