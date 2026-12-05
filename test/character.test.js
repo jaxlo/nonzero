@@ -20,6 +20,7 @@ import {
   TEST_LEVEL, STANDING, OBSTACLE_Z, RAMP_X, STEEP_X, KERB_X, WALL_X,
   PLATFORM_HEIGHT, PLATFORM_Z, PLATFORM_DEPTH, KERB_HEIGHT, WALL_HEIGHT,
 } from './helpers/level.js'
+import { createLevel } from '../src/shared/level.js'
 import { meshLevelFromBoxes } from './helpers/mesh-level.js'
 
 before(async () => { await initRapier() })
@@ -471,4 +472,92 @@ test('a tessellated ramp is climbed like a ramp of two triangles', () => {
   near(tessellated.y, PLATFORM_HEIGHT + STANDING, 1e-3, 'standing on the platform')
   near(tessellated.z, plain.z, 0.01, 'distance covered in 1.6 s')
   near(tessellated.x, RAMP_X, 0.01, 'sideways drift')
+})
+
+// --- Ground that is not made of boxes ----------------------------------------
+// A baked collision mesh comes out of a mesher: rounded corners, boulders,
+// facets at every angle. Everything above walks on boxes, where every
+// triangle is level, upright or one ramp. This test walks on hills.
+
+test('on rolling terrain prediction is exact: against a crowded server, and after a correction anywhere on the walk', () => {
+  // 40 m of hills on 1 m cells, the diagonals alternating. The slopes reach
+  // about 50 degrees, past the climb limit, so a walk climbs, is turned aside,
+  // slides, and stops on ridges between triangles. (A tick costs two to four
+  // times as much here as on the box levels, which is why the cells are not
+  // smaller and the walk is not longer.)
+  const height = (x, z) => 0.8 * Math.sin(0.7 * x) * Math.cos(0.5 * z) + 0.3 * Math.sin(2.1 * x + 1) * Math.sin(1.7 * z)
+  const positions = []
+  for (let i = 0; i < 40; i++) {
+    for (let j = 0; j < 40; j++) {
+      const x0 = -20 + i, x1 = x0 + 1, z0 = -20 + j, z1 = z0 + 1
+      const a = [x0, height(x0, z1), z1], b = [x1, height(x1, z1), z1], c = [x1, height(x1, z0), z0], d = [x0, height(x0, z0), z0]
+      positions.push(...((i + j) % 2 === 1 ? [a, b, d, b, c, d] : [a, b, c, a, c, d]).flat())
+    }
+  }
+  const level = createLevel({ name: 'hills', mesh: { positions: new Float32Array(positions) } })
+  const spawn = { x: 0.3, y: 3, z: 0.2 }
+  let seed = 31 * 7919
+  const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
+  // 15 seconds of wandering, turning a little on every tick.
+  const inputs = []
+  let keys = {}
+  for (let seq = 0; seq < 15 * TICK_RATE_HZ; seq++) {
+    if (seq % 12 === 0) keys = { forward: random() < 0.85, left: random() < 0.25, right: random() < 0.25, yaw: random() * 2 * Math.PI, turn: (random() - 0.5) * 0.2 }
+    inputs.push({ ...createEmptyInput(seq), seq, forward: keys.forward, left: keys.left, right: keys.right, yaw: keys.yaw + keys.turn * (seq % 12), reset: random() < 0.003 })
+  }
+
+  const serverWorld = createPhysicsWorld(level)
+  const clientWorld = createPhysicsWorld(level)
+  const crowd = Array.from({ length: 20 }, (_, i) => createCharacter(serverWorld, (i - 10) * 1.7, 3, (i % 7) * 2 - 6))
+  const serverTick = (character, input) => {
+    applyPlayerInput(character, input, spawn)
+    serverWorld.step()
+    settleAfterStep(character, spawn)
+  }
+
+  // The whole walk, tick by tick, while the crowd walks in circles.
+  let server = createCharacter(serverWorld, spawn.x, spawn.y, spawn.z)
+  let client = createCharacter(clientWorld, spawn.x, spawn.y, spawn.z)
+  let lowest = Infinity, highest = -Infinity, airborne = 0
+  for (const input of inputs) {
+    for (const other of crowd) applyPlayerInput(other, { ...createEmptyInput(input.seq), forward: true, yaw: input.seq * 0.05 }, spawn)
+    serverTick(server, input)
+    for (const other of crowd) settleAfterStep(other, spawn)
+    applyPlayerInput(client, input, spawn)
+    clientWorld.step()
+    settleAfterStep(client, spawn)
+    assert.deepEqual(getCharacterState(client), getCharacterState(server), `tick ${input.seq}`)
+    if (isGrounded(client)) { lowest = Math.min(lowest, position(client).y); highest = Math.max(highest, position(client).y) } else airborne++
+  }
+  assert.ok(highest - lowest > 1, `the walk went over hills (stood between y = ${lowest} and ${highest})`)
+  assert.ok(airborne > 0 && airborne < inputs.length / 2, `and mostly on the ground (${airborne} ticks in the air)`)
+  removeCharacter(server); removeCharacter(client)
+
+  // The same walk again, once per hold: the server applies input k twice, the
+  // client is 6 ticks further on, is corrected and replays (as in 'a
+  // correction is replayed exactly while the player is turning'). The crowd
+  // now stands where it stopped. A hold that moves the player by less than
+  // the reconcile threshold is not corrected (standing still, or pressed
+  // against a slope), and proves nothing.
+  const AHEAD = 6
+  let corrected = 0
+  let holds = 0
+  for (let k = 3; k < 180; k += 6) {
+    holds++
+    server = createCharacter(serverWorld, spawn.x, spawn.y, spawn.z)
+    client = createCharacter(clientWorld, spawn.x, spawn.y, spawn.z)
+    const predictor = createPredictor({ world: clientWorld, character: client, spawn })
+    for (let seq = 0; seq <= k + AHEAD; seq++) predictor.step(inputs[seq])
+    for (let seq = 0; seq <= k; seq++) serverTick(server, inputs[seq])
+    serverTick(server, { ...inputs[k], reset: false }) // the hold; a held input never repeats a reset (server/input-queue.js)
+    const wasCorrected = predictor.reconcile(getCharacterState(server), k)
+    for (let seq = k + 1; seq <= k + AHEAD; seq++) serverTick(server, inputs[seq])
+    if (wasCorrected) {
+      corrected++
+      assert.deepEqual(getCharacterState(client), getCharacterState(server), `hold at ${k}: the replay missed the server's state`)
+    }
+    removeCharacter(server); removeCharacter(client)
+  }
+  assert.ok(corrected > holds / 2, `most holds needed a correction (${corrected} of ${holds})`)
+  serverWorld.free(); clientWorld.free()
 })
