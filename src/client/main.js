@@ -50,6 +50,7 @@ network.onWelcome((msg) => {
   playerBody.setLinvel({ x: 0, y: 0, z: 0 }, true)
   predictor.setSpawn(msg.spawn)
   predictor.reset()
+  loop.snapToBody()
 
   remotePlayers.clear()
   for (const p of msg.players) remotePlayers.addPlayer(p.playerId, p.color)

@@ -113,6 +113,15 @@ export function startClientLoop({
       smoother.absorb(delta)
     },
 
+    /**
+     * The body was placed somewhere new outside of a tick (the welcome message
+     * put it at the spawn point). Restart the interpolation there, so the first
+     * frames do not draw a streak from wherever the body was before.
+     */
+    snapToBody() {
+      prevPos = { ...playerBody.translation() }
+    },
+
     /** How far the drawn player currently is from its physics position (HUD). */
     visualOffset() { return smoother.magnitude() },
   }
