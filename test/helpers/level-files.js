@@ -15,11 +15,10 @@ import { boxesToMesh } from './mesh-level.js'
  * @param {object} content
  * @param {object[]} content.boxes   as in test/helpers/level.js
  * @param {{x:number, y:number, z:number, yaw:number}[]} [content.spawns]
- * @param {number} [content.topCells]  see boxesToMesh
  * @returns {Promise<import('../../src/shared/level.js').MeshLevel>} the level these files load as
  */
-export async function writeLevelFiles(directory, name, { boxes, spawns = [], topCells }) {
-  const mesh = boxesToMesh(boxes, { topCells })
+export async function writeLevelFiles(directory, name, { boxes, spawns = [] }) {
+  const mesh = boxesToMesh(boxes)
   const level = createLevel({ name, mesh, spawns })
   await mkdir(directory, { recursive: true })
   await writeFile(path.join(directory, `${name}.col.bin`), encodeMesh(mesh))

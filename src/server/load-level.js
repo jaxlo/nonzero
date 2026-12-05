@@ -23,13 +23,15 @@ import { FLAT_FLOOR } from '../shared/physics.js'
 import { LEVEL_NAME } from '../shared/constants.js'
 
 /**
+ * Load the scene named LEVEL_NAME.
+ *
  * @param {string} directory  where the bake put the scene files: `public/baked/scenes` in development, `<dist>/baked/scenes` in production
  * @param {object} [options]
- * @param {string} [options.name]  the scene to load; defaults to LEVEL_NAME
  * @param {(line: string) => void} [options.log]  defaults to console.log
  * @returns {Promise<import('../shared/physics.js').Level>} the level, or FLAT_FLOOR if it could not be loaded
  */
-export async function loadLevelFromDisk(directory, { name = LEVEL_NAME, log = console.log } = {}) {
+export async function loadLevelFromDisk(directory, { log = console.log } = {}) {
+  const name = LEVEL_NAME
   try {
     const info = JSON.parse(await readFile(path.join(directory, `${name}.json`), 'utf8'))
     const mesh = decodeMesh(await readFile(path.join(directory, `${name}.col.bin`)))

@@ -24,12 +24,14 @@ import { FLAT_FLOOR } from '../shared/physics.js'
 import { LEVEL_NAME } from '../shared/constants.js'
 
 /**
+ * Fetch the scene named LEVEL_NAME.
+ *
  * @param {object} [options]
- * @param {string} [options.name]   the scene to load; defaults to LEVEL_NAME
  * @param {typeof fetch} [options.fetch]  defaults to the browser's; tests pass their own
  * @returns {Promise<import('../shared/physics.js').Level>} the level, or FLAT_FLOOR if it could not be loaded
  */
-export async function fetchLevel({ name = LEVEL_NAME, fetch = globalThis.fetch } = {}) {
+export async function fetchLevel({ fetch = globalThis.fetch } = {}) {
+  const name = LEVEL_NAME
   const get = async (url) => {
     const response = await fetch(url)
     if (!response.ok) throw new Error(`${url} answered ${response.status}`)
