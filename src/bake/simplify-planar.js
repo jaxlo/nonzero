@@ -573,11 +573,15 @@ function weld(positions) {
   let vertexCount = 0
   for (let c = 0; c < corners; c++) {
     const x = positions[3 * c], y = positions[3 * c + 1], z = positions[3 * c + 2]
-    // 4096 steps per metre, so neighbouring grid vertices land in different
-    // buckets. The three primes are the usual ones for spatial hashing.
+    // 4096 steps per metre, so neighbouring grid vertices get different
+    // hashes. The three primes are the usual ones for spatial hashing.
     const hash =
       Math.imul(x * 4096, 73856093) ^ Math.imul(y * 4096, 19349663) ^ Math.imul(z * 4096, 83492791)
-    let slot = hash & (size - 1)
+    // Round coordinates leave the low bits of the hash at zero (a multiple of
+    // 25 cm times 4096 is a multiple of 1024, and stays one when multiplied),
+    // and the slot is taken from the low bits. Folding the high half onto the
+    // low half first keeps such vertices from piling into a few slots.
+    let slot = (hash ^ (hash >>> 16)) & (size - 1)
     for (;;) {
       const v = table[slot]
       if (v === -1) {
