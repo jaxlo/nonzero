@@ -126,7 +126,7 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
   })
 
   let noiseOn = true
-  let noiseStrength = 1
+  let noiseStrength = 0.8
   const applyNoise = () => { uniforms.noiseStrength.value = noiseOn ? noiseStrength : 0 }
   features.boolean('worldNoise', noiseOn, (on) => { noiseOn = on; applyNoise() })
   features.range('worldNoiseStrength', { min: 0, max: 2, step: 0.05 }, noiseStrength, (strength) => { noiseStrength = strength; applyNoise() })
