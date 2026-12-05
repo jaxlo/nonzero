@@ -21,7 +21,7 @@
 //     the long axis) where a Warren truss 1 m deep hangs under both edge
 //     beams: the long spans with no post under them, over the trench and the
 //     market's gap. Its bottom chord is at 4.75 m, above the 4.5 m lanes;
-//   - `lamps`: positions along the run (as for truss) of caged lamps hanging
+//   - `lamps`: positions along the run (as for truss) of lamps hanging
 //     0.8 m under the deck on a cord, to light what is below.
 //
 // What a player collides with: a solid 0.25 m deck under the grating and the
@@ -90,12 +90,14 @@ export default {
         parts.push(tube([[x, top, a1], [x, bottom, a1]], 0.05, { material: steel, sides: 4 }))
       }
     }
-    // Caged lamps on a cord: a dark shade over a warm glowing box.
+    // Lamps on a cord: a dark shade 0.6 m square over a glowing box 0.4 m
+    // square, big enough to read from the plaza at night as a warm spot
+    // under the cyan line of the edges.
     for (const a of lamps) {
       const hang = -0.8
       parts.push(tube([[0, top, a], [0, hang + 0.1, a]], 0.015, { material: 'rubber', sides: 4 }))
-      parts.push(panel([[-0.2, hang + 0.05, a - 0.2], [0.2, hang + 0.05, a - 0.2], [0.2, hang + 0.05, a + 0.2], [-0.2, hang + 0.05, a + 0.2]], { material: steel, thickness: 0.06 }))
-      parts.push(panel([[-0.1, hang - 0.05, a - 0.1], [0.1, hang - 0.05, a - 0.1], [0.1, hang - 0.05, a + 0.1], [-0.1, hang - 0.05, a + 0.1]], { material: 'lamp.sodium', thickness: 0.12 }))
+      parts.push(panel([[-0.3, hang + 0.05, a - 0.3], [0.3, hang + 0.05, a - 0.3], [0.3, hang + 0.05, a + 0.3], [-0.3, hang + 0.05, a + 0.3]], { material: steel, thickness: 0.06 }))
+      parts.push(panel([[-0.2, hang - 0.06, a - 0.2], [0.2, hang - 0.06, a - 0.2], [0.2, hang - 0.06, a + 0.2], [-0.2, hang - 0.06, a + 0.2]], { material: 'lamp.sodium', thickness: 0.15 }))
     }
 
     let structure = union(...beams)
