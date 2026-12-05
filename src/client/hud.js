@@ -5,6 +5,10 @@
 // link "corrections" should stay at zero while standing, walking and turning,
 // and "pending" (predicted ticks the server has not acknowledged yet) should
 // hover around the round-trip time in ticks.
+//
+// A `problem` (a sentence, or null) is something the player must not miss,
+// such as running on another level than the server: it is put in front of
+// the numbers and the whole line turns red.
 
 export function createHud(element) {
   let frames = 0
@@ -19,7 +23,7 @@ export function createHud(element) {
 
     /**
      * Refresh the text if a second has passed.
-     * @param {() => { players: number, pingMs: number, corrections: number, pending: number, connected: boolean }} getStats
+     * @param {() => { players: number, pingMs: number, corrections: number, pending: number, connected: boolean, problem?: string | null }} getStats
      */
     update(getStats) {
       const now = performance.now()
@@ -30,9 +34,11 @@ export function createHud(element) {
       lastReport = now
 
       const s = getStats()
-      element.textContent = s.connected
+      const numbers = s.connected
         ? `${fps} FPS | players ${s.players} | ping ${Math.round(s.pingMs)} ms | corrections ${s.corrections} | pending ${s.pending}`
         : `${fps} FPS | disconnected`
+      element.textContent = s.problem ? `${s.problem} | ${numbers}` : numbers
+      element.style.color = s.problem ? '#ff5555' : ''
     },
   }
 }

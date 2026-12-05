@@ -32,7 +32,8 @@ import { registerFakePlayers } from './fake-players.js'
 import { createGpuTimer } from './gpu-timer.js'
 import { parseDebugParams, createScriptedInput } from './debug.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
-import { setCharacterState } from '../shared/physics.js'
+import { setCharacterState, FLAT_FLOOR } from '../shared/physics.js'
+import { levelMismatch } from '../shared/level.js'
 import { isGrounded } from '../shared/movement.js'
 import { buildPingMessage } from '../shared/protocol.js'
 import player from './player.js'
@@ -49,7 +50,11 @@ const hudElement = document.getElementById('hud')
 const hud = createHud(hudElement)
 const features = createFeatures(location.search)
 
-const { world, character } = await initClientPhysics()
+// The static geometry this page predicts on. The server names its own in the
+// welcome message, and the two must be the same level.
+const level = FLAT_FLOOR
+let levelProblem = null // a sentence for the HUD while something is wrong with the level
+const { world, character } = await initClientPhysics(level)
 const playerBody = character.body // the loop only reads its position
 assertValidBasis(getBasis(0), 'init yaw=0') // dev-only sanity check of the orientation convention
 scene.add(player)
@@ -68,6 +73,13 @@ network.onWelcome((msg) => {
   localPlayerId = msg.playerId
   spawn = msg.spawn
   player.material.color.set(msg.color)
+
+  // Prediction is only exact on the server's own geometry. On any other the
+  // player would be corrected again and again, so say what is wrong instead.
+  levelProblem = levelMismatch(msg.level, level)
+  if (levelProblem) {
+    console.error(`[client] ${levelProblem}. Movement will be corrected constantly. Reload the page; if that does not help, the server and the page were not built from the same baked files.`)
+  }
 
   // Start from the server's spawn with no velocity and no stale predictions:
   // the character has been sitting at the origin since page load.
@@ -167,6 +179,7 @@ const loop = startClientLoop({
       pingMs: clock.rtt() * 1000,
       corrections: predictor.stats.corrections,
       pending: predictor.pending,
+      problem: levelProblem,
     }))
   },
 })
@@ -186,6 +199,8 @@ if (debug) {
       connected: localPlayerId !== null,
       playerId: localPlayerId,
       spawn,
+      level: { name: level.name, hash: level.hash }, // what this page predicts on
+      levelProblem,                                  // null, or what is wrong with it
       position: { x: p.x, y: p.y, z: p.z },
       velocity: { x: v.x, y: v.y, z: v.z },
       grounded: isGrounded(character),

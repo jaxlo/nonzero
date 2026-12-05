@@ -46,7 +46,16 @@ test('non-JSON, non-objects and unknown types are rejected without throwing', ()
   }
 })
 
-test('the welcome carries the player, the roster and the server time at which the day started', () => {
-  const welcome = { playerId: 3, color: '#00FFFF', spawn: { x: 1, y: 2, z: -3 }, players: [{ playerId: 1, color: '#FF0000' }], dayStart: 1234.5 }
+test('the welcome carries the player, the roster, the server time at which the day started and the level', () => {
+  const welcome = {
+    playerId: 3, color: '#00FFFF', spawn: { x: 1, y: 2, z: -3 }, players: [{ playerId: 1, color: '#FF0000' }], dayStart: 1234.5,
+    level: { name: 'testyard', hash: '0badc0de' },
+  }
   assert.deepEqual(JSON.parse(JSON.stringify(buildWelcomeMessage(welcome))), { type: 'welcome', ...welcome })
+})
+
+test('only the name and the hash of a level go on the wire, never its geometry', () => {
+  const level = { name: 'testyard', hash: '0badc0de', vertices: new Float32Array(900), indices: new Uint32Array(900), spawns: [] }
+  const message = buildWelcomeMessage({ playerId: 1, color: '#fff', spawn: { x: 0, y: 0, z: 0 }, players: [], dayStart: 0, level })
+  assert.deepEqual(message.level, { name: 'testyard', hash: '0badc0de' })
 })

@@ -3,7 +3,8 @@
 // on a mesh level is covered by test/character.test.js.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { weldTriangles, createLevel, spawnToCharacterPosition } from '../src/shared/level.js'
+import { weldTriangles, createLevel, spawnToCharacterPosition, levelMismatch } from '../src/shared/level.js'
+import { FLAT_FLOOR } from '../src/shared/physics.js'
 import { encodeMesh, decodeMesh } from '../src/shared/mesh-format.js'
 import { PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SKIN } from '../src/shared/constants.js'
 import { boxesToMesh } from './helpers/mesh-level.js'
@@ -92,4 +93,19 @@ test('a mesh without triangles, a coordinate that is not a number and a broken s
 test('a spawn point is where the feet are; the character goes half a capsule and the hover gap above it', () => {
   const standing = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
   assert.deepEqual(spawnToCharacterPosition({ x: 3, y: 1.5, z: -2, yaw: 1 }), { x: 3, y: 1.5 + standing, z: -2 })
+})
+
+test('a client is told when its level is not the one the server announced', () => {
+  const yard = createLevel({ name: 'testyard', mesh: mesh(SQUARE) })
+  assert.equal(levelMismatch({ name: yard.name, hash: yard.hash }, yard), null, 'the same level')
+  assert.equal(levelMismatch({ name: FLAT_FLOOR.name, hash: FLAT_FLOOR.hash }, FLAT_FLOOR), null, 'both on the flat floor')
+
+  const stale = levelMismatch({ name: 'testyard', hash: '00000000' }, yard)
+  assert.match(stale, /LEVEL MISMATCH/)
+  assert.ok(stale.includes('00000000') && stale.includes(yard.hash), `names both hashes: ${stale}`)
+
+  // The page fell back to the flat floor and the server did not.
+  assert.match(levelMismatch({ name: yard.name, hash: yard.hash }, FLAT_FLOOR), /"testyard".*"flat-floor"/)
+  // A server from before the welcome named its level.
+  assert.match(levelMismatch(undefined, yard), /LEVEL MISMATCH/)
 })

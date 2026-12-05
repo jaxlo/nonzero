@@ -41,6 +41,10 @@
 // pages). It guards against a mix-up, not against an attacker: a client that
 // lies about its level only breaks its own prediction, because the server
 // never trusts a client's positions anyway.
+//
+// A level that is not a mesh (the flat floor, a box level in a test; see
+// shared/physics.js) is identified the same way, by a name and a fixed word
+// in place of the hash, so the comparison needs no special case.
 
 import { PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SKIN } from './constants.js'
 
@@ -157,4 +161,18 @@ export function createLevel({ name, mesh, spawns = [] }) {
  */
 export function spawnToCharacterPosition(spawn) {
   return { x: spawn.x, y: spawn.y + PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN, z: spawn.z }
+}
+
+/**
+ * Compare the level a server announced in its welcome message with the level
+ * this client built its world from.
+ *
+ * @param {{name?:string, hash?:string} | undefined} announced  `level` of the welcome message
+ * @param {{name?:string, hash?:string}} own
+ * @returns {string | null} null when they are the same level, otherwise a
+ *   sentence that says what differs, for the HUD and the console
+ */
+export function levelMismatch(announced, own) {
+  if (announced?.name === own.name && announced?.hash === own.hash) return null
+  return `LEVEL MISMATCH: the server runs "${announced?.name}" (${announced?.hash}), this page has "${own.name}" (${own.hash})`
 }
