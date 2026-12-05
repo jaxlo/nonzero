@@ -1,0 +1,50 @@
+// The material vocabulary: names resolve to stable one-byte indices, unknown
+// names are an error, and the colour table has the shape the previews and
+// the future colormap expect.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { DEFAULT_MATERIAL, PALETTE, materialIndex, paletteRGB } from '../src/bake/palette.js'
+
+test('a material name resolves to its position in the table', () => {
+  PALETTE.forEach((entry, index) => assert.equal(materialIndex(entry.name), index))
+  assert.equal(materialIndex(DEFAULT_MATERIAL), 0, 'the default material is entry 0')
+})
+
+test('an unknown material name is an error that says where the names are', () => {
+  assert.throws(() => materialIndex('concrete.drak'), /unknown material "concrete.drak".*src\/bake\/palette\.js/)
+  assert.throws(() => materialIndex(undefined), /unknown material/)
+  assert.throws(() => materialIndex(3), /unknown material/, 'indices are not names')
+})
+
+test('the table fits in one byte per triangle and names are unique, lower-case and dotted', () => {
+  assert.ok(PALETTE.length <= 256)
+  assert.equal(new Set(PALETTE.map((entry) => entry.name)).size, PALETTE.length)
+  for (const { name, color } of PALETTE) {
+    assert.match(name, /^[a-z]+(\.[a-z]+)*$/, name)
+    assert.ok(Number.isInteger(color) && color >= 0 && color <= 0xffffff, `${name} has a 24-bit colour`)
+  }
+})
+
+test('the vocabulary covers what the district is made of', () => {
+  for (const name of ['concrete', 'metal', 'rust', 'asphalt', 'soil', 'bark', 'leaf', 'moss', 'glass', 'paint.red']) {
+    assert.doesNotThrow(() => materialIndex(name), name)
+  }
+  const leafAndMoss = PALETTE.filter(({ name }) => /^(leaf|moss)/.test(name))
+  assert.ok(leafAndMoss.length >= 4, 'several greens')
+})
+
+test('neon entries, and only light sources, are flagged emissive', () => {
+  const neon = PALETTE.filter(({ name }) => name.startsWith('neon.'))
+  assert.ok(neon.length >= 3)
+  for (const entry of neon) assert.equal(entry.emissive, true, entry.name)
+  assert.equal(PALETTE.find(({ name }) => name === 'concrete').emissive, undefined)
+})
+
+test('paletteRGB is 256 RGB triples indexed by palette index, black past the end', () => {
+  const rgb = paletteRGB()
+  assert.ok(rgb instanceof Uint8Array)
+  assert.equal(rgb.length, 768)
+  const magenta = materialIndex('neon.magenta')
+  assert.deepEqual([...rgb.subarray(magenta * 3, magenta * 3 + 3)], [0xff, 0x2b, 0xd6])
+  assert.deepEqual([...rgb.subarray(PALETTE.length * 3)], new Array((256 - PALETTE.length) * 3).fill(0))
+})
