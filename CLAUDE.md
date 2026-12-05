@@ -4,7 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-nonzero is a browser multiplayer third-person game. Three.js renders, Rapier (`@dimforge/rapier3d-compat`) simulates physics on **both** the client and a Node.js server, and the two talk over WebSockets (`ws` on the server, the browser's native `WebSocket` on the client). Plain ES modules (`"type": "module"`), no TypeScript, no linter, no test runner (`npm test` is the npm placeholder and exits 1). The README's "Go backend" line is stale: the server is Node.
+nonzero is a browser multiplayer third-person sandbox that doubles as a readable reference implementation of authoritative-server netcode. Three.js renders, Rapier (`@dimforge/rapier3d-compat`) simulates physics on **both** the browser and a Node.js server, and the two talk over WebSockets (`ws` on the server, the browser's native `WebSocket` on the client). Plain ES modules, no TypeScript, no linter, no UI framework.
+
+## Standing constraints from the maintainers
+
+- **No new dependencies**, not even dev ones. Tests use Node's built-in `node:test` and `node:assert`. Do not move packages between `dependencies` and `devDependencies` either.
+- **No UI frameworks** (no React or similar). The HUD is plain DOM in `src/client/hud.js`.
+- **Conventional Commits**: `feat:`, `fix:`, `refactor:`, `test:`, `docs:`, with a scope where useful and `!` plus a `BREAKING CHANGE:` footer for wire-format or tunable changes. One concern per commit; every commit must pass `npm test`.
+- **Teaching-level comments.** Every module opens with a header that explains what it does and why it is designed that way; non-obvious numbers get a sentence. Keep that standard when editing, and update the header when the design changes.
 
 ## Commands
 
@@ -12,74 +19,59 @@ nonzero is a browser multiplayer third-person game. Three.js renders, Rapier (`@
 npm ci              # install from the lockfile
 npm run dev         # game server on :8787 + Vite dev server on :5173 (via concurrently)
 npm run server      # game server only (same as npm start)
+npm test            # everything under test/ with node --test (~5 s)
 npm run build       # vite build -> dist/
-npm run prod        # node src/prod.js: serves dist/ AND the WebSocket on one port ($PORT, default 8080); run the build first
+npm run prod        # node src/prod.js: dist/ and the WebSocket on one port ($PORT, default 8080); build first
 ```
 
-Verification is three standalone Node scripts. Each prints `ok:` / `FAIL:` lines and exits non-zero on any failure:
+Single file or test: `node --test test/prediction.test.js`, or `node --test --test-name-pattern="respawn" "test/**/*.test.js"`.
 
-```bash
-node scripts/verify-orientation.mjs   # orientation convention + WASD->impulse directions; pure math, no server
-node scripts/verify-reconcile.mjs     # reconciler scenarios against a real Rapier world; no server
-node scripts/smoke-multiplayer.mjs    # end-to-end with two ws clients; needs `npm run server` already running
-```
+Container: `podman build -t nonzero-prod .` then `podman run --rm -p 8080:8080 localhost/nonzero-prod` (the Containerfile runs the build and `src/prod.js`).
 
-The smoke script connects to `ws://localhost:8787` with no path, so it works against the dev server (`src/server/index.js`, which accepts any path) but not against `npm run prod` (which only upgrades `/ws`).
-
-Container (Podman, see Containerfile):
-
-```bash
-podman build -t nonzero-prod .
-podman run --rm -p 8080:8080 localhost/nonzero-prod
-```
+Production knobs: `PORT`, and `NONZERO_DIST_DIR` to serve built files from another directory (the prod test uses it).
 
 ## Architecture
 
-### Three layers under `src/`
+### Layers under `src/`
 
-- `shared/` is imported by both sides and is the point of the design: client prediction and server authority run the *same* world factory, movement, orientation, input, timestep and protocol code, tuned from `shared/constants.js`.
-- `server/` is the authoritative simulation; `server/index.js` is the dev entry.
-- `client/` is the browser; `client/main.js` is the entry loaded by `index.html`.
-- `src/prod.js` is the production entry: one HTTP server that serves `dist/` and accepts WebSocket upgrades on `/ws`. It does **not** import `server/network.js`; it re-implements the connection, input, ping and heartbeat handling inline. A change to connection handling must be made in both `server/network.js` and `src/prod.js`.
+- `shared/` is imported by both sides and is the point of the design: anything that affects a body's motion lives here so client prediction and server authority run the same code. `constants.js` (every tunable, with reasoning), `physics.js` (world factory), `orientation.js`, `movement.js`, `rules.js` (the per-tick sequence), `input.js`, `protocol.js`, `timestep.js`.
+- `server/`: `game.js` is the transport-free simulation (`createGame()` with a plain `tick()`), `loop.js` the stoppable timer, `network.js` wires any `ws.WebSocketServer` to the game, `input-queue.js` the per-player input policy, `players.js` the registry. `index.js` is the dev entry (standalone WebSocket server on `WS_PORT`).
+- `src/prod.js` is the production entry: one HTTP server for `dist/` plus WebSocket upgrades on `WS_PATH`, reusing the same three server modules. Only static serving and shutdown live here.
+- `client/`: `main.js` wires everything; `loop.js` runs fixed ticks inside requestAnimationFrame; `prediction.js`, `smoothing.js`, `clock.js`, `remote-players.js`, `input.js`, `network.js`, `renderer.js`, `hud.js`, `physics.js`, `player.js`.
 
-### Simulation model
+### The per-tick contract (why prediction is exact)
 
-Authoritative server, client-side prediction, replay-based reconciliation, entity interpolation for remote players.
+Both sides run, at `FIXED_DT` (30 Hz), per player: `applyPlayerInput(body, input, spawn)` then `world.step()` then `settleAfterStep(body, spawn)` from `shared/rules.js`. Reset (R) happens before movement; falling below `FALL_RESET_Y` respawns after the step. Movement sets the body's horizontal velocity directly toward `direction * MOVEMENT_SPEED`, limited by `MOVEMENT_ACCELERATION`; the capsule has zero friction and locked rotations so nothing but this code moves or turns it.
 
-- Fixed timestep on both sides at `TICK_RATE_HZ` (30) via `FixedTimestepAccumulator`; `world.step()` is never called with a variable dt. Both loops clamp the frame delta and cap steps per frame.
-- Server tick: `applyMovementInput(body, player.input)` for every player, `world.step()`, broadcast state every `BROADCAST_EVERY_TICKS` (10 Hz). The server re-applies each player's *last received* input every tick until a new one arrives. From an input message it reads only the four WASD booleans and `yaw`; it ignores `tick` and `playerId`.
-- Client tick: sample input, `applyMovementInput`, `world.step()`, record `{tick, input, state, time}` in the reconciler, send input every `INPUT_SEND_EVERY_TICKS` (10 Hz).
-- Movement is impulse-based with no damping and no velocity cap, so holding a key accelerates without bound. `MOVEMENT_SPEED` is an impulse scale factor despite its "units per second" comment. Because velocity carries between ticks, state broadcasts include it and reconciliation restores it.
-- Reconciliation (`client/reconcile.js`) is **clock-matched, not tick-matched**. Client and server tick counters are independent, so an incoming state is matched to the history entry nearest in client time using the offset from `client/clock.js` (EWMA of `clientNow - serverTime`, corrected by RTT/2 measured with 1 Hz ping/pong). The state's `tick` is used only to drop stale or out-of-order states. The first state always snaps; after that, within `SNAP_POSITION_THRESHOLD` the history is culled, otherwise position and velocity snap to authority and the buffered inputs replay. Rotation is never corrected. Some comments (for example the header of `shared/constants.js`) still describe the older tick-indexed scheme.
-- Remote players (`client/remote-players.js`) have no physics body on the client. They are meshes interpolated between buffered snapshots at `serverNow - INTERPOLATION_DELAY`, clamped to the newest snapshot (no extrapolation).
-- The two Rapier worlds are not mirrors: the server world holds every player as a colliding dynamic body; the client world holds only the floor and the local player's body.
-- The wire format is JSON and is defined only in `shared/protocol.js` (`input`, `state`, `welcome`, `playerLeft`, `ping`, `pong`).
+- The client sends **one input per tick** with a `seq` (its tick index). The server queue (`server/input-queue.js`) buffers `INPUT_BUFFER_TARGET` inputs before a player starts (the body is created disabled and enabled when inputs flow), applies exactly one per tick, re-applies the previous one for up to `INPUT_HOLD_MAX_TICKS` when none arrived, then goes idle, and drops the oldest beyond `INPUT_QUEUE_MAX`. Held inputs have one-shot flags (`reset`) cleared.
+- Every state message carries a per-recipient `ack`: the seq of that player's last applied input. The client (`client/prediction.js`) compares its stored prediction for that seq with the server's result; beyond `RECONCILE_POSITION_EPSILON` it rewinds position **and velocity** and replays the stored inputs after `ack`.
+- Because the same WASM runs the same operations in the same order, the comparison is bit-exact on a healthy link. `test/prediction.test.js` and `test/acceptance.test.js` assert `largestMismatch === 0`; if you touch anything in `shared/` or the step order and those fail, the two sides have diverged.
+- Corrections are returned to the loop, which shifts its interpolation origin and hands the delta to `client/smoothing.js`: the drawn player glides (time constant 80 ms) unless the correction exceeds `MAX_SMOOTHED_CORRECTION`, in which case it snaps. Physics is never smoothed. A tick that teleports the body (reset/respawn) is reported so the loop snaps the drawn position.
+- Remote players have no body on the client. The roster comes from `welcome` / `playerJoined` / `playerLeft`; state carries only dynamics (`x y z vx vy vz yaw`). They are drawn at `clock.serverNow() - INTERPOLATION_DELAY` (200 ms) between bracketing snapshots, never extrapolated. `client/clock.js` estimates server time as the **minimum** of `arrival - serverTime` over a 2 s window, slewed at up to 5%; do not reintroduce an RTT/2 correction, it starves the interpolation.
 
 ### Orientation: single source of truth
 
-`shared/orientation.js` is the only module allowed to know how a yaw or quaternion maps to a direction. Convention (right-handed, +Y up, as the README notes): yaw=0 faces +Z, `forward = (sin yaw, 0, cos yaw)`, `right = forward x up` (so at yaw=0, right is -X), Euler order `YXZ`.
+`shared/orientation.js` is the only module allowed to turn a yaw or quaternion into a direction. Convention: right-handed, +Y up, yaw 0 faces +Z, `forward = (sin yaw, 0, cos yaw)`, `right = forward x up` (at yaw 0, right is -X), Euler order `YXZ`. The body's quaternion is the runtime truth: movement writes the input yaw with `setRotation`, reads it back, derives the ground basis, and `inputToMoveDirection` combines basis and WASD without trig. Pitch is camera-only. `assertValidBasis` throws in dev if a basis is not orthonormal. Run `test/orientation.test.js` after touching any of this.
 
-At runtime the player body's quaternion is the source of truth for facing: `applyMovementInput` writes the input yaw into the body with `setRotation`, reads it back, derives the ground basis, and `inputToImpulse` combines that basis with WASD using no trig. Bodies are created with `lockRotations()` so physics cannot alter it. Pitch is camera-only and is never written to the body. `assertValidBasis` throws in dev (Vite `DEV`, or `NODE_ENV !== 'production'` in Node) if a basis is not orthonormal. Do not add `Math.sin(yaw)` / `Math.cos(yaw)` anywhere else; go through `orientation.js` and run `verify-orientation.mjs` after touching it.
+### Wire format
 
-`client/input.js` keeps two yaws. The live mouse yaw drives the camera and mesh every frame; `sentYaw` is committed only on send ticks and is what prediction uses, so client and server integrate with the same yaw between packets.
+Defined once in `shared/protocol.js` (JSON). `parseClientMessage()` is the only way client data enters the server: it returns `null` for anything malformed, booleans count only when literally `true`, and `MAX_CLIENT_MESSAGE_BYTES` caps message size at the socket. Any change to message shapes is a `feat(netcode)!` with a `BREAKING CHANGE` footer; old clients and servers cannot talk to each other.
 
 ### Networking: dev vs prod
 
-- Dev: two processes. The game server listens on `WS_PORT` (8787) and accepts any path. Vite on 5173 proxies `/ws` to `ws://localhost:8787` (`vite.config.js`).
-- Prod: one process (`src/prod.js`) on `$PORT` (default 8080). Only upgrades on `/ws` are accepted; other upgrade paths are destroyed. Meant to sit behind a TLS reverse proxy.
-- Client URL (`defaultUrl` in `client/network.js`): `VITE_WS_URL` if set, otherwise `wss://<page host>/ws` whenever `location` exists. There is no `ws://` branch for plain-HTTP pages, so under `npm run dev` the browser targets `wss://localhost:5173/ws`, which the HTTP-only Vite server cannot serve. Verified with a Node WebSocket client against the running dev servers: `ws://localhost:5173/ws` connects and receives a welcome, `wss://localhost:5173/ws` errors. The comment above `defaultUrl` describing a `ws://` dev case is out of date.
-- 8787 is also hardcoded in `vite.config.js`, `scripts/smoke-multiplayer.mjs` and the `createNetwork` fallback; changing `WS_PORT` alone is not enough.
+- Dev: Vite on 5173 proxies `WS_PATH` (`/ws`) to the standalone game server on `WS_PORT` (8787). The client derives `ws://` or `wss://` from the page protocol (`deriveWebSocketUrl`), or uses `VITE_WS_URL` when set. Both servers accept upgrades only on `WS_PATH`.
+- Prod: `src/prod.js` on `$PORT`, meant to sit behind a TLS reverse proxy; other upgrade paths get a 404; static paths are resolved and checked to stay inside `dist/`; hashed assets are cached immutably, `index.html` is `no-cache`; SIGINT/SIGTERM shut down with exit code 0.
 
-### Constants that don't propagate
+## Tests
 
-`shared/constants.js` is meant to be the single place for tunables, but `PLAYER_CAPSULE_RADIUS`, `PLAYER_CAPSULE_HALF_HEIGHT` and `SNAP_ROTATION_THRESHOLD` are not imported anywhere. The capsule is hardcoded as 0.5 / 0.5 in `shared/physics.js` and as `CapsuleGeometry(0.5, 1, ...)` in `client/player.js` and `client/remote-players.js`; the visual floor size is hardcoded in `client/renderer.js`.
+All under `test/`, run by `npm test`:
 
-## Historical design doc
+- Unit tests against real Rapier worlds: `orientation`, `movement`, `rules`, `physics`, `input-queue`, `prediction`, `smoothing`, `clock`, `protocol`, `client-input` (EventTarget fakes), `client-network`.
+- `server.test.js` starts the real server in-process on a free port and talks to it with `ws` clients (`test/helpers/ws-client.js` has promise helpers). `prod.test.js` runs `src/prod.js` as a child process with `PORT=0` and a temporary dist directory.
+- `acceptance.test.js` is the whole-system simulation in **virtual time**: real server and client stacks over a simulated link with seeded jitter and hitches. It encodes what "no jitter" means (zero corrections on an ideal link, one-tick corrections at most under jitter, no frozen or jumping remotes, bounded backlogs, respawns without corrections). Add a scenario there when changing netcode behaviour; its client reproduces `client/loop.js` logic, so keep the two in step.
 
-Comments throughout cite "netcode.md §N". That file was deleted in commit `eaa5f8a`; read it with:
+Gotchas: Rapier vectors are class instances, so compare fields rather than `assert.deepEqual` against a plain object. Node cannot deliver signals on Windows, so the prod exit-code test is skipped there. Server tests pass `log: () => {}` to `createGame` to keep output quiet.
 
-```bash
-git show 623d813:netcode.md
-```
+## History
 
-Treat it as the original design reference (Gambetta / Source-style prediction and reconciliation), not as a description of current behavior: the implementation uses clock matching rather than tick matching, JSON rather than binary, and no visual error smoothing. Comments mentioning "step 1 (no networking)" come from its build order and are also stale.
+The code comments used to cite a design doc, `netcode.md`, which was deleted in commit `eaa5f8a`; `git show 623d813:netcode.md` still prints it. The current implementation follows it except that the wire format is JSON (not binary) and there is no lag compensation or prediction of other players' bodies. The `dev` branch history from `docs: add CLAUDE.md describing the as-found architecture` onward records the rework commit by commit, including the measured before/after numbers in the commit messages.
