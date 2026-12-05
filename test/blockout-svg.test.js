@@ -50,6 +50,28 @@ test('every volume outside the basin shell is labelled on the combined plan', ()
   for (const r of sump.ramps) assert.ok(svg.includes(`>${r.name} `), `${r.name} has no label`)
 })
 
+test('the footbridge is drawn as an open span: see-through, with a dashed edge, over one trench floor', () => {
+  const svg = renderPlan(sump)
+  // x from 1.5 to -1.5 is 522 to 558 px, z from 24 to 18 is 348 to 420 px.
+  assert.match(svg, /<polygon points="558,420 522,420 522,348 558,348" fill="[^"]+" fill-opacity="0.6" stroke="#6f6a5a" stroke-dasharray="4 3"\/>/)
+  assert.ok(svg.includes('>trench-floor -3<'))
+})
+
+test('a prop of a kind the scene does not define is drawn as a 1 m box, not thrown on', () => {
+  // The checker reports the kind; the drawing is what someone opens to find
+  // the prop, so it must still come out.
+  const scene = structuredClone(sump)
+  scene.props = [{ kind: 'hovercraft', position: [10, 0, -18], yaw: 0 }]
+  const svg = renderPlan(scene)
+  // 12 px per metre and x = 40 at the left margin of 60 px: a 1 m box centred
+  // on x = 10 spans 414 to 426 px, and on z = -18 (z = 48 at the top) 846 to 858.
+  assert.ok(svg.includes('<polygon points="426,858 414,858 414,846 426,846" fill="#000"'), 'no 1 m box at the prop')
+  // A kind the scene defines but this script has no colour for is black too, at its own size.
+  scene.propKinds.bollard = { size: [0.5, 0.9, 0.5] }
+  scene.props = [{ kind: 'bollard', position: [10, 0, -18], yaw: 0 }]
+  assert.ok(renderPlan(scene).includes('<polygon points="423,855 417,855 417,849 423,849" fill="#000"'), 'no box at the bollard')
+})
+
 test('a level plan names that level\'s landmarks and ghosts the other levels', () => {
   const catwalk = renderPlan(sump, 'catwalk')
   assert.match(catwalk, /level "catwalk" \(walking surface at \+6 m\)/)

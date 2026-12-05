@@ -58,6 +58,7 @@ const PROP_FILL = {
   'ac-unit': '#7f8c8d',
   crate: '#a0522d',
 }
+const UNKNOWN_PROP = { size: [1, 1, 1] } // stands in for a kind missing from scene.propKinds
 
 /**
  * Parse the command line. Exported, and free of side effects, for the tests.
@@ -149,7 +150,10 @@ export function renderPlan(scene, level = null) {
     const o = volumeOutline(v)
     const visible = on(v.level)
     let style
-    if (v.kind === 'floor') style = `fill="${floorFill(top)}" stroke="#6f6a5a" stroke-width="0.8"`
+    // An open span (`underpass`) is see-through with a dashed edge, so that
+    // the walkway under it reads as carrying on.
+    if (v.underpass) style = `fill="${floorFill(top)}" fill-opacity="0.6" stroke="#6f6a5a" stroke-dasharray="4 3"`
+    else if (v.kind === 'floor') style = `fill="${floorFill(top)}" stroke="#6f6a5a" stroke-width="0.8"`
     else if (v.kind === 'catwalk') style = `fill="${KIND_FILL.catwalk}" fill-opacity="0.6" stroke="#a85a12"`
     else style = `fill="${v.walkable ? ROOF_GARDEN_FILL : KIND_FILL[v.kind] ?? '#999'}" stroke="#2b2f36"`
     shapes.push(shape(o, style + cut(v) + fade(visible)))
@@ -172,9 +176,14 @@ export function renderPlan(scene, level = null) {
   }
 
   // --- Props --------------------------------------------------------------
+  // A prop without a colour in PROP_FILL is drawn black. A prop whose kind the
+  // scene itself does not define has no size either: it is drawn as a black
+  // 1 m box where it stands, so the plan can still be looked at while the
+  // checker's "names" rule reports the kind.
   for (const p of scene.props) {
     const visible = on(nearestLevel(scene, p.position[1]))
-    shapes.push(shape(propOutline(p, scene.propKinds), `fill="${PROP_FILL[p.kind] ?? '#000'}" stroke="#222" stroke-width="0.5"` + fade(visible)))
+    const outline = propOutline(p, { [p.kind]: UNKNOWN_PROP, ...scene.propKinds })
+    shapes.push(shape(outline, `fill="${PROP_FILL[p.kind] ?? '#000'}" stroke="#222" stroke-width="0.5"` + fade(visible)))
   }
 
   // --- Points -------------------------------------------------------------
