@@ -9,7 +9,7 @@
 // toward +Z; the origin is the middle of that back edge. It is all thin
 // geometry and nothing collides:
 //   - a carpet of 0.5 m cells, each seeded in or out and in one of four
-//     greens, thinning toward the front, 2 cm above the floor (flat colour per
+//     shade greens, thinning toward the front, 2 cm above the floor (flat colour per
 //     face makes it read as a patchwork of growth, not a decal);
 //   - `clumps` of fern and weed, each a ring of blades leaning out from a
 //     root, 0.5 to 1.1 m tall: low, but tall enough to read from the camera
@@ -21,6 +21,10 @@ import { mergeMeshes, panel } from '../../src/bake/thin.js'
 import { decal } from './_decal.js'
 
 const CELL = 0.5
+// The carpet's greens: the shade and damp ones only. The trench floor is in
+// shadow most of the day, and with 'moss.bright' (sunlit moss) in the mix
+// the patches read from the plaza as lime squares, the loudest thing in it.
+const CARPET = ['moss.wet', 'moss', 'algae', 'moss.dark']
 
 export default {
   collision: false,
@@ -38,7 +42,7 @@ export default {
         const x = -width / 2 + i * CELL
         const z = k * CELL
         const y = 0.02 + ((i + k) % 2) * 0.004 // neighbours a hair apart, so shared edges never flicker
-        parts.push(decal([[x, y, z], [x, y, z + CELL], [x + CELL, y, z + CELL], [x + CELL, y, z]], [0, 1, 0], rng.pick(['moss.wet', 'moss', 'algae', 'moss.dark', 'moss.bright'])))
+        parts.push(decal([[x, y, z], [x, y, z + CELL], [x + CELL, y, z + CELL], [x + CELL, y, z]], [0, 1, 0], rng.pick(CARPET)))
       }
     }
 
