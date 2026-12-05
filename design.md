@@ -748,9 +748,14 @@ no permission for it: `node --help` offers `--allow-fs-read`,
 `--allow-fs-write`, `--allow-child-process`, `--allow-worker`,
 `--allow-addons` and `--allow-wasi` only, and under `--permission` a TCP
 connection and a listening socket both still worked when tried. What is
-left open is therefore: an asset can send what it can read (the
-repository) to another machine. Closing it needs a Node release that has a
-network permission, or the bake run in a container without a network.
+left open is therefore: an asset can send what it can read to another
+machine, and that is the repository AND the environment variables of the
+shell that ran the bake (`process.env` is not restricted; tried: all of
+them were visible), so do not run the bake on generated assets with
+secrets in the environment. `process.kill` is not restricted either: an
+asset can signal other processes of the same user. Closing the network
+needs a Node release that has a network permission, or the bake run in a
+container without a network.
 Also open: the Containerfile starts the script directly, without the
 flags (its build stage is already a container, but one with a network);
 and `--permission` under that name needs Node 22.13 or later.

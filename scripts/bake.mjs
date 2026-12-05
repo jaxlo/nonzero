@@ -79,9 +79,9 @@
 //   nothing collides and `collisionCellSize` meshes the collision on its own
 //   grid. The header of src/bake/asset.js explains all of this;
 //   assets/railing.js and assets/lamp-post.js are worked examples.
-// - `params` is an object of options for variants of the asset. This script
-//   passes {}, so build() must supply its own defaults; scene placements
-//   (design.md A5) will pass real values later.
+// - `params` is an object of options for variants of the asset. For the
+//   asset's own files this script passes {}, so build() must supply its own
+//   defaults; a scene placement passes its `params` (and its `seed`).
 // - `rng` is a seeded generator from src/bake/random.js.
 // - build() must be PURE: the same params and seed must give the same tree.
 //   No Math.random, no Date, no reading files. The cache below is wrong
@@ -92,8 +92,9 @@
 // ---------
 // The bake skips an asset whose hash in <name>.json has not changed. The
 // hash covers two things: the asset's own fingerprint from buildAsset() (the
-// tree that build() returned and the cell size), and the source text of the
-// bake code itself (everything in src/bake/, the mesh format, this script).
+// trees and the thin geometry that build() returned, and the cell sizes),
+// and the source text of the bake code itself (everything in src/bake/, the
+// mesh format, the shared constants, this script).
 // The last part means that fixing the mesher or reordering the palette
 // re-bakes everything without anyone having to remember to bump a version
 // number.

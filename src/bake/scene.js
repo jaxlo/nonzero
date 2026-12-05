@@ -218,6 +218,12 @@ export function checkPlacements(scene, assets) {
  * so a spawn with a shoulder in a wall is caught too; those allow the ground
  * to be up to one kerb step higher, which is what a ramp looks like half a
  * metre uphill.
+ *
+ * Five lines are a sample, not the whole capsule. Something narrower than
+ * the radius that stands between them goes unnoticed: a spawn 0.4 m from a
+ * lamp post passes. The character controller then pushes the player clear
+ * in its first ticks, so it is untidy, not broken; keep spawns a metre from
+ * thin things.
  */
 export function checkSpawns(scene, collision) {
   const spawns = scene.spawns ?? []
