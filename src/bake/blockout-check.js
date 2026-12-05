@@ -462,7 +462,8 @@ export function checkLaneWidths(scene) {
  * could do the same at +6 m.
  *
  * A volume marked `underpass: true` may be as low as 2.5 m if it is at most
- * 3 m long. The 6 m is for the camera, which rides 8 m behind the player and
+ * 3 m long. That 2.5 m is always to the underside, also for a catwalk deck:
+ * it is room for the capsule, not a level. The 6 m is for the camera, which rides 8 m behind the player and
  * 4 m above the feet and looks at the capsule's centre, 1 m up
  * (src/client/loop.js); with the camera level, its line of sight is 1 + 3d/8 m
  * above the floor at d metres behind the player. Take a 0.25 m deck at plaza
@@ -491,8 +492,8 @@ export function checkClearance(scene) {
       for (const floor of standable(column)) {
         for (const roof of column) {
           if (roof.bottom < floor.top + RULES.playerHeight - EPS) continue // not overhead
-          const clearance = (roof.deck ? roof.top : roof.bottom) - floor.top
           const minimum = roof.underpass ? RULES.minUnderpassClearance : RULES.minClearance
+          const clearance = (roof.deck && !roof.underpass ? roof.top : roof.bottom) - floor.top
           const key = `${roof.name} roofs ${floor.name}`
           if (clearance < minimum - EPS && !(worst.get(key)?.clearance <= clearance)) worst.set(key, { clearance, minimum })
         }

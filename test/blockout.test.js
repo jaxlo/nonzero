@@ -318,6 +318,13 @@ test('camera clearance: a short span marked as an underpass may be low, and noth
     deck.centre[1] = -0.5
   })
   assert.deepEqual(checkClearance(low), ['deck roofs trench-floor with 2 m of clearance; the minimum is 2.5'])
+  // The 2.5 m is to the underside for a catwalk deck too. The spur marked as
+  // an underpass over a dais 3.5 m tall: 2.5 m to the deck level, 2.25 m of air.
+  const dais = broken((s) => {
+    s.volumes.push({ name: 'dais', zone: 'C', kind: 'floor', level: 'plaza', centre: [22, 1.75, 0], size: [2, 3.5, 2], yaw: 0, walkable: true })
+    volume(s, 'k-spur').underpass = true
+  })
+  assert.deepEqual(checkClearance(dais), ['k-spur roofs dais with 2.25 m of clearance; the minimum is 2.5'])
 })
 
 test('camera clearance: a prop hung on a wall is a roof too', () => {
