@@ -16,12 +16,16 @@
 //
 // Reconciliation happens outside this file, when a state message arrives
 // (client/main.js). If it moves the body, applyCorrection() is told by how
-// much so that the interpolation does not briefly blend from a stale
-// position. A later commit adds visual smoothing of that shift.
+// much: the interpolation's previous position is shifted along so the blend
+// stays continuous, and the shift is handed to the correction smoother
+// (client/smoothing.js) so the drawn player glides to the corrected place over
+// a few frames instead of popping. The camera follows the drawn position, so
+// it glides too.
 
 import { FixedTimestepAccumulator } from '../shared/timestep.js'
 import { orientationFromYawPitch, getCameraBasisFromYaw } from '../shared/orientation.js'
 import { buildInputMessage } from '../shared/protocol.js'
+import { createCorrectionSmoother } from './smoothing.js'
 
 // Spiral-of-death guards, same reasoning as the server loop: clamp how much
 // time one frame may add (tab was in the background, GC pause), cap the steps
@@ -38,12 +42,14 @@ export function startClientLoop({
   input, network, predictor, remotePlayers, isReady, onFrame,
 }) {
   const acc = new FixedTimestepAccumulator()
+  const smoother = createCorrectionSmoother()
   let prevPos = { ...playerBody.translation() }
   let lastTime = performance.now()
 
   function renderLoop() {
     const now = performance.now()
-    acc.update(Math.min((now - lastTime) / 1000, MAX_FRAME_DELTA))
+    const frameDt = Math.min((now - lastTime) / 1000, MAX_FRAME_DELTA)
+    acc.update(frameDt)
     lastTime = now
 
     let steps = 0
@@ -63,10 +69,11 @@ export function startClientLoop({
     // --- Render ---
     const alpha = acc.alpha()
     const cur = playerBody.translation()
+    const visual = smoother.advance(frameDt) // fading remainder of recent corrections
     const pos = {
-      x: prevPos.x + (cur.x - prevPos.x) * alpha,
-      y: prevPos.y + (cur.y - prevPos.y) * alpha,
-      z: prevPos.z + (cur.z - prevPos.z) * alpha,
+      x: prevPos.x + (cur.x - prevPos.x) * alpha + visual.x,
+      y: prevPos.y + (cur.y - prevPos.y) * alpha + visual.y,
+      z: prevPos.z + (cur.z - prevPos.z) * alpha + visual.z,
     }
 
     // The mesh and camera use the LIVE yaw/pitch so mouse look is smooth at
@@ -91,14 +98,19 @@ export function startClientLoop({
 
   return {
     /**
-     * Reconciliation moved the body's present by this much; shift the
-     * interpolation's "previous" position along so the blend stays continuous.
+     * Reconciliation moved the body's present by this much. Shift the
+     * interpolation's "previous" position along so the blend stays continuous,
+     * and let the smoother hide the shift from the viewer.
      * @param {{dx:number, dy:number, dz:number}} delta
      */
     applyCorrection(delta) {
       prevPos.x += delta.dx
       prevPos.y += delta.dy
       prevPos.z += delta.dz
+      smoother.absorb(delta)
     },
+
+    /** How far the drawn player currently is from its physics position (HUD). */
+    visualOffset() { return smoother.magnitude() },
   }
 }
