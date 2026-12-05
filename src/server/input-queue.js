@@ -32,25 +32,36 @@
 //   Without a cap, a backlog would make the server lag the client by an
 //   unbounded amount, and every other player would see them in the past.
 //
-// After one empty tick the queue naturally keeps one input of cushion (the
-// late input arrives, then its successor arrives before the next tick), so
-// steady jitter is absorbed after a single hold rather than on every packet.
+// STARTING UP (nothing applied yet):
+//   Wait until INPUT_BUFFER_TARGET inputs are queued before applying the first
+//   one, and report null until then so the game leaves the body frozen. Two
+//   things follow. The first applied input starts from exactly the spawn
+//   state the client predicted from, so joining causes no correction. And the
+//   queue begins with a cushion, so jitter smaller than the cushion never
+//   empties it. After one empty tick the queue naturally keeps one more input
+//   of cushion (the late input arrives, then its successor arrives before the
+//   next tick), so each level of jitter is paid for with one hold, once.
 
 import { createEmptyInput } from '../shared/input.js'
-import { INPUT_QUEUE_MAX, INPUT_HOLD_MAX_TICKS } from '../shared/constants.js'
+import { INPUT_QUEUE_MAX, INPUT_HOLD_MAX_TICKS, INPUT_BUFFER_TARGET } from '../shared/constants.js'
 
 /**
  * @param {object} [options]
  * @param {number} [options.queueMax]      overrides INPUT_QUEUE_MAX (tests)
  * @param {number} [options.holdMaxTicks]  overrides INPUT_HOLD_MAX_TICKS (tests)
  */
-export function createInputQueue({ queueMax = INPUT_QUEUE_MAX, holdMaxTicks = INPUT_HOLD_MAX_TICKS } = {}) {
+export function createInputQueue({
+  queueMax = INPUT_QUEUE_MAX,
+  holdMaxTicks = INPUT_HOLD_MAX_TICKS,
+  bufferTarget = INPUT_BUFFER_TARGET,
+} = {}) {
   const queue = []            // validated inputs in ascending seq order
   let lastReceivedSeq = -1    // highest seq ever accepted into the queue
   let lastProcessedSeq = -1   // the ack: seq of the last input actually applied
   let held = createEmptyInput() // the last applied input, re-used on an empty tick
   let ticksWithoutInput = 0
-  const stats = { received: 0, rejected: 0, dropped: 0, held: 0, idle: 0 }
+  let flowing = false         // false until the start-up buffer has filled once
+  const stats = { received: 0, rejected: 0, dropped: 0, held: 0, idle: 0, buffering: 0 }
 
   return {
     /**
@@ -75,10 +86,18 @@ export function createInputQueue({ queueMax = INPUT_QUEUE_MAX, holdMaxTicks = IN
     },
 
     /**
-     * The input to apply for the tick that is about to be simulated.
+     * The input to apply for the tick that is about to be simulated, or null
+     * while the start-up buffer is still filling (leave the body frozen).
      * Call exactly once per tick.
      */
     next() {
+      if (!flowing) {
+        if (queue.length < Math.min(bufferTarget, queueMax)) {
+          stats.buffering++
+          return null
+        }
+        flowing = true
+      }
       if (queue.length > 0) {
         const input = queue.shift()
         held = input
@@ -102,6 +121,9 @@ export function createInputQueue({ queueMax = INPUT_QUEUE_MAX, holdMaxTicks = IN
 
     /** How many inputs are waiting. Useful for diagnostics and tests. */
     get pending() { return queue.length },
+
+    /** False until the first inputs have been applied. */
+    get flowing() { return flowing },
 
     stats,
   }

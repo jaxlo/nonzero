@@ -51,14 +51,13 @@ export function createPlayersRegistry(world, { log = console.log, random = Math.
       const id = String(nextPlayerId++)
       const color = pickColor()
       const spawn = randomSpawn()
-      const player = {
-        id,
-        color,
-        spawn,
-        body: createPlayerBody(world, spawn.x, spawn.y, spawn.z),
-        ws,
-        inputs: createInputQueue(),
-      }
+      const body = createPlayerBody(world, spawn.x, spawn.y, spawn.z)
+      // Frozen until the player's first inputs arrive (see input-queue.js):
+      // a disabled body is not simulated, so it waits at the spawn point in
+      // exactly the state the client will start predicting from. game.js
+      // enables it when the queue starts flowing.
+      body.setEnabled(false)
+      const player = { id, color, spawn, body, ws, inputs: createInputQueue() }
       players.set(id, player)
       log(`[server] Player ${id} connected (color ${color}), ${players.size} online`)
       return player

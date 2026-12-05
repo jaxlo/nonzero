@@ -50,6 +50,13 @@ export const PREDICTION_HISTORY_MAX = 90
 // or a client's clock runs fast, the queue grows; beyond this many entries the
 // oldest are dropped and the client gets corrected for them. 8 ticks = 267 ms.
 export const INPUT_QUEUE_MAX = 8
+// A player's inputs only start being applied once this many are waiting
+// (a "jitter buffer"). Until then the player's body is frozen at its spawn
+// point, so the client's first predictions and the server's first results
+// start from identical states. The buffer also means ordinary jitter of up to
+// (INPUT_BUFFER_TARGET - 1) ticks never empties the queue. 2 ticks = 67 ms of
+// extra delay before others see a newcomer move; the newcomer feels nothing.
+export const INPUT_BUFFER_TARGET = 2
 // When no input is waiting at a tick, the server re-applies the previous one
 // for up to this many ticks, so one late packet does not make the player
 // stutter for everyone watching. After that the player is treated as idle:

@@ -3,12 +3,27 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createInputQueue } from '../src/server/input-queue.js'
-import { INPUT_QUEUE_MAX, INPUT_HOLD_MAX_TICKS } from '../src/shared/constants.js'
+import { INPUT_QUEUE_MAX, INPUT_HOLD_MAX_TICKS, INPUT_BUFFER_TARGET } from '../src/shared/constants.js'
 
 const input = (seq, overrides = {}) => ({ seq, forward: false, backward: false, left: false, right: false, yaw: 0, ...overrides })
 
-test('inputs are applied exactly once, in order, and the ack follows them', () => {
+test('nothing is applied until INPUT_BUFFER_TARGET inputs are waiting', () => {
   const q = createInputQueue()
+  assert.equal(q.next(), null, 'empty: still buffering')
+  q.push(input(0))
+  for (let i = 0; i < INPUT_BUFFER_TARGET - 1; i++) {
+    assert.equal(q.next(), null, 'one input is not enough')
+    assert.equal(q.flowing, false)
+  }
+  q.push(input(1))
+  assert.equal(q.next().seq, 0, 'buffer full: the first input is applied')
+  assert.equal(q.flowing, true)
+  assert.equal(q.ack, 0)
+  assert.equal(q.stats.buffering, INPUT_BUFFER_TARGET)
+})
+
+test('inputs are applied exactly once, in order, and the ack follows them', () => {
+  const q = createInputQueue({ bufferTarget: 1 })
   assert.equal(q.ack, -1)
   q.push(input(0)); q.push(input(1)); q.push(input(2))
   assert.equal(q.pending, 3)
@@ -19,7 +34,7 @@ test('inputs are applied exactly once, in order, and the ack follows them', () =
 })
 
 test('duplicate or out-of-order inputs are rejected', () => {
-  const q = createInputQueue()
+  const q = createInputQueue({ bufferTarget: 1 })
   assert.equal(q.push(input(5)), true)
   assert.equal(q.push(input(5)), false, 'duplicate')
   assert.equal(q.push(input(3)), false, 'older')
@@ -29,7 +44,7 @@ test('duplicate or out-of-order inputs are rejected', () => {
 })
 
 test('an empty queue re-applies the last input for INPUT_HOLD_MAX_TICKS ticks without advancing the ack', () => {
-  const q = createInputQueue()
+  const q = createInputQueue({ bufferTarget: 1 })
   q.push(input(0, { forward: true, yaw: 0.7 }))
   assert.equal(q.next().seq, 0)
   for (let i = 0; i < INPUT_HOLD_MAX_TICKS; i++) {
@@ -42,7 +57,7 @@ test('an empty queue re-applies the last input for INPUT_HOLD_MAX_TICKS ticks wi
 })
 
 test('after the hold limit the player goes idle but keeps facing the same way', () => {
-  const q = createInputQueue()
+  const q = createInputQueue({ bufferTarget: 1 })
   q.push(input(0, { forward: true, right: true, yaw: 2.1 }))
   q.next()
   for (let i = 0; i < INPUT_HOLD_MAX_TICKS; i++) q.next()
@@ -55,7 +70,7 @@ test('after the hold limit the player goes idle but keeps facing the same way', 
 })
 
 test('a late input ends the hold and is applied normally', () => {
-  const q = createInputQueue()
+  const q = createInputQueue({ bufferTarget: 1 })
   q.push(input(0, { forward: true }))
   q.next()
   q.next() // held
@@ -67,7 +82,7 @@ test('a late input ends the hold and is applied normally', () => {
 })
 
 test('an overfull queue keeps only the newest INPUT_QUEUE_MAX inputs', () => {
-  const q = createInputQueue()
+  const q = createInputQueue({ bufferTarget: 1 })
   for (let s = 0; s < INPUT_QUEUE_MAX + 3; s++) q.push(input(s))
   assert.equal(q.pending, INPUT_QUEUE_MAX)
   assert.equal(q.stats.dropped, 3)
@@ -76,7 +91,7 @@ test('an overfull queue keeps only the newest INPUT_QUEUE_MAX inputs', () => {
 })
 
 test('queue limits are configurable for tests and tuning', () => {
-  const q = createInputQueue({ queueMax: 2, holdMaxTicks: 1 })
+  const q = createInputQueue({ queueMax: 2, holdMaxTicks: 1, bufferTarget: 1 })
   q.push(input(0)); q.push(input(1)); q.push(input(2))
   assert.equal(q.pending, 2)
   q.next(); q.next()
