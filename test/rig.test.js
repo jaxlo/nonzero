@@ -482,6 +482,42 @@ test('in the run, left and right are mirror images half a cycle apart', () => {
   }
 })
 
+test('a cross-fade done as the rig.js header says keeps every part attached; mixing (q, t) does not', () => {
+  const mix = (a, b) => a.map((value, i) => (value + b[i]) / 2)
+  // The header's recipe, half way through a fade: pose the point with each
+  // row, then mix the two points.
+  const faded = (rowA, rowB, bone, point) => mix(posed(rowA, bone, point), posed(rowB, bone, point))
+  // The shortcut the header warns against: mix the transforms, pose once.
+  const shortcut = (rowA, rowB, bone, point) => {
+    const a = readBone(AVATAR, rowA, bone)
+    const b = readBone(AVATAR, rowB, bone)
+    return applyBone(quatNormalize(mix(a.q, b.q)), mix(a.t, b.t), point)
+  }
+  // How far apart the two bones that meet at a joint draw it, at worst.
+  const gap = (pose, rowA, rowB) => Math.max(...RIG.parents.map((parent, bone) => {
+    if (parent < 0) return 0
+    const own = pose(rowA, rowB, bone, RIG.bindPositions[bone])
+    const parents = pose(rowA, rowB, parent, RIG.bindPositions[bone])
+    return Math.hypot(own[0] - parents[0], own[1] - parents[1], own[2] - parents[2])
+  }))
+
+  let shortcutGap = 0
+  for (const from of AVATAR.clips) {
+    for (const to of AVATAR.clips) {
+      for (let frame = 0; frame < FRAMES_PER_CLIP; frame++) {
+        const rowA = from.firstFrame + frame
+        const rowB = to.firstFrame + frame
+        const open = gap(faded, rowA, rowB)
+        assert.ok(open < 1e-5, `${from.name} to ${to.name}, frame ${frame}: a joint opens by ${open} m`)
+        shortcutGap = Math.max(shortcutGap, gap(shortcut, rowA, rowB))
+      }
+    }
+  }
+  // If this ever fails, (q, t) pairs have become safe to mix and the
+  // warning in the header can go.
+  assert.ok(shortcutGap > 0.3, `mixing (q, t) opens a joint by ${shortcutGap} m at worst`)
+})
+
 test('sampling is deterministic', () => {
   const again = sampleAnimations(RIG, CLIPS, FRAMES_PER_CLIP)
   assert.deepEqual(again.clips, AVATAR.clips)

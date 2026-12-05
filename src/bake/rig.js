@@ -74,11 +74,20 @@
 //   `duration` is the length of one cycle in seconds, copied from the clip:
 //   the runtime advances phase by dt / duration.
 //
-//   Blending two rows (neighbouring frames, or two clips for a cross-fade):
-//   mix the translations; for the quaternions flip one if dot(qa, qb) < 0,
-//   then mix and normalize. Every stored quaternion has qw >= 0 so that the
-//   flip is almost never needed, but q and -q are the same rotation and a
-//   plain mix of two that disagree in sign takes the long way round.
+//   Blending two rows (two clips for a cross-fade, or neighbouring frames):
+//   pose the vertex with EACH row using the formula above, then mix the two
+//   points: p = mix(pA, pB, k). For a normal, mix the two rotated normals
+//   and normalize. That is still four texel fetches per vertex (A4).
+//   Do NOT mix the two quaternions and the two translations and pose once.
+//   `t` is measured from the character's origin, not from the bone's own
+//   joint, so a mixed (q, t) is not a pose between the two: half way through
+//   a fade from idle to fall it draws the upper arm 0.7 m from the shoulder.
+//   Mixing posed points keeps every joint closed, because in each row the
+//   two bones that meet at a joint put it in the same place. The price is
+//   that a part gets shorter in the middle of a fade between very different
+//   poses (an arm going from hanging to raised drops to half its length), so
+//   keep cross-fades short.
+//   q and -q are the same rotation; the bake stores the one with qw >= 0.
 //
 // Everything here is deterministic: no randomness, no clock, no shared
 // mutable state (design.md D8, R6).
@@ -209,7 +218,7 @@ export function sampleAnimations(rig, clips, framesPerClip) {
       const { q, t } = solvePose(rig, clip.pose(phase))
       for (let bone = 0; bone < bones; bone++) {
         // q and -q are the same rotation; store the one with w >= 0 so that
-        // neighbouring rows can be blended (see the header).
+        // each rotation has exactly one stored form.
         const sign = q[bone][3] < 0 ? -1 : 1
         const texel = [
           q[bone][0] * sign, q[bone][1] * sign, q[bone][2] * sign, q[bone][3] * sign,
