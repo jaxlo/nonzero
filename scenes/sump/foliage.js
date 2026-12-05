@@ -93,12 +93,14 @@ for (let i = 0; i < 8; i++) {
   // 1.5 m of drop leaves 5.25 m above the court floor.
   if (i % 2 === 1) root.push({ ...curtain(on(6.6, 5.75), 'north', 2.5, 1.5, { cushion: false }), yaw: a })
   // At the foot: ferns and moss in the shade of the stack, inside the ring
-  // of spawns (radius 8).
+  // of spawns (radius 8). Ferns of 1.25 m fronds and flowering shrubs, not
+  // ankle-high ones in shade greens: from the camera 3 m up and 8 m back
+  // those read as dark specks against the stack.
   const b = a + 22.5 * DEG
-  root.push(fern([4.9 * Math.sin(b), -1, 4.9 * Math.cos(b)], 0.9, true))
+  root.push(fern([4.9 * Math.sin(b), -1, 4.9 * Math.cos(b)], 1.25, true))
   root.push(moss([5 * Math.sin(a), -1, 5 * Math.cos(a)], 2.2, 1.2, i % 2 ? 'dark' : 'moss', -a))
   if (i % 2 === 0) root.push(fungus([4.6 * Math.sin(a - 8 * DEG), -1, 4.6 * Math.cos(a - 8 * DEG)], i % 4 ? 'neon.violet' : 'neon.teal', 0.45))
-  if (i % 3 === 0) root.push(shrub([5.2 * Math.sin(b + 0.3), -1, 5.2 * Math.cos(b + 0.3)], 1.1, 'dark'))
+  if (i % 3 === 0) root.push(shrub([5.2 * Math.sin(b + 0.3), -1, 5.2 * Math.cos(b + 0.3)], 1.3, 'green', 6))
   // On the treads (r 11..14, at -0.75, -0.5, -0.25): moss against each
   // riser and weeds in the joints.
   const c = a + 10 * DEG
