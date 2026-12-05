@@ -17,10 +17,10 @@
 //     clerestory windows in the cladding with a gap in the middle for the
 //     fragment's sign, a red side door, an electrical cabinet;
 //   - small detail: the door's slats, sodium lamps either side of it,
-//     downpipes, rust streaks under the windows, vines hanging off the
-//     cap, and conduits that run from
-//     the cabinet along the wall and drop to the charging posts (`drops`,
-//     local x of each post; the fragment's posts stand there).
+//     downpipes, a drip line under the ledge, vines hanging off the cap,
+//     and conduits that run from the cabinet along the wall and drop to the
+//     charging posts (`drops`, local x of each post; the fragment's posts
+//     stand there).
 //
 // How it is built: one solid block on a 0.25 m grid with the openings cut
 // out of it, as docs/authoring.md section 4 recommends for architecture.
@@ -159,15 +159,12 @@ export default {
       thin.push(face(x - 0.2, y - 0.25, x + 0.2, y, HD + 0.255, 'lamp.sodium'))
       thin.push(panel([[x - 0.2, y - 0.255, HD], [x + 0.2, y - 0.255, HD], [x + 0.2, y - 0.255, HD + 0.2], [x - 0.2, y - 0.255, HD + 0.2]], { material: 'lamp.sodium', doubleSided: false }))
     }
-    // Rust streaks under the front windows: a narrow run down the rib below
-    // each window and the ledge face (both at the footprint's edge), then on
-    // down the lower wall for a seeded length.
-    for (const x of WINDOW.xs) {
-      for (const sx of [-1, 1]) {
-        const rib = Math.round(sx * x)
-        thin.push(face(rib - 0.08, LEDGE.bottom, rib + 0.08, WINDOW.y - WINDOW.height / 2, DEPTH / 2 + 0.005, 'rust.streak'))
-        thin.push(face(rib - 0.06, LEDGE.bottom - 0.25 - rng.next() * 1.25, rib + 0.06, LEDGE.bottom, HD + 0.005, 'rust.streak'))
-      }
+    // A wet drip line under the ledge, either side of the door's drum: it
+    // gives the ledge a shadow to sit on. (Rust streaks under the windows were
+    // tried: in flat colour a narrow one read as a pole holding up a sign,
+    // and a short one as a plaque.)
+    for (const [x0, x1] of [[-HW, -DOOR.width / 2 - 0.5], [DOOR.width / 2 + 0.5, HW]]) {
+      thin.push(face(x0, LEDGE.bottom - 0.3, x1, LEDGE.bottom, HD + 0.005, 'concrete.wet'))
     }
     // Downpipes from the cap to the plinth, standing off the lower wall.
     for (const x of [-13.25, -7, 7, 13.25]) {
