@@ -15,7 +15,7 @@ import { sump } from '../scenes/sump.blockout.js'
 import {
   RULES, checks, checkBlockout, corners, rampOutline, volumeOutline,
   checkNames, checkInsideSite, checkNoOverlap, checkRampSlopes, checkLaneWidths, checkClearance,
-  checkCatwalk, checkSpawns, checkReachable, checkFalls, checkCameras,
+  checkCatwalk, checkSpawns, checkReachable, checkRoutes, checkFalls, checkCameras,
 } from '../src/bake/blockout-check.js'
 import { getCameraBasisFromYaw } from '../src/shared/orientation.js'
 
@@ -408,6 +408,26 @@ test('steps: 0.35 m is climbed, 0.4 m is a wall, and a ramp gets over it', () =>
   ledge.ramps.push({ name: 'up', zone: 'A', kind: 'ramp', from: 'plaza', to: 'plaza', start: [3, 0, 2], end: [8, 3, 4.3], width: 2 })
   assert.deepEqual(checkRampSlopes(ledge), [])
   assert.deepEqual(checkReachable(ledge), [])
+})
+
+test('routes: a route is walked on the surfaces of its own zone, from one landmark to the other', () => {
+  const scene = twoFloors(0)
+  scene.landmarks.push({ name: 'origin', zone: 'A', position: [2.5, 0, 5] })
+  scene.routes = [{ name: 'across', zone: 'A', from: 'origin', to: 'goal' }]
+  assert.deepEqual(checkRoutes(scene), [])
+  // Give the far floor to another zone: the goal is as reachable as before,
+  // but the way to it is no longer a route through A.
+  scene.zones.B = 'the other side'
+  scene.volumes[1].zone = 'B'
+  assert.deepEqual(checkReachable(scene), [])
+  assert.deepEqual(checkRoutes(scene), ['route across: goal cannot be walked to from origin on the surfaces of zone A'])
+  // An end that is in mid-air.
+  scene.landmarks[0].position[1] = 5
+  assert.deepEqual(checkRoutes(scene), ['route across: goal at (7.5, 5, 5) is not on a walkable surface with room to stand'])
+  // Ends and zones that do not exist are for the names rule.
+  scene.routes = [{ name: 'across', zone: 'Z', from: 'origin', to: 'nowhere' }]
+  assert.deepEqual(checkNames(scene), ['route across: zone "Z" is not in zones', 'route across: "nowhere" is not a landmark'])
+  assert.deepEqual(checkRoutes(scene), [])
 })
 
 test('falls: an island with no walls falls off three sides; the south side is the permitted void', () => {

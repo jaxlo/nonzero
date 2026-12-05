@@ -15,7 +15,7 @@
 // Most rules are questions about what is above and below a spot on the map.
 // So the site is cut into square cells of 0.5 m, and for each cell the checker
 // records its COLUMN: every solid thing whose outline contains the cell's
-// centre, as a vertical interval { name, bottom, top, walkable, deck }. A
+// centre, as a vertical interval { name, zone, bottom, top, walkable, ... }. A
 // building is one tall interval; the ground is an interval from -4 m up to
 // 0; a catwalk deck is a thin interval at +6 m (and the only kind with
 // `deck` set); a ramp is an interval whose top depends on where along the
@@ -35,7 +35,8 @@
 //     radius);
 //   - walking is moving to one of the four neighbouring cells whose surface
 //     is within one step up or down, and reachability is a flood fill of
-//     that;
+//     that. A ROUTE is the same fill kept to the surfaces of one zone, which
+//     proves a way through a place and not merely a way to it;
 //   - whatever is in the column above the player's head is a roof, and its
 //     height above the feet is the camera clearance.
 //
@@ -149,6 +150,7 @@ function solids(scene) {
       // A hole is the OUTER outline of the named volume (its own holes are
       // ignored), which is what makes nested rings work.
       holes: (v.holes ?? []).filter((n) => volumes.has(n)).map((n) => volumeOutline(volumes.get(n))),
+      zone: v.zone,
       bottom: v.centre[1] - v.size[1] / 2,
       topAt: () => top,
       walkable: v.walkable === true,
@@ -164,6 +166,7 @@ function solids(scene) {
       name: r.name,
       outline: o,
       holes: [],
+      zone: r.zone,
       // Solid down to its lower end: a wedge.
       bottom: Math.min(r.start[1], r.end[1]),
       // Local z runs from -halfZ at the start to +halfZ at the end.
@@ -211,7 +214,7 @@ function gridOf(scene, cell = RULES.cell) {
       for (let i = i0; i <= i1; i++) {
         const [x, z] = centre(i, j)
         if (!contains(s.outline, x, z) || s.holes.some((h) => contains(h, x, z))) continue
-        columns[i + j * nx].push({ name: s.name, bottom: s.bottom, top: s.topAt(x, z), topAt: s.topAt, walkable: s.walkable, deck: s.deck, underpass: s.underpass })
+        columns[i + j * nx].push({ name: s.name, zone: s.zone, bottom: s.bottom, top: s.topAt(x, z), topAt: s.topAt, walkable: s.walkable, deck: s.deck, underpass: s.underpass })
       }
     }
   }
@@ -264,6 +267,33 @@ function standingAt(grid, [x, y, z]) {
 }
 
 const FOUR_NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+const surfaceKey = (i, j, floor) => `${i},${j},${round2(floor.top)}`
+
+/**
+ * Every surface that can be walked to from `start` (a result of standingAt):
+ * a flood fill over cells, moving to a neighbour whose surface is within one
+ * step (0.35 m) up or down and where the capsule fits. Dropping off a ledge
+ * is not walking. `allowed` narrows the walk to some surfaces. Returns the
+ * surfaceKey of everything visited.
+ */
+function walkFrom(grid, start, allowed = () => true) {
+  const visited = new Set([surfaceKey(start.i, start.j, start.floor)])
+  const queue = [[start.i, start.j, start.floor.top]]
+  while (queue.length > 0) {
+    const [i, j, y] = queue.pop()
+    for (const [di, dj] of FOUR_NEIGHBOURS) {
+      for (const floor of grid.column(i + di, j + dj)) {
+        if (!floor.walkable || !allowed(floor) || Math.abs(floor.top - y) > RULES.stepHeight + EPS) continue
+        const key = surfaceKey(i + di, j + dj, floor)
+        if (visited.has(key) || !fits(grid, i + di, j + dj, floor)) continue
+        visited.add(key)
+        queue.push([i + di, j + dj, floor.top])
+      }
+    }
+  }
+  return visited
+}
+
 const at = ([x, y, z]) => `(${x}, ${y}, ${z})`
 const notStanding = (p) => `${p.name} at ${at(p.position)} is not on a walkable surface with room to stand`
 const round2 = (n) => Math.round(n * 100) / 100
@@ -311,6 +341,12 @@ export function checkNames(scene) {
   for (const c of scene.cameras) {
     for (const name of c.sees) {
       if (!targetOf(scene, name)) problems.push(`camera ${c.name}: sees "${name}", which is not a volume, ramp or landmark`)
+    }
+  }
+  for (const route of scene.routes ?? []) {
+    if (!(route.zone in scene.zones)) problems.push(`route ${route.name}: zone "${route.zone}" is not in zones`)
+    for (const end of [route.from, route.to]) {
+      if (!scene.landmarks.some((l) => l.name === end)) problems.push(`route ${route.name}: "${end}" is not a landmark`)
     }
   }
   return problems
@@ -498,42 +534,46 @@ export function checkSpawns(scene) {
 }
 
 /**
- * Every spawn and every landmark can be walked to from the first spawn:
- * a flood fill over cells, moving to a neighbour whose surface is within
- * one step (0.35 m) up or down and where the capsule fits. Dropping off a
- * ledge does not count, so a landmark that can only be fallen into fails.
+ * Every spawn and every landmark can be walked to from the first spawn (see
+ * walkFrom). Dropping off a ledge does not count, so a landmark that can only
+ * be fallen into fails.
  */
 export function checkReachable(scene) {
   const grid = gridOf(scene)
   const problems = []
   if (scene.spawns.length === 0) return ['there are no spawn points']
 
-  const key = (i, j, y) => `${i},${j},${round2(y)}`
-  const visited = new Set()
-  const queue = []
-  const visit = (i, j, y) => {
-    if (visited.has(key(i, j, y))) return
-    visited.add(key(i, j, y))
-    queue.push([i, j, y])
-  }
   const start = scene.spawns[0]
   const from = standingAt(grid, start.position)
   if (!from) return [`${start.name}, where the flood fill starts, is not on a walkable surface`]
-  visit(from.i, from.j, from.floor.top)
-
-  while (queue.length > 0) {
-    const [i, j, y] = queue.pop()
-    for (const [di, dj] of FOUR_NEIGHBOURS) {
-      for (const floor of grid.column(i + di, j + dj)) {
-        if (floor.walkable && Math.abs(floor.top - y) <= RULES.stepHeight + EPS && fits(grid, i + di, j + dj, floor)) visit(i + di, j + dj, floor.top)
-      }
-    }
-  }
+  const walked = walkFrom(grid, from)
 
   for (const p of [...scene.spawns, ...scene.landmarks]) {
     const here = standingAt(grid, p.position)
     if (!here) problems.push(notStanding(p))
-    else if (!visited.has(key(here.i, here.j, here.floor.top))) problems.push(`${p.name} at ${at(p.position)} cannot be walked to from ${start.name}`)
+    else if (!walked.has(surfaceKey(here.i, here.j, here.floor))) problems.push(`${p.name} at ${at(p.position)} cannot be walked to from ${start.name}`)
+  }
+  return problems
+}
+
+/**
+ * Every route in `scene.routes` can be walked from its `from` landmark to its
+ * `to` landmark without leaving the surfaces of its `zone`. Reachability
+ * alone does not say this: the two halves of a trench cut by a causeway are
+ * both reachable, each down its own ramp, and the trench is still not a way
+ * through.
+ */
+export function checkRoutes(scene) {
+  const grid = gridOf(scene)
+  const problems = []
+  for (const route of scene.routes ?? []) {
+    const [from, to] = [route.from, route.to].map((name) => scene.landmarks.find((l) => l.name === name))
+    if (!from || !to) continue // reported by checkNames
+    const [a, b] = [from, to].map((l) => standingAt(grid, l.position))
+    if (!a || !b) problems.push(`route ${route.name}: ${notStanding(a ? to : from)}`)
+    else if (!walkFrom(grid, a, (floor) => floor.zone === route.zone).has(surfaceKey(b.i, b.j, b.floor))) {
+      problems.push(`route ${route.name}: ${route.to} cannot be walked to from ${route.from} on the surfaces of zone ${route.zone}`)
+    }
   }
   return problems
 }
@@ -607,6 +647,7 @@ export const checks = {
   'catwalk deck': checkCatwalk,
   'spawns on walkable ground': checkSpawns,
   'landmarks reachable': checkReachable,
+  'routes walkable end to end': checkRoutes,
   'falls land on something': checkFalls,
   'camera viewpoints': checkCameras,
 }
