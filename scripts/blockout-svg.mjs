@@ -36,8 +36,8 @@
 
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { corners, propOutline, rampOutline, volumeOutline } from '../src/bake/blockout-check.js'
+import { isMain } from './is-main.mjs'
 
 const USAGE = 'usage: node scripts/blockout-svg.mjs [--out <directory>]'
 
@@ -260,7 +260,7 @@ async function main() {
 }
 
 // Only when run as a script: the tests import renderPlan and parseArgs.
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (isMain(import.meta.url)) {
   main().catch((error) => {
     console.error(error.message)
     process.exit(1)

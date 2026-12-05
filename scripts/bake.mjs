@@ -95,6 +95,7 @@ import { paletteRGB } from '../src/bake/palette.js'
 import { renderViews } from '../src/bake/preview.js'
 import { analyseMesh } from '../src/bake/report.js'
 import { encodeMesh } from '../src/shared/mesh-format.js'
+import { isMain } from './is-main.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const USAGE = 'usage: node scripts/bake.mjs [--watch]'
@@ -252,7 +253,8 @@ async function main() {
   console.log('watching assets/ (Ctrl+C to stop)')
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// Only when run as a script: the tests import bakeAll.
+if (isMain(import.meta.url)) {
   main().catch((error) => {
     console.error(`bake failed: ${error.message}`)
     process.exit(1)

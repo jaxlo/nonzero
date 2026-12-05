@@ -47,7 +47,7 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { isMain } from './is-main.mjs'
 
 const USAGE = 'usage: node scripts/shot.mjs --url <url> --out <file.png> [--wait <ms>] [--size <W>x<H>]'
 
@@ -223,7 +223,7 @@ async function main() {
 }
 
 // Run only when executed directly, not when a test imports parseArgs.
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   main().catch((err) => {
     console.error(`shot failed: ${err.message}`)
     process.exitCode = 1
