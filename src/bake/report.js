@@ -28,11 +28,13 @@
 // the same way). `closed` means there is no such edge.
 //
 // An edge walked twice or more each way is PINCHED: two sheets of the
-// surface touch along it. That is not a hole, and the surface-nets mesher
-// produces it legitimately wherever two sheets pass through one grid cell
-// (two crates touching along an edge; a few boulder seeds), so it is counted
-// separately and does not make a mesh "not closed". It is worth a look in
-// the picture all the same: it marks a spot where two parts barely touch.
+// surface touch along it. That is not a hole, and the mesher, which has one
+// vertex per grid cell, produces it legitimately wherever two sheets pass
+// through one cell (two crates touching along an edge; a few boulder seeds;
+// a wall thinner than a cell that is turned against the grid), so it is
+// counted separately and does not make a mesh "not closed". It is worth a
+// look in the picture all the same: it marks a spot where two parts barely
+// touch.
 
 // Corners closer together than about a tenth of a millimetre are the same
 // corner. Far below any feature an asset can have, far above float32 noise

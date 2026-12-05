@@ -28,6 +28,18 @@ test('the hash changes with the tree and with the cell size, and not with how th
   assert.equal(hash(crate), hash({ cellSize: DEFAULT_CELL_SIZE, build: crate.build }), 'the default cell size, written out')
 })
 
+test('the soft option of an asset module reaches the mesher and is part of the hash', () => {
+  const sharp = bakeAsset(crate)
+  const soft = bakeAsset({ soft: true, build: crate.build })
+  assert.equal(sharp.soft, false, 'the default: sharp edges')
+  assert.equal(soft.soft, true)
+  // Soft rounds the corners off, so the crate no longer reaches its bounds.
+  assert.ok(Math.abs(analyseMesh(sharp.mesh).signedVolume - 2) < 1e-4)
+  assert.ok(analyseMesh(soft.mesh).signedVolume < 1.9)
+  assert.notEqual(sharp.hash, soft.hash)
+  assert.equal(sharp.hash, buildAsset({ soft: false, build: crate.build }).hash, 'the default, written out')
+})
+
 test('params and the seed reach build(), and the defaults are {} and DEFAULT_SEED', () => {
   const pebble = { build: ({ size = 2 } = {}, rng) => sphere(size * rng.range(0.5, 1), 'stone') }
   assert.equal(buildAsset(pebble).hash, buildAsset(pebble, { params: {}, seed: DEFAULT_SEED }).hash)

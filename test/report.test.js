@@ -67,15 +67,16 @@ test('two cubes that touch along an edge are closed: the shared edge is pinched,
 })
 
 test('the mesher output for two crates touching along an edge is reported as closed', () => {
-  // The case that occurs in practice: surface nets joins two sheets that
-  // pass through one cell, which leaves edges shared by four triangles
-  // (src/bake/mesher.js). The mesh is watertight all the same.
+  // The case that occurs in practice: the mesher has one vertex per grid
+  // cell, so two sheets that pass through one cell are joined there, which
+  // leaves edges shared by four triangles (src/bake/mesher.js). The mesh is
+  // watertight all the same.
   const tree = union(translate([0, 0.5, 0], box([1, 1, 1])), translate([1, 0.5, 1], box([1, 1, 1])))
   const r = analyseMesh(meshTree(tree))
   assert.equal(r.closed, true)
   assert.equal(r.openEdges, 0)
   assert.ok(r.pinchedEdges > 0, 'the touching edge shows up as pinched')
-  assert.ok(r.signedVolume > 1.5 && r.signedVolume < 2, `volume of two 1 m crates, corners rounded: ${r.signedVolume}`)
+  assert.ok(Math.abs(r.signedVolume - 2) < 1e-4, `volume of two 1 m crates: ${r.signedVolume}`)
 })
 
 test('one flipped triangle is not closed: its three edges are walked the same way twice', () => {
