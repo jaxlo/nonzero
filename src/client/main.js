@@ -25,6 +25,7 @@ import { createRemotePlayers } from './remote-players.js'
 import { createHud } from './hud.js'
 import { createFeatures } from './features.js'
 import { createProfiler } from './profiler.js'
+import { createResolutionController, SCALE_STEPS } from './resolution.js'
 import { parseDebugParams, createScriptedInput } from './debug.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
 import { buildPingMessage } from '../shared/protocol.js'
@@ -107,6 +108,25 @@ const pingInterval = setInterval(() => {
 
 // --- Features and profiler ---------------------------------------------------
 
+// Resolution scale (design.md D3). 'auto' lets the controller in
+// client/resolution.js lower the scale when frames are slow and raise it
+// again when they are fast; a number pins it, which is what a measurement
+// wants. A scale of 1 is one rendered pixel per CSS pixel, as before.
+let pinnedScale = null
+let resolutionController = createResolutionController()
+features.choice('resolution', ['auto', ...SCALE_STEPS.map(String).reverse()], 'auto', (mode) => {
+  pinnedScale = mode === 'auto' ? null : Number(mode)
+  resolutionController = createResolutionController() // auto starts over from full resolution
+})
+
+/** Called at the start of every frame, before drawing: resizing clears the canvas. */
+function applyResolution(frameMs) {
+  const scale = pinnedScale ?? resolutionController.frame(frameMs)
+  // Three.js reallocates the drawing buffer on every setPixelRatio call, even
+  // for an unchanged value, so only call it on a real change.
+  if (scale !== renderer.getPixelRatio()) renderer.setPixelRatio(scale)
+}
+
 // Register features above this line (or in the modules created above), so
 // that the check for misspelt names in `?set=` sees all of them.
 const unknownFeatures = features.unknownOverrides()
@@ -130,6 +150,7 @@ const loop = startClientLoop({
   fixedCamera: debug?.camera,
   onFrame: (timings) => {
     profiler.frame(timings)
+    applyResolution(timings.frameMs)
     hud.frame()
     hud.update(() => ({
       connected: localPlayerId !== null,
