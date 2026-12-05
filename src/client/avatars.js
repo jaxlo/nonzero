@@ -39,6 +39,14 @@
 // DISTANCE travelled, not with time, so the legs slow down with the player
 // and the feet slide as little as the clip allows.
 //
+// WHICH WAY IT FACES (turn() below)
+// The yaw a player sends is its camera's. A figure that strafes or backs up
+// while facing that yaw plays the forward run sideways or backwards: it
+// slides. So while a figure moves it faces the way it is moving, and when it
+// stands it faces the yaw it was given; between the two it turns smoothly,
+// with a time constant of TURN_SECONDS. This is drawing only: the physics
+// and the wire keep the camera's yaw (the capsule is round).
+//
 // Clips switch at once, without a cross-fade. A fade between two poses of a
 // rigid figure has to mix the posed points, which shortens the limbs in the
 // middle of the fade (to half their length in the worst case, see rig.js),
@@ -106,6 +114,14 @@ const TELEPORT_SPEED = 3 * MOVEMENT_SPEED
 // lasts 0.4 s, so the last part of it does show the fall.
 // test/avatars.test.js walks a real character over a kerb, a ramp and a ledge.
 const FALL_AFTER = 0.25
+// How quickly a figure turns toward the way it should face: the angle left
+// to turn shrinks by a factor e every TURN_SECONDS, so a half turn (backing
+// up from standing) is 90% done after a quarter of a second. Quick enough
+// that a run never looks like a slide, slow enough to read as a turn.
+const TURN_SECONDS = 0.1
+
+/** An angle wrapped into (-PI, PI]. */
+const wrapAngle = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle))
 
 const VERTEX_SHADER = /* glsl */ `
   uniform sampler2D poseTexture;
@@ -330,23 +346,44 @@ export function createAvatars(scene, data) {
     figure.color.set(chosen.color)
   }
 
-  /** Move a figure's animation along by one frame: choose its clip, advance its phase, set its row. */
-  function animate(figure, x, z, falling) {
-    const moved = figure.x === null ? 0 : Math.hypot(x - figure.x, z - figure.z)
+  /**
+   * Move a figure along by one frame: which way it faces, and (with the baked
+   * figure) its clip, its phase and its row.
+   */
+  function advance(figure, x, z, yaw, falling) {
+    const dx = figure.x === null ? 0 : x - figure.x
+    const dz = figure.z === null ? 0 : z - figure.z
+    if (figure.facing === null) figure.facing = yaw
     figure.x = x
     figure.z = z
     // A frame that took no time (two frames inside one tick of a coarse
     // browser clock) has no speed to judge by; keep the pose.
     if (frameSeconds <= 0) return
 
-    figure.airSeconds = falling ? figure.airSeconds + frameSeconds : 0
+    const moved = Math.hypot(dx, dz)
+    // A jump faster than any run is a respawn or a snapped correction.
     const ran = moved > TELEPORT_SPEED * frameSeconds ? 0 : moved
+    const running = ran > RUN_MIN_SPEED * frameSeconds
+    // Forward is (sin yaw, 0, cos yaw) (shared/orientation.js).
+    turn(figure, running ? Math.atan2(dx, dz) : yaw)
+    if (clips) animate(figure, ran, running, falling)
+  }
+
+  /** Turn a figure a frame's worth toward `target` (see WHICH WAY IT FACES). */
+  function turn(figure, target) {
+    const share = 1 - Math.exp(-frameSeconds / TURN_SECONDS)
+    figure.facing = wrapAngle(figure.facing + wrapAngle(target - figure.facing) * share)
+  }
+
+  /** Choose a figure's clip, advance its phase and set its row, for a frame in which it ran `ran` metres. */
+  function animate(figure, ran, running, falling) {
+    figure.airSeconds = falling ? figure.airSeconds + frameSeconds : 0
     const clip =
       figure.airSeconds > FALL_AFTER ? clips.fall
-      : ran > RUN_MIN_SPEED * frameSeconds ? clips.run
+      : running ? clips.run
       : clips.idle
-    const advance = clip === clips.run ? ran / runCycleMetres : frameSeconds / clip.duration
-    figure.phase = (figure.phase + advance) % 1 // every clip loops
+    const progress = clip === clips.run ? ran / runCycleMetres : frameSeconds / clip.duration
+    figure.phase = (figure.phase + progress) % 1 // every clip loops
     figure.clip = clip.name
     figure.row = clip.firstFrame + Math.floor(figure.phase * clip.frameCount)
   }
@@ -374,6 +411,7 @@ export function createAvatars(scene, data) {
         airSeconds: 0,
         x: null, // where it was drawn last, to measure how far it moved
         z: null,
+        facing: null, // the yaw it is drawn with (see WHICH WAY IT FACES); null until first drawn
       }
       setColor(figure, color)
       return figure
@@ -399,16 +437,18 @@ export function createAvatars(scene, data) {
      * @param {number} x  the centre of the player's capsule, as on the wire
      * @param {number} y
      * @param {number} z
-     * @param {number} yaw      0 faces +Z (shared/orientation.js)
+     * @param {number} yaw      the player's (camera's) yaw, 0 faces +Z
+     *                          (shared/orientation.js); the figure faces it
+     *                          when standing, and its way when moving
      * @param {boolean} falling  the player is in the air (its vertical velocity is not 0)
      */
     draw(figure, x, y, z, yaw, falling) {
-      if (figures) animate(figure, x, z, falling)
+      advance(figure, x, z, yaw, falling)
       // More players than instances: the rest are not drawn.
       if (count === AVATAR_CAPACITY) return
 
       position.set(x, y - FEET_BELOW_CENTRE, z)
-      matrix.compose(position, orientationFromYawPitch(yaw, 0), scale).toArray(matrices.array, count * 16)
+      matrix.compose(position, orientationFromYawPitch(figure.facing, 0), scale).toArray(matrices.array, count * 16)
       figure.color.toArray(colors.array, count * 3)
       playerEntries.array[count] = figure.entry
       rows.array[count] = figure.row

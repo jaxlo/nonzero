@@ -273,6 +273,40 @@ test('on a kerb and on a ramp the figure keeps running; it falls only off a real
   assert.deepEqual([...new Set(down.slice(UP_TO_SPEED).map((frame) => frame.clip))], ['run'])
 })
 
+test('a moving figure faces the way it moves and turns smoothly; a standing one faces the camera', () => {
+  const { avatars, figures } = setup()
+  const figure = avatars.createFigure('#ffffff')
+  /** The way the instance's forward (+Z of the figure) points, as a yaw. */
+  const drawnYaw = () => {
+    const matrix = new THREE.Matrix4()
+    figures.getMatrixAt(0, matrix)
+    const forward = new THREE.Vector3(0, 0, 1).transformDirection(matrix)
+    return Math.atan2(forward.x, forward.z)
+  }
+  const step = MOVEMENT_SPEED * FRAME
+  // Camera yaw 0 (+Z) throughout, as a player who strafes or backs up sends it.
+  const run = (frames, dx, dz) => {
+    for (let i = 0; i < frames; i++) {
+      avatars.beginFrame(FRAME)
+      avatars.draw(figure, (figure.x ?? 0) + dx, 1.02, (figure.z ?? 0) + dz, 0, false)
+    }
+  }
+  run(1, 0, 0)
+  assert.ok(Math.abs(drawnYaw()) < 1e-9, 'standing: the camera\'s yaw')
+
+  run(3, step, 0) // strafing toward +X: yaw +90 degrees
+  assert.ok(drawnYaw() > 0.2 && drawnYaw() < Math.PI / 2 - 0.2, `turning, not snapped: ${drawnYaw()}`)
+  run(30, step, 0)
+  assert.ok(Math.abs(drawnYaw() - Math.PI / 2) < 0.01, `facing the way it runs: ${drawnYaw()}`)
+  assert.equal(figure.clip, 'run')
+
+  run(60, 0, -step) // backing up: it turns round and runs toward the camera
+  assert.ok(Math.abs(Math.abs(drawnYaw()) - Math.PI) < 0.01, `facing -Z: ${drawnYaw()}`)
+
+  run(60, 0, 0) // stopped: back to the camera's yaw
+  assert.ok(Math.abs(drawnYaw()) < 0.01, `facing the camera's way again: ${drawnYaw()}`)
+})
+
 test('a jump across the map (a respawn) is not a run, and a frame of no time changes nothing', () => {
   const { avatars } = setup()
   const figure = avatars.createFigure('#ffffff')
