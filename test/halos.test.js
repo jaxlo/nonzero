@@ -29,6 +29,7 @@ test('a lit face becomes one halo, in front of it, in its colour, sized by its a
   assert.ok(Math.abs(halo.x - 0.5) < 1e-6 && Math.abs(halo.y - 2.5) < 1e-6, `${halo.x}, ${halo.y}`)
   assert.ok(halo.z > 0.2 && halo.z < 0.6, `in front of the face: z = ${halo.z}`)
   assert.deepEqual(halo.colour, RED)
+  assert.deepEqual(halo.facing, [0, 0, 1], 'a sign faces one way, and is dark from behind')
   const small = findHaloSources(boxMesh([0, 2, 0], [0.3, 2.3, 0.2]), signOnly)[0]
   assert.ok(halo.radius > small.radius, 'a larger light glows further')
 })
@@ -61,8 +62,14 @@ test('all halos are one instanced draw: a square per halo, added to the picture,
   const mesh = createHalos(sources, light)
   assert.equal(mesh.geometry.instanceCount, 2)
   assert.equal(mesh.geometry.attributes.centre.count, 2)
+  assert.equal(mesh.geometry.attributes.facing.count, 2)
   assert.equal(mesh.material.blending, THREE.AdditiveBlending)
   assert.equal(mesh.material.depthWrite, false)
   assert.equal(mesh.material.uniforms.grainShift, light.grainShift, 'the world\'s dither')
   assert.doesNotMatch(mesh.material.fragmentShader, /sampler|texelFetch|texture\w*\s*\(/, 'no texture per pixel')
+})
+
+test('a light that shines all ways (every face of a box lit) glows from every side', () => {
+  const [globe] = findHaloSources(boxMesh([0, 2, 0], [0.4, 2.4, 0.4]), () => RED)
+  assert.deepEqual(globe.facing, [0, 0, 0])
 })

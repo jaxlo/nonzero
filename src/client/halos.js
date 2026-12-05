@@ -29,7 +29,8 @@
 // strength of the hour (haloStrength(): faint at noon, full at night), and
 // it fades with the world's fog: a light far away is a dot, not a cloud.
 // The halo does not write depth and is tested against it, so walls in front
-// of a light hide its glow.
+// of a light hide its glow. Its square is drawn nearer the camera than the
+// light, by its radius, so the wall the light is set into does not.
 //
 // The `halos` feature switches them off (the mesh is then not drawn at all),
 // so their cost can be measured.
@@ -84,7 +85,9 @@ export function haloStrength(fraction) {
  * @param {{ positions: Float32Array, materials: Uint8Array }} mesh  nine floats and one palette index per triangle
  * @param {(entry: number) => number[] | null} lightOf  the sRGB colour (0..1) of an emissive entry, or null
  * @param {{ cluster?: number, cap?: number }} [options]
- * @returns {{ x: number, y: number, z: number, radius: number, colour: number[] }[]}  largest first
+ * @returns {{ x: number, y: number, z: number, radius: number, colour: number[], facing: number[] }[]}
+ *   largest first; `facing` is the unit normal of a light that faces one
+ *   way (a sign, a window), [0, 0, 0] for one that shines all ways (a globe)
  */
 export function findHaloSources({ positions, materials }, lightOf, { cluster = CLUSTER_SIZE, cap = MAX_HALOS } = {}) {
   const bins = new Map()
@@ -117,12 +120,14 @@ export function findHaloSources({ positions, materials }, lightOf, { cluster = C
       // Faces of one light that point all ways (a lamp's globe) cancel out:
       // then the halo stays at the middle.
       const length = Math.hypot(...normal)
-      const lift = length > area * 0.25 ? HALO_LIFT / length : 0
+      const oneWay = length > area * 0.25
+      const lift = oneWay ? HALO_LIFT / length : 0
       const [x, y, z] = middle.map((value, axis) => value / area + normal[axis] * lift)
       return {
         x, y, z,
         radius: Math.min(HALO_MAX, Math.max(HALO_MIN, HALO_REACH * Math.sqrt(area))),
         colour: colour.map((value) => value / area),
+        facing: oneWay ? normal.map((value) => value / length) : [0, 0, 0],
       }
     })
 }
@@ -131,6 +136,7 @@ const VERTEX_SHADER = /* glsl */ `
 attribute vec3 centre;  // per halo: where, in the world
 attribute float radius; // per halo: metres
 attribute vec3 tone;    // per halo: its light's colour, sRGB 0..1
+attribute vec3 facing;  // per halo: the way a one-sided light faces, or 0
 varying vec2 vCorner;   // -1..1 across the square
 flat varying vec3 vTone;
 
@@ -138,9 +144,19 @@ void main() {
   // A square in the camera's plane: the corner is added after the view
   // transform, so it always faces the camera.
   vCorner = position.xy;
-  vTone = tone;
+  // A one-sided light glows fully from in front, half from the side and
+  // not at all from behind, where its own back hides it.
+  float seen = dot(facing, facing) > 0.0 ? clamp(0.5 + dot(facing, normalize(cameraPosition - centre)), 0.0, 1.0) : 1.0;
+  vTone = tone * seen;
   vec4 view = viewMatrix * vec4(centre, 1.0);
-  view.xy += position.xy * radius;
+  // Pulled toward the camera by its radius (at most half the way), and
+  // shrunk to match, so it looks the same size: a light in a recess or
+  // flat on a wall would otherwise have the back half of its glow cut off
+  // by the very wall it is on, and lit windows showed no glow at all.
+  float distance = length(view.xyz);
+  float pull = min(radius, 0.5 * distance);
+  view.xyz *= (distance - pull) / distance;
+  view.xy += position.xy * radius * (distance - pull) / distance;
   gl_Position = projectionMatrix * view;
 }
 `
@@ -180,6 +196,7 @@ export function createHalos(sources, light) {
   geometry.setAttribute('centre', per(3, (s) => [s.x, s.y, s.z]))
   geometry.setAttribute('radius', per(1, (s) => [s.radius]))
   geometry.setAttribute('tone', per(3, (s) => s.colour))
+  geometry.setAttribute('facing', per(3, (s) => s.facing))
   geometry.instanceCount = sources.length
 
   const material = new THREE.ShaderMaterial({
