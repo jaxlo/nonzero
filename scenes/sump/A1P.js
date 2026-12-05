@@ -97,8 +97,10 @@ export default {
 
     // --- A1: the east leg ------------------------------------------------
     // Pipes in the strip on the rear block's wall, under the catwalk, and a
-    // pair high on the front block's north face, above the lane.
-    { asset: 'kit/pipe-run', at: [0, 1.25, 39], yaw: FACING.south, params: { length: 13.5, pipes: 3 }, seed: 23 },
+    // pair high on the front block's north face, above the lane. The low run
+    // starts at x = -2: east of that, z 38.5..39 is the end of the north
+    // leg's lane, not a strip.
+    { asset: 'kit/pipe-run', at: [-2, 1.25, 39], yaw: FACING.south, params: { length: 11.5, pipes: 3 }, seed: 23 },
     { asset: 'kit/pipe-run', at: [-13.5, 5, 35], yaw: FACING.north, params: { length: 11, pipes: 2, radius: 0.07 }, seed: 24 },
     // Vines down the front block's north face, stopping at 4.5 m.
     { asset: 'alley/vine-curtain', at: [-8.5, 4.5, 35], yaw: FACING.north, params: { width: 5, height: 12 }, seed: 25 },
