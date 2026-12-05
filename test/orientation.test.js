@@ -19,7 +19,7 @@ import {
   getBasis,
   assertValidBasis,
 } from '../src/shared/orientation.js'
-import { inputToImpulse } from '../src/shared/input.js'
+import { inputToMoveDirection } from '../src/shared/input.js'
 
 const UP = new Vector3(0, 1, 0)
 const EPS = 1e-6
@@ -36,11 +36,10 @@ function assertVecClose(actual, expected, label) {
   )
 }
 
-// inputToImpulse returns {x, z}; lift it into a normalised direction vector.
+// inputToMoveDirection returns a unit {x, z} (or zero); lift it into a Vector3.
 function moveDirection(keys, basis) {
-  const { x, z } = inputToImpulse({ forward: false, backward: false, left: false, right: false, ...keys }, basis)
-  const v = new Vector3(x, 0, z)
-  return v.length() > 0 ? v.normalize() : v
+  const { x, z } = inputToMoveDirection({ forward: false, backward: false, left: false, right: false, ...keys }, basis)
+  return new Vector3(x, 0, z)
 }
 
 const YAWS = [
@@ -73,10 +72,16 @@ for (const [name, yaw] of YAWS) {
 
 test('diagonal input is normalised so it is no faster than a single key', () => {
   const basis = getGroundBasisFromQuaternion(orientationFromYawPitch(0, 0))
-  const single = inputToImpulse({ forward: true, backward: false, left: false, right: false }, basis)
-  const diagonal = inputToImpulse({ forward: true, backward: false, left: false, right: true }, basis)
+  const single = inputToMoveDirection({ forward: true, backward: false, left: false, right: false }, basis)
+  const diagonal = inputToMoveDirection({ forward: true, backward: false, left: false, right: true }, basis)
   const len = (v) => Math.hypot(v.x, v.z)
-  assert.ok(Math.abs(len(single) - len(diagonal)) < EPS)
+  assert.ok(Math.abs(len(single) - 1) < EPS, 'single key is unit length')
+  assert.ok(Math.abs(len(diagonal) - 1) < EPS, 'diagonal is unit length too')
+})
+
+test('no key held gives the zero vector', () => {
+  const basis = getGroundBasisFromQuaternion(orientationFromYawPitch(1.2, 0))
+  assert.deepEqual(inputToMoveDirection({ forward: false, backward: false, left: false, right: false }, basis), { x: 0, z: 0 })
 })
 
 test('pitch never leaks into the ground movement basis', () => {

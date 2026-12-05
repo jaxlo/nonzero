@@ -74,8 +74,15 @@ export function createPlayerBody(world, x = 0, y = 10, z = 0) {
   // of truth for which way the player faces.
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().lockRotations())
 
+  // Friction is zero because the controller in shared/movement.js sets the
+  // horizontal velocity explicitly every tick. Floor friction would only fight
+  // that (shaving ~mu*g*dt off the speed each step) and make MOVEMENT_SPEED a
+  // lie. The Min combine rule means "use the smaller of the two colliders'
+  // friction", so the floor's default friction cannot override the zero.
   world.createCollider(
-    RAPIER.ColliderDesc.capsule(PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS),
+    RAPIER.ColliderDesc.capsule(PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS)
+      .setFriction(0)
+      .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min),
     body
   )
 

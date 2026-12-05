@@ -55,13 +55,15 @@ export const WS_PATH = '/ws'
 // The library default is 100 MiB, which is far too generous for a game.
 export const MAX_CLIENT_MESSAGE_BYTES = 1024
 
-// --- Movement configuration ---
-export const MOVEMENT_SPEED = 10 // units per second
-
-// Impulse multiplier: how much force is applied per tick for movement.
-// Tuned so that applyImpulse(movementVector * MOVEMENT_SPEED * FIXED_DT * IMPULSE_MULTIPLIER)
-// produces intuitive third-person movement.
-export const IMPULSE_MULTIPLIER = 10
+// --- Movement configuration (see shared/movement.js) ---
+// Top horizontal speed, in units per second. The controller sets velocity
+// directly, so this is a hard cap: holding a key can never exceed it.
+export const MOVEMENT_SPEED = 10
+// How quickly the horizontal velocity may change, in units per second squared.
+// 50 means a standing player reaches full speed, or a running player stops,
+// in MOVEMENT_SPEED / 50 = 0.2 seconds. Higher feels snappier; lower feels
+// heavier. Applies in the air too (there is no separate air control yet).
+export const MOVEMENT_ACCELERATION = 50
 
 // --- Physics ---
 export const GRAVITY = Object.freeze({ x: 0, y: -9.81, z: 0 })
