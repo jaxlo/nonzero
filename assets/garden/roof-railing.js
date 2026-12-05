@@ -16,6 +16,7 @@
 
 import { box, translate, union } from '../../src/bake/sdf.js'
 import { railing } from '../../src/bake/thin.js'
+import { clump } from './_plants.js'
 
 const HEIGHT = 1.1
 
@@ -33,10 +34,10 @@ export default {
     for (let i = 0; i < boxes; i++) {
       const x = -h + ((i + 0.5) * length) / boxes + rng.range(-0.5, 0.5)
       parts.push(translate([x, HEIGHT - 0.25, 0.25], box([1, 0.375, 0.375], 'paint.green')))
-      const material = rng.pick(['leaf.lime', 'moss.bright', 'leaf.sun'])
-      parts.push(translate([x, HEIGHT - 0.0625, 0.25], box([1.25, 0.25, 0.5], material)))
+      // Two clumps of the garden's planting in the box (rounded, so the box
+      // does not read as a brick), and a trail of vine down the outside.
+      for (const dx of [-0.25, 0.25]) parts.push(clump(rng, [x + dx, HEIGHT - 0.125, 0.25], 0.6))
       parts.push(translate([x + rng.range(-0.25, 0.25), HEIGHT - 0.6, -0.1875], box([0.5, rng.range(0.5, 1.0), 0.25], 'vine')))
-      if (rng.next() < 0.6) parts.push(translate([x + rng.range(-0.375, 0.375), HEIGHT + 0.125, 0.25], box([0.25, 0.25, 0.25], rng.pick(['flower.pink', 'flower.yellow', 'flower.red', 'flower.white']))))
     }
     return {
       tree: union(...parts),
