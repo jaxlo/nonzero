@@ -12,7 +12,7 @@ import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSy
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { bakeAll, bakeScenes } from '../scripts/bake.mjs'
+import { bakeAll, bakeScenes, findAssets } from '../scripts/bake.mjs'
 import { decodeMesh } from '../src/shared/mesh-format.js'
 import { signedVolume } from './helpers/mesh-topology.js'
 
@@ -72,13 +72,10 @@ test('the demo assets bake into decodable, outward-facing meshes, with the thin-
   const outDir = tempDir()
   const seen = []
   const results = await bakeAll({ outDir, onResult: (result) => seen.push(result.name) })
-  // Only the .js files directly in assets/ are assets; a directory there
-  // (assets/avatar/) holds data for another bake step.
-  const names = readdirSync(new URL('../assets', import.meta.url))
-    .filter((file) => file.endsWith('.js'))
-    .map((file) => path.basename(file, '.js'))
-    .sort()
-  assert.deepEqual(results.map((r) => r.name), names, 'one result per .js file in assets/, in name order')
+  // The .js files in assets/ and in its group directories (the test below
+  // checks what findAssets counts as an asset).
+  const names = (await findAssets(fileURLToPath(new URL('../assets', import.meta.url)))).map(({ name }) => name)
+  assert.deepEqual(results.map((r) => r.name), names, 'one result per asset module, in name order')
   assert.deepEqual(seen, names, 'onResult reports each as it finishes')
   for (const demo of ['boulder', 'kiosk', 'lamp-post']) assert.ok(names.includes(demo), `${demo} is one of the assets`)
 
@@ -110,6 +107,35 @@ test('the demo assets bake into decodable, outward-facing meshes, with the thin-
   assert.deepEqual(warnings.kiosk, [])
   assert.equal(warnings['lamp-post'].length, 1)
   assert.match(warnings['lamp-post'][0], /capsule of 'rubber' 0\.024 m thick: under two cells \(0\.100 m\)/)
+})
+
+test('an asset in a group directory is named group/name and baked into the same path, helpers and the avatar are not assets', async () => {
+  const assetsDir = tempDir()
+  const outDir = tempDir()
+  writeAsset(assetsDir, 'crate', `{ build: () => box([1, 1, 1], 'wood') }`)
+  mkdirSync(path.join(assetsDir, 'kit'))
+  writeAsset(path.join(assetsDir, 'kit'), 'crate', `{ build: () => box([2, 1, 1], 'metal') }`)
+  writeAsset(path.join(assetsDir, 'kit'), '_helper', `{ build: () => { throw new Error('a helper is not an asset') } }`)
+  mkdirSync(path.join(assetsDir, 'avatar'))
+  writeAsset(path.join(assetsDir, 'avatar'), 'parts', `{ build: () => { throw new Error('the avatar is not an asset') } }`)
+
+  const results = await bakeAll({ assetsDir, outDir })
+  assert.deepEqual(results.map((r) => r.name), ['crate', 'kit/crate'])
+  assert.deepEqual(readdirSync(path.join(outDir, 'kit')).sort(), ['crate.json', 'crate.mesh.bin', 'crate.png'])
+  assert.equal(JSON.parse(readFileSync(path.join(outDir, 'kit', 'crate.json'), 'utf8')).name, 'kit/crate')
+  assert.equal(readFileSync(path.join(outDir, 'assets.txt'), 'utf8'), 'crate\nkit/crate\n')
+
+  // A scene places it by that name.
+  const scenesDir = tempDir()
+  writeAsset(path.join(assetsDir, 'kit'), 'floor', `{ cellSize: 0.5, build: () => translate([0, -0.5, 0], box([6, 1, 6], 'asphalt')) }`)
+  writeScene(scenesDir, 'pad', { name: 'pad', placements: [{ asset: 'kit/floor', at: [0, 0, 0] }, { asset: 'kit/crate', at: [2, 0.5, 0] }], spawns: [{ x: 0, y: 0, z: 0 }] })
+  const [pad] = await bakeScenes({ scenesDir, assetsDir, outDir: tempDir() })
+  assert.ok(pad.triangles >= 24)
+
+  // A grouped asset that is deleted has its output removed like any other.
+  rmSync(path.join(assetsDir, 'kit', 'crate.js'))
+  await bakeAll({ assetsDir, outDir })
+  assert.deepEqual(readdirSync(path.join(outDir, 'kit')).sort(), ['floor.json', 'floor.mesh.bin', 'floor.png'])
 })
 
 // The two tests below bake small assets of their own, not the repository's:

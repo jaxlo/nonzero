@@ -74,7 +74,15 @@
 //
 // What an asset module is
 // -----------------------
-// One file per asset, assets/<name>.js. The file name is the asset's name.
+// One file per asset, assets/<name>.js, or assets/<group>/<name>.js one
+// directory down. The asset's name is its path under assets/ without the
+// .js: 'lamp-post', 'kit/shell', 'props/stall'. Groups are there so that
+// many people (or models) can add assets at once without two of them ever
+// writing the same file; a scene places a grouped asset by the same name,
+// and its output goes to the same path under public/baked/ (kit/shell.png).
+// Two kinds of file are not assets: a file whose name starts with "_" is a
+// helper that the group's assets import (assets/props/_stub.js), and
+// assets/avatar/ is the avatar's source, which has a bake stage of its own.
 //
 //   import { box, sphere, union, translate } from '../src/bake/sdf.js'
 //
@@ -150,7 +158,7 @@
 //
 // Watch mode
 // ----------
-// --watch re-runs the same bake when a file directly in assets/ or scenes/ changes; the
+// --watch re-runs the same bake when a file in assets/ or scenes/ (or a directory in them) changes; the
 // cache makes that re-mesh only what changed. Limits, both solved by
 // restarting it: an edit to the bake code under src/bake/ is not picked up,
 // and neither is an edit to a helper module that an asset imports (Node
@@ -196,6 +204,10 @@ const sceneFiles = (outDir, name) => ({
   variantsFile: path.join(outDir, `${name}.variants.json`),
 })
 
+// A directory under assets/ that holds no asset modules: the avatar's source,
+// read by scripts/bake-avatar.mjs.
+const NOT_A_GROUP = new Set(['avatar'])
+
 // The names of the assets, and of the scenes, of the last run; see "Deleted
 // and renamed assets".
 const ASSET_LIST = 'assets.txt'
@@ -226,15 +238,15 @@ export async function bakeAll({
   onResult = () => {},
 } = {}) {
   await mkdir(outDir, { recursive: true })
-  const files = (await readdir(assetsDir)).filter((file) => file.endsWith('.js')).sort()
-  await removeStale(outDir, files.map((file) => path.basename(file, '.js')), ASSET_LIST, outputFiles)
+  const found = await findAssets(assetsDir)
+  await removeStale(outDir, found.map(({ name }) => name), ASSET_LIST, outputFiles)
   const results = []
-  for (const file of files) {
+  for (const { name, file } of found) {
     let result
     try {
-      result = await bakeFile(path.join(assetsDir, file), outDir)
+      result = await bakeFile(file, name, outDir)
     } catch (error) {
-      throw new Error(`${file}: ${error.message}`, { cause: error })
+      throw new Error(`${name}.js: ${error.message}`, { cause: error })
     }
     results.push(result)
     onResult(result)
@@ -265,9 +277,7 @@ export async function bakeScenes({
   if (files.length === 0) return []
 
   const assets = {}
-  for (const file of (await readdir(assetsDir)).filter((file) => file.endsWith('.js')).sort()) {
-    assets[path.basename(file, '.js')] = await loadModule(path.join(assetsDir, file))
-  }
+  for (const { name, file } of await findAssets(assetsDir)) assets[name] = await loadModule(file)
   const results = []
   for (const file of files) {
     let result
@@ -293,22 +303,49 @@ async function removeStale(outDir, names, listName, filesOf) {
   const listFile = path.join(outDir, listName)
   const before = (await readFile(listFile, 'utf8').catch(() => '')).split('\n').filter(Boolean)
   for (const name of before) {
-    // A line that is not a plain file name did not come from this script;
-    // never let it steer a delete outside the output directory.
-    if (names.includes(name) || name !== path.basename(name)) continue
+    // A line that is not a plain name (or group/name) did not come from this
+    // script; never let it steer a delete outside the output directory.
+    if (names.includes(name) || !isPlainName(name)) continue
     for (const file of Object.values(filesOf(outDir, name))) await rm(file, { force: true })
   }
   await writeFile(listFile, names.map((name) => `${name}\n`).join(''))
 }
 
+/**
+ * The asset modules under `assetsDir`, in name order: [{ name, file }]. The
+ * files directly in it are named by their file name, the files one directory
+ * down by 'group/name' (see "What an asset module is").
+ */
+export async function findAssets(assetsDir) {
+  const found = []
+  for (const entry of await readdir(assetsDir, { withFileTypes: true })) {
+    if (entry.isFile() && isAssetFile(entry.name)) {
+      found.push({ name: path.basename(entry.name, '.js'), file: path.join(assetsDir, entry.name) })
+    } else if (entry.isDirectory() && !NOT_A_GROUP.has(entry.name)) {
+      for (const file of (await readdir(path.join(assetsDir, entry.name))).filter(isAssetFile)) {
+        found.push({ name: `${entry.name}/${path.basename(file, '.js')}`, file: path.join(assetsDir, entry.name, file) })
+      }
+    }
+  }
+  return found.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+}
+
+const isAssetFile = (file) => file.endsWith('.js') && !file.startsWith('_')
+
+// 'name' or 'group/name', with no part that could climb out of a directory.
+const isPlainName = (name) => {
+  const parts = name.split('/')
+  return parts.length <= 2 && parts.every((part) => part !== '' && part !== '.' && part !== '..' && part === path.basename(part))
+}
+
 /** Bake one asset module into its three files, unless the cache says they are current. */
-async function bakeFile(file, outDir) {
+async function bakeFile(file, name, outDir) {
   const started = performance.now()
-  const name = path.basename(file, '.js')
   const built = buildAsset(await loadModule(file)) // default params ({}) and seed
   const hash = sha256(JSON.stringify([TOOL_HASH, built.hash]))
 
   const { meshFile, previewFile, infoFile } = outputFiles(outDir, name)
+  await mkdir(path.dirname(meshFile), { recursive: true }) // a grouped asset's files go in its group's directory
   const previous = await readJson(infoFile)
   // An asset that is not cacheable is never skipped: see "The cache".
   const unchanged = previous?.hash === hash && built.cacheable
@@ -504,7 +541,7 @@ async function main() {
   // event; wait for 100 ms of quiet before baking.
   let timer
   for (const dir of ['assets', 'scenes']) {
-    watch(path.join(ROOT, dir), () => {
+    watch(path.join(ROOT, dir), { recursive: true }, () => {
       clearTimeout(timer)
       timer = setTimeout(run, 100)
     })
