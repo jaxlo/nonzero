@@ -109,5 +109,9 @@ export default {
     { name: 'overlook-along-edge', position: [-44, 3.5, -18.5], target: [-10, 0, -30] },
     { name: 'overlook-over-the-edge', position: [-8, 4, -18.5], target: [-25, -12, -60] },
     { name: 'overlook-lane-west', position: [16, 3, -13], target: [14, 0, 10] },
+    // From the court's south rim over the lane to the railing, the gondola
+    // and the skyline: best at night, when the bollards and the kerb lights
+    // draw the lane and the edge.
+    { name: 'overlook-from-court', position: [-10, 4, -6], target: [-15, 0, -30] },
   ],
 }
