@@ -7,11 +7,11 @@ CLAUDE.md and the README; this file only touches netcode where the visual
 work forces a change.
 
 Implemented so far (2026-12-05): the profiler, feature registry and dynamic
-resolution (D3, D13, D15); the SDF library, the bake with surface nets, and
-the preview and report loop (D5, D7, D8, A1, A2, A6); the kinematic
-controller without player-to-player collision (D19, D20). Merged as modules
-with tests, but not yet called by the bake or the client: the QEF vertex
-solver and planar simplification (D6), thin-geometry primitives (A3), the
+resolution (D3, D13, D15); the SDF library, the bake with sharp-edge
+meshing and planar simplification, and the preview and report loop (D5, D6,
+D7, D8, A1, A2, A6); the kinematic controller without player-to-player
+collision (D19, D20). Merged as modules with tests, but not yet called by
+the bake or the client: thin-geometry primitives (A3), the
 rig and the avatar's skeleton and clips (D12, A4), the colormap (D4), the
 time of day with `dayStart` in the welcome message (D14, D22), and the
 measured blockout of the Sump with its layout rules (A5, section 6). No
@@ -248,9 +248,46 @@ Design rules that follow:
 - **Known hazards:** QEF solutions can leave the cell (clamp, or fall back
   to the mass point); thin walls produce non-manifold vertices; self
   intersections are possible. All are visual, none affect collision (D8).
-- **As implemented (2026-12-05, surface nets only).** Three things differ
-  from the textbook method; each fixed a defect seen in a preview and is
-  explained at the top of `src/bake/mesher.js`.
+- **As implemented (2026-12-05, dual contouring and simplification).**
+  `src/bake/mesher.js` places vertices with `qef.js` and finishes with
+  `simplify-planar.js`; its header is the full account. An asset opts out
+  with `soft: true` (surface nets: rounded edges, every facet kept, no
+  simplification), which the boulder does; `simplify: false` switches off
+  only the last stage. Measured at 25 cm cells:
+  - A box, wherever it stands and however it is turned about one axis of
+    the grid, has its corners to within a micrometre and ends as 12
+    triangles (60 of 60 random boxes turned about the vertical). The kiosk
+    went from 7120 triangles to 264, a 40 m ground slab from 107 520 to
+    12.
+  - The normal at a crossing is measured 1/4096 of a cell to either side of
+    it, and the crossing is located to 1/65536 of a cell so that the
+    measurement straddles the surface. Larger steps tilt normals near
+    creases; a coarser crossing lets a seam inside a union bend them.
+  - A vertex may lie up to half a cell outside its own cell. Clamped to
+    the cell, as the solver's header suggests, a corner turned against the
+    grid was bevelled by up to 10 cm whenever its tip fell in a cell with
+    no grid point inside the shape. If the solve wants to go further than
+    half a cell the vertex falls back to the mean of the crossings.
+  - The hazards, as found. Leaving the cell: handled as above. Vertices
+    that coincide: their zero-area triangles are dropped, the mesh stays
+    closed. Thin walls: a wall square to the grid is exact down to the
+    thickness that still contains a layer of grid points; turned against
+    the grid it needs two cells, as before. Edges oblique to all three
+    grid axes keep small bevels (60 random boxes: worst vertex 2.4 cm off
+    on average, 10.9 cm at most, volume within 0.14%). Two creases inside
+    one cell become one bevel, so steps should be at least a cell apart.
+    Where two sheets pass through one cell the surface is pinched and a
+    few small triangles face inward (30 random overlapping boxes: 0.3 m2
+    of 1100 m2, against 0.5 m2 with surface nets). Nothing was ever open.
+  - Meshing takes 2 to 8 times as long as surface nets did, most on large
+    flat shapes (22 field evaluations per crossing where there were 6, a
+    solve per vertex, then the simplification): lamp post 9 to 18 ms,
+    kiosk 8 to 32 ms, the 40 m slab 46 to 350 ms, of which 200 ms is
+    simplifying its 107 520 triangles. The soft boulder went from 3 to
+    4 ms.
+- **As implemented (2026-12-05, surface nets, still true).** Three things
+  differ from the textbook method; each fixed a defect seen in a preview
+  and is explained at the top of `src/bake/mesher.js`.
   - Edge crossings are found by halving the edge until the sign change is
     located, not by interpolating the two distances. Distances inside a
     union are wrong near seams, which dented stacked boxes by up to 6 cm.
@@ -824,7 +861,8 @@ should not start on an unverified base.
 ## 8. Risks
 
 - **R1. Dual contouring is the hardest component.** Mitigated by staging
-  through surface nets (D6).
+  through surface nets (D6). Done on 2026-12-05; D6 lists what stayed
+  imperfect.
 - **R2. Replacing the player controller touches verified netcode.**
   Resolved in principle by D19; the risk that remains is the migration
   itself. The bit-exact prediction and acceptance tests are the guard, and
@@ -926,3 +964,11 @@ lookups built behind a toggle, D4).
   from `client/main.js` with a shared context. The bake now removes the
   output of deleted or renamed assets (it keeps `assets.txt` to know what
   it wrote), and the scripts run when started through a symlink.
+- 2026-12-05: D6 implemented: the mesher places vertices by dual
+  contouring and ends with planar simplification; `soft: true` in an asset
+  module keeps surface nets (the boulder). Differences from the plan, all
+  recorded under D6: a vertex may leave its cell by half a cell (without
+  that, turned corners were bevelled); the solve falls back to the mean
+  when it would go further; edges oblique to all three axes and creases
+  less than a cell apart are not exact. The kiosk's front windows were
+  narrowed from 1.25 m to 1 m so that no two of its faces share a cell.
