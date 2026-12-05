@@ -369,6 +369,15 @@ test('spawns: on a ramp, the surface is the ramp\'s height at the spawn itself, 
   assert.deepEqual(checkReachable(broken((s) => { s.landmarks[0].position = [20.1, 2.84, -20.5] })), [])
 })
 
+test('spawns: at the foot of a ramp the surface is the ramp, not the floor it stands on', () => {
+  // R1 stands on the plaza floor. At x = 13.4 it is 0.4 * 0.4 = 0.16 m up, so
+  // the floor under it is still within a step of the spawn; it is also buried.
+  assert.deepEqual(checkSpawns(broken((s) => { s.spawns[0].position = [13.4, 0.16, -20.5] })), [])
+  assert.deepEqual(checkSpawns(broken((s) => { s.spawns[0].position = [13.4, 0, -20.5] })), ['spawn-n is at y 0 but the surface there is at 0.16'])
+  // A landmark there stands on the ramp, and the ramp is walked onto from the floor.
+  assert.deepEqual(checkReachable(broken((s) => { s.landmarks[0].position = [13.4, 0.16, -20.5] })), [])
+})
+
 test('reachable: walling off the alley mouth cuts off the alley and the yard, and nothing else', () => {
   const walled = broken((s) => {
     s.volumes.push({ name: 'plug', zone: 'A1', kind: 'wall', level: 'plaza', centre: [0, 2, 28.5], size: [4, 4, 1], yaw: 0 })

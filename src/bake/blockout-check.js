@@ -258,11 +258,15 @@ function fits(grid, i, j, floor) {
  * Where a player at a point stands: the cell and the walkable item of its
  * column, or undefined if there is no surface there with room for the
  * capsule. The surface's height is taken AT THE POINT (`topAt`), not at the
- * cell's centre: on a 30 degree ramp the two differ by up to 0.2 m.
+ * cell's centre: on a 30 degree ramp the two differ by up to 0.2 m. Where
+ * two surfaces qualify the player is on the UPPER one: at the foot of a ramp
+ * that stands on a floor, the floor is still within a step of the point, but
+ * it is buried under the ramp.
  */
 function standingAt(grid, [x, y, z]) {
   const [i, j] = grid.cellAt(x, z)
-  const floor = grid.column(i, j).find((f) => f.walkable && Math.abs(f.topAt(x, z) - y) <= RULES.stepHeight && fits(grid, i, j, f))
+  const floors = grid.column(i, j).filter((f) => f.walkable && Math.abs(f.topAt(x, z) - y) <= RULES.stepHeight && fits(grid, i, j, f))
+  const floor = floors.sort((a, b) => b.topAt(x, z) - a.topAt(x, z))[0]
   return floor && { i, j, floor }
 }
 
