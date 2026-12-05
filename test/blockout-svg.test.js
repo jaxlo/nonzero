@@ -1,0 +1,61 @@
+// Tests for scripts/blockout-svg.mjs: the command line, and the properties of
+// the drawing that can be checked without looking at it. Whether the plan
+// reads well is judged by eye (render it with headless Firefox, see the
+// script's header); what is tested here is that it cannot silently mirror the
+// site, which is the mistake a left-pointing +X axis invites.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { parseArgs, renderPlan } from '../scripts/blockout-svg.mjs'
+import { sump } from '../scenes/sump.blockout.js'
+
+/** The x and y of the <text> element whose content is exactly `text`. */
+function labelPosition(svg, text) {
+  const match = new RegExp(`<text x="([\\d.]+)" y="([\\d.]+)"[^>]*>${text}</text>`).exec(svg)
+  assert.ok(match, `no label "${text}"`)
+  return { x: Number(match[1]), y: Number(match[2]) }
+}
+
+test('the output directory defaults to the gitignored dist/blockout', () => {
+  assert.deepEqual(parseArgs([]), { out: 'dist/blockout' })
+  assert.deepEqual(parseArgs(['--out', '/tmp/x']), { out: '/tmp/x' })
+  assert.throws(() => parseArgs(['--out']), /usage/)
+  assert.throws(() => parseArgs(['--level', 'plaza']), /usage/)
+})
+
+test('the combined plan is one SVG document with a title, a north arrow and a scale bar', () => {
+  const svg = renderPlan(sump)
+  assert.ok(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"'))
+  assert.ok(svg.trimEnd().endsWith('</svg>'))
+  assert.match(svg, /the Sump: combined plan/)
+  assert.match(svg, />N = \+Z</)
+  assert.match(svg, />W = \+X</)
+  assert.match(svg, />10 m</)
+  // 90 m at 12 px per metre: the 10 m bar is 120 px long.
+  assert.match(svg, / h120 /)
+})
+
+test('north is up and west is left: +X and +Z both run against SVG\'s axes', () => {
+  const svg = renderPlan(sump)
+  const market = labelPosition(svg, 'market-lane') // west, x > 0
+  const depot = labelPosition(svg, 'depot-apron') // east, x < 0
+  const housing = labelPosition(svg, 'b1 \\+40') // north, z > 0
+  const overlook = labelPosition(svg, 'overlook-promenade') // south, z < 0
+  assert.ok(market.x < depot.x, 'the market must be drawn left of the depot')
+  assert.ok(housing.y < overlook.y, 'B1 must be drawn above the overlook')
+})
+
+test('every volume outside the basin shell is labelled on the combined plan', () => {
+  const svg = renderPlan(sump)
+  for (const v of sump.volumes.filter((v) => v.zone !== 'site')) assert.ok(svg.includes(`>${v.name}`), `${v.name} has no label`)
+  for (const r of sump.ramps) assert.ok(svg.includes(`>${r.name} `), `${r.name} has no label`)
+})
+
+test('a level plan names that level\'s landmarks and ghosts the other levels', () => {
+  const catwalk = renderPlan(sump, 'catwalk')
+  assert.match(catwalk, /level "catwalk" \(walking surface at \+6 m\)/)
+  assert.ok(catwalk.includes('>catwalk-junction<'))
+  assert.ok(!catwalk.includes('>vending-shrine<'), 'a plaza landmark must not be named on the catwalk plan')
+  assert.ok(!catwalk.includes('>b1 +40<'), 'a plaza building must not be labelled on the catwalk plan')
+  assert.match(catwalk, /opacity="0.22"/)
+  assert.ok(renderPlan(sump, 'plaza').includes('>vending-shrine<'))
+})
