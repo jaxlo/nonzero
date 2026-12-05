@@ -4,6 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DEFAULT_MATERIAL, PALETTE, materialIndex, paletteRGB } from '../src/bake/palette.js'
+import { PLAYER_COLORS } from '../src/shared/constants.js'
 
 test('a material name resolves to its position in the table', () => {
   PALETTE.forEach((entry, index) => assert.equal(materialIndex(entry.name), index))
@@ -76,4 +77,10 @@ test('every material has its line in docs/authoring.md, the authors\' vocabulary
   const doc = await readFile(new URL('../docs/authoring.md', import.meta.url), 'utf8')
   const missing = PALETTE.map((entry) => entry.name).filter((name) => !doc.includes(`\`${name}\``))
   assert.deepEqual(missing, [], 'add these to section 6 of docs/authoring.md')
+})
+
+test('the server hands out exactly the player.* colours, in palette order', () => {
+  const hex = (color) => `#${color.toString(16).padStart(6, '0')}`
+  const players = PALETTE.filter((entry) => entry.name.startsWith('player.')).map((entry) => hex(entry.color))
+  assert.deepEqual(PLAYER_COLORS, players)
 })

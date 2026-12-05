@@ -100,6 +100,9 @@ test('some parts carry the player material, and the client is told its index and
   assert.equal(info.playerMaterial, materialIndex('player'))
   assert.ok(mesh.materials.includes(info.playerMaterial))
   for (const index of mesh.materials) assert.match(info.colors[index], /^#[0-9a-f]{6}$/)
+  // The colours a player can have: the sixteen player.* entries, with their indices.
+  assert.equal(info.playerEntries.length, 16)
+  assert.deepEqual(info.playerEntries[0], { index: materialIndex('player.red'), color: '#e8352e' })
 })
 
 test('no joint can open: the ball around a joint that its part fills reaches into the parent part', () => {
