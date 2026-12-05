@@ -99,7 +99,9 @@ export const COLORMAP_LIGHT_LEVELS = 32
 // One mood per keyframe. The brief (D11): an overgrown neon district, dim
 // even at noon; the day is a shift in TONE and neon strength, not a swing
 // from bright to dark. So `lit` never reaches 1, and night keeps its shade
-// readable.
+// readable. `shade` is well below `lit` at every hour: the world shader
+// shows only a few of the 32 levels and dithers between them, and the grain
+// of that dither is only visible if neighbouring steps differ.
 //
 //   lit          brightness of a face square-on to the light (1 = the palette colour itself)
 //   shade        brightness of a face that gets no light (the ambient light)
@@ -114,18 +116,18 @@ export const COLORMAP_LIGHT_LEVELS = 32
 const MOODS = {
   // Low pink-orange sun through haze; shade still holds the night's blue.
   dawn: {
-    lit: 0.88, shade: 0.66, shadeColour: 0.7, litTint: [0.02, 0.04], shadeTint: [-0.012, -0.05], glow: 0.9,
+    lit: 0.88, shade: 0.56, shadeColour: 0.7, litTint: [0.02, 0.04], shadeTint: [-0.012, -0.05], glow: 0.9,
     skyZenith: 0x46527a, skyHorizon: 0xc79a86, fog: 0x9a8a8e,
   },
   // Overcast, smog-filtered light with a green-yellow cast from the plants;
   // cool, slightly grey shade. The sky is a lid of haze, not blue.
   noon: {
-    lit: 0.92, shade: 0.72, shadeColour: 0.8, litTint: [-0.012, 0.022], shadeTint: [-0.018, -0.035], glow: 0.82,
+    lit: 0.9, shade: 0.6, shadeColour: 0.8, litTint: [-0.012, 0.022], shadeTint: [-0.018, -0.035], glow: 0.82,
     skyZenith: 0x6d8a8c, skyHorizon: 0xa9b5a2, fog: 0x93a296,
   },
   // Magenta-amber sun; the shade goes purple as the neon takes over.
   dusk: {
-    lit: 0.86, shade: 0.62, shadeColour: 0.7, litTint: [0.05, 0.01], shadeTint: [0.025, -0.065], glow: 0.95,
+    lit: 0.86, shade: 0.52, shadeColour: 0.7, litTint: [0.05, 0.01], shadeTint: [0.025, -0.065], glow: 0.95,
     skyZenith: 0x3a2f5e, skyHorizon: 0xc0677a, fog: 0x7f5a76,
   },
   // The light is the moon (D22): "lit" is dim and cold, blue with a little
@@ -133,7 +135,7 @@ const MOODS = {
   // readable instead of going to black. The horizon glows faintly violet:
   // the district's own light on the haze.
   night: {
-    lit: 0.7, shade: 0.46, shadeColour: 0.5, litTint: [-0.03, -0.055], shadeTint: [0.045, -0.11], glow: 1,
+    lit: 0.68, shade: 0.45, shadeColour: 0.5, litTint: [-0.03, -0.055], shadeTint: [0.045, -0.11], glow: 1,
     skyZenith: 0x0d1226, skyHorizon: 0x2c2650, fog: 0x1e1c38,
   },
 }
