@@ -387,6 +387,32 @@ Design rules that follow:
 - **Revisit when (added):** collision triangles dominate the server's step
   time. Then give the large flat assets a `collisionCellSize`, or mesh the
   scene's collision as one union so that buried surfaces disappear.
+- **As implemented (2026-12-05, branch `overnight/w2-collision`).** The
+  loading half of the mechanism; the collision bake is the scene bake's,
+  described in the note above.
+  - `src/shared/level.js` turns a decoded collision file into a level:
+    the triangle soup is welded into vertices and indices by a fixed rule
+    (equal coordinates, numbered by first appearance, zero-area triangles
+    dropped), and the result is fingerprinted with a 32-bit FNV-1a hash.
+    `createPhysicsWorld` builds one fixed trimesh from it, or the old
+    compound from a level given as boxes, which the flat-floor fallback
+    and most tests still use.
+  - The level is the scene named by `LEVEL_NAME` (`testyard`). The server
+    reads `<name>.json` and `<name>.col.bin` from `baked/scenes/` on disk,
+    the page fetches the same two files, and the welcome message carries
+    the server's `level: { name, hash }` so the page can tell when its own
+    differs (a wire-format change). Missing or damaged files make either
+    side fall back to the flat floor, loudly.
+  - Spawn points come from the level: feet height in the file, capsule
+    centre in the game, standing from the first tick.
+  - Everything `test/character.test.js` asserts on the box level also
+    holds, unchanged, on the same geometry as a trimesh (twelve triangles
+    per box, and again with every top face cut into 64 pieces), including
+    bit-exact prediction against a crowded server and after a forced
+    rewind. The acceptance test has a trimesh session with zero
+    corrections.
+  - `FALL_RESET_Y` stays a constant (-20). A level with walkable ground
+    below that needs it derived from the level's bounds.
 
 ### D10. World structure: one plaza baked as a single mesh `DECIDED`
 
@@ -505,6 +531,18 @@ Design rules that follow:
   cannot affect prediction.
 - **Revisit when:** pull-in feels claustrophobic (then fade occluding
   geometry instead, which needs per-range draw control from D10).
+- **As implemented (2026-12-05, `src/client/camera.js`).** A ball of
+  0.25 m radius (it has to cover the corners of the near plane, 0.19 m
+  from the camera at 16:9) is swept from the centre of the capsule's upper
+  half-sphere to the wanted camera position, against the static level
+  only. The camera goes in at once and eases back out with a 0.2 s time
+  constant. Only its position is pulled in; the direction of view stays
+  the one from the wanted position, so the picture does not swing. It is
+  the feature `cameraCollision`. A test runs two clients on the same
+  inputs, one with a camera sweeping between ticks, and their states stay
+  bit-identical. Not done: with the player's back against a wall the
+  camera ends up inside the player's own capsule; the avatar will need to
+  be hidden or faded when the camera is that close.
 
 ### D19. Player controller: Rapier's kinematic character controller `DECIDED`
 
@@ -948,6 +986,18 @@ should not start on an unverified base.
   tessellated flat surface can catch on shared edges. Planar simplification
   reduces the number of edges; Rapier's trimesh flags for fixing internal
   edges address the rest.
+  Measured on 2026-12-05: the risk does not show for the player. A walking
+  capsule hovers 2 cm above the ground (D19), so its sweep never touches
+  an edge of the floor. On a 40 m floor cut into 0.5 m and 0.25 m squares,
+  64 walking directions covered exactly one tick of distance per tick with
+  no sideways drift, and a ramp cut into 0.5 m by 1 m pieces was climbed
+  within 1 mm of the two-triangle ramp. `FIX_INTERNAL_EDGES` exists in
+  Rapier 0.20 and is set, but it only corrects contact manifolds: 12 000
+  ticks of random walking were bit-identical with and without it. One
+  small effect remains: on 0.25 m squares the downward sweep is off by up
+  to 1.4 mm when it lands exactly on an edge, which nudges the player's
+  height once (2 of 3264 ticks). The risk returns with the first dynamic
+  body that rolls or slides on the mesh.
 - **R4. No culling with a single mesh** (D10). Acceptable at this size;
   measured in phase 8.
 - **R5. GPU timings are browser dependent** (D15).
@@ -1066,3 +1116,10 @@ lookups built behind a toggle, D4).
   model (reads limited to the repository, writes to `public/baked/`, no
   child processes or workers). The network cannot be closed with Node 22;
   see the note under A8.
+- 2026-12-05: collision and camera (D9, D18, R3) on
+  `overnight/w2-collision`: the physics world is built from a baked
+  triangle-mesh level on both sides, the welcome message names the level
+  (`level: { name, hash }`), spawn points come from the level, and the
+  camera is kept out of walls. Notes added under D9, D18 and R3. Not in
+  the plan: a `collisionMesh` feature that draws the collision mesh, and
+  the flat floor kept as a loud fallback when no level is baked.

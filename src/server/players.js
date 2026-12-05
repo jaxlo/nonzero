@@ -4,8 +4,19 @@
 // server-assigned id, color and spawn point (the client never chooses these),
 // the WebSocket to reach them, and an input queue (see input-queue.js)
 // feeding the simulation.
+//
+// Where a player spawns: at one of the level's spawn points, picked at
+// random, standing on the ground. Several players may get the same point;
+// they pass through each other, so that harms nothing. A level without spawn
+// points (the flat floor, and the box levels of the tests) keeps the old
+// rule: a random place near the origin, a little above the floor.
+//
+// A player's `spawn` is the position of its character (the centre of the
+// capsule), which is what the reset and fall rules put it back to
+// (shared/rules.js) and what the welcome message carries.
 
 import { createCharacter, removeCharacter } from '../shared/physics.js'
+import { spawnToCharacterPosition } from '../shared/level.js'
 import { PLAYER_COLORS, SPAWN_HEIGHT, SPAWN_SPREAD } from '../shared/constants.js'
 import { createInputQueue } from './input-queue.js'
 
@@ -24,8 +35,9 @@ import { createInputQueue } from './input-queue.js'
  * @param {object} [options]
  * @param {(line: string) => void} [options.log]  defaults to console.log; tests pass a no-op
  * @param {() => number} [options.random]          defaults to Math.random; tests can seed it
+ * @param {{x:number, y:number, z:number}[]} [options.spawns]  the level's spawn points (y is the ground); none by default
  */
-export function createPlayersRegistry(world, { log = console.log, random = Math.random } = {}) {
+export function createPlayersRegistry(world, { log = console.log, random = Math.random, spawns = [] } = {}) {
   const players = new Map() // id -> Player
   let nextPlayerId = 1
   const usedColors = new Set() // so two players present at once never share a color
@@ -38,7 +50,8 @@ export function createPlayersRegistry(world, { log = console.log, random = Math.
     return color
   }
 
-  function randomSpawn() {
+  function pickSpawn() {
+    if (spawns.length > 0) return spawnToCharacterPosition(spawns[Math.floor(random() * spawns.length)])
     return {
       x: (random() - 0.5) * 2 * SPAWN_SPREAD,
       y: SPAWN_HEIGHT,
@@ -51,7 +64,7 @@ export function createPlayersRegistry(world, { log = console.log, random = Math.
     add(ws) {
       const id = String(nextPlayerId++)
       const color = pickColor()
-      const spawn = randomSpawn()
+      const spawn = pickSpawn()
       // Until the player's first inputs arrive (see input-queue.js), game.js
       // does not move the character, so it waits at the spawn point in
       // exactly the state the client will start predicting from.

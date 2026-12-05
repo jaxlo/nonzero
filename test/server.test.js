@@ -50,7 +50,7 @@ async function leave(...joined) {
 const inputMessage = (seq, keys = {}, yaw = 0) =>
   ({ type: 'input', seq, forward: false, backward: false, left: false, right: false, ...keys, yaw })
 
-test('each client is welcomed with a unique id, a unique color, a spawn point, the roster and the start of the day', async () => {
+test('each client is welcomed with a unique id, a unique color, a spawn point, the roster, the start of the day and the level', async () => {
   const a = await join()
   const b = await join()
   try {
@@ -68,6 +68,10 @@ test('each client is welcomed with a unique id, a unique color, a spawn point, t
     assert.equal(a.welcome.dayStart, game.dayStart)
     assert.equal(b.welcome.dayStart, a.welcome.dayStart)
     assert.ok((await a.client.nextOfType('state')).serverTime > a.welcome.dayStart, 'the day started before now')
+    // Which level the server simulates on. This game was created without one,
+    // so it is the flat floor, which has a name and a fixed word for a hash.
+    assert.deepEqual(a.welcome.level, { name: 'flat-floor', hash: 'built-in' })
+    assert.deepEqual(b.welcome.level, a.welcome.level)
     assert.deepEqual(a.welcome.players, [], 'A was first: nobody else present')
     assert.deepEqual(b.welcome.players, [{ playerId: a.welcome.playerId, color: a.welcome.color }], 'B sees A in the roster')
   } finally {

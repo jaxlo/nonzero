@@ -114,8 +114,10 @@ the only module allowed to turn an angle into a direction.
 - Players pass through each other. Nothing can push a player, and nothing
   moves but players; solid crowds or props would need the client to predict
   bodies it does not have today.
-- There is no jump, and the only level in the game is a flat floor; ramps
-  and steps exist in the tests so far.
+- There is no jump. The game plays on a baked triangle-mesh level when one
+  has been baked into `baked/scenes/` (the server and the page load the same
+  collision file, and the page checks that they did); without one, both fall
+  back to a flat floor and the HUD says so.
 - In a tight wedge between the floor and a steep surface above it (under a
   ramp, where its underside meets the floor) the character controller can
   press the capsule a few centimetres into the floor. The player is not

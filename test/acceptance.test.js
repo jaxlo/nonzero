@@ -17,7 +17,9 @@
 //   - R respawns on both sides without a correction, and falling off the
 //     world respawns without a correction;
 //   - none of that depends on the floor being flat: a ramp, a kerb and a fall
-//     from a ramp are predicted exactly as well.
+//     from a ramp are predicted exactly as well;
+//   - nor on the level being made of boxes: the same holds on a triangle-mesh
+//     level with spawn points, which is what a baked level is.
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
@@ -34,6 +36,7 @@ import {
   FIXED_DT, SPAWN_HEIGHT, INTERPOLATION_DELAY, INPUT_QUEUE_MAX, INPUT_BUFFER_TARGET, MOVEMENT_SPEED,
 } from '../src/shared/constants.js'
 import { ramp, box, STANDING, KERB_HEIGHT } from './helpers/level.js'
+import { meshLevelFromBoxes } from './helpers/mesh-level.js'
 
 before(async () => { await initRapier() })
 
@@ -188,13 +191,17 @@ function createSimClient(name, { time, link, serverSocket, scriptFor, level }) {
  * `duration` seconds. `onFrame(client, t)` observes every client frame.
  * Returns the clients, the final server-side player states and backlog stats.
  * `level` is given to the server and to both clients; it defaults to the flat floor.
+ * `spawnDraws` are the random numbers the server draws per player. The default
+ * is for a level without spawn points (color, x, z): A at x = -4, B at x = +4,
+ * both at z = 0.
  */
-async function runSession({ delay = 0, jitter = 0, seed = 1, duration = 10, scriptFor, onFrame, hitches = [], level }) {
+async function runSession({
+  delay = 0, jitter = 0, seed = 1, duration = 10, scriptFor, onFrame, hitches = [], level,
+  spawnDraws = [0.1, 0.0, 0.5, 0.2, 0.999, 0.5],
+}) {
   const time = { t: 0 }
   const rand = seeded(seed)
   const link = createLink({ time, delay, jitter, rand })
-  // Deterministic colors and spawns: A at x = -4, B at x = +4, both at z = 0.
-  const spawnDraws = [0.1, 0.0, 0.5, 0.2, 0.999, 0.5] // per player: color, x, z
   let draw = 0
   const game = await createGame({ now: () => time.t, log: () => {}, random: () => spawnDraws[draw++ % spawnDraws.length], level })
   const wss = Object.assign(new EventEmitter(), { clients: new Set() })
@@ -408,4 +415,52 @@ test('ideal link on a ramp and a kerb: climbing, falling off the ramp, stepping 
   // The scenario only means something if the obstacles were really used.
   assert.ok(highest.A > 2.5, `A never climbed the ramp (highest y = ${highest.A})`)
   assert.ok(Math.abs(highest.B - (KERB_HEIGHT + STANDING)) < 1e-3, `B never stood on the kerb (highest y = ${highest.B})`)
+})
+
+test('ideal link on a triangle-mesh level with spawn points: ramp, kerb, R and a fall off the world never correct the local player', async () => {
+  // The ramp and the kerb of the scenario above, as the triangle mesh a baked
+  // level is (top faces cut into 16 x 16 pieces), with two spawn points on the
+  // ground: A in front of the ramp, B in front of the kerb.
+  const level = meshLevelFromBoxes([
+    ...FLAT_FLOOR.boxes,
+    ramp({ x: -4, z: 4, degrees: 30, length: 8 }),
+    box({ x: 4, top: KERB_HEIGHT, z: 8, halfHeight: KERB_HEIGHT / 2, halfDepth: 4 }),
+  ], { topCells: 16, spawns: [{ x: -4, y: 0, z: 0, yaw: 0 }, { x: 4, y: 0, z: 0, yaw: 0 }] })
+  // The usual scripts, and then B does everything a respawn can go wrong on:
+  // R while standing on the kerb (8 s), then backward off the edge of the
+  // floor (9 s on; over the edge at 11 s, below FALL_RESET_Y two seconds
+  // later), still walking when it reappears, and it stops at 14.5 s.
+  const script = (name, t) => {
+    const keys = scriptFor(name, t)
+    if (name !== 'B') return keys
+    return { ...keys, reset: t >= 8 && t < 8 + FIXED_DT, backward: keys.backward || (t >= 9 && t < 14.5) }
+  }
+  const highest = { A: 0, B: 0 }
+  let lowestB = Infinity
+  const { clients, serverPlayers } = await runSession({
+    scriptFor: script, level, duration: 16,
+    spawnDraws: [0.1, 0.0, 0.5, 0.999], // per player: color, spawn point
+    onFrame: (c, t) => {
+      if (t < 8) highest[c.name] = Math.max(highest[c.name], c.body.translation().y)
+      if (c.name === 'B') lowestB = Math.min(lowestB, c.body.translation().y)
+    },
+  })
+  const [A, B] = clients
+  assert.deepEqual(serverPlayers.get(A.id).spawn, { x: -4, y: STANDING, z: 0 }, 'A spawned standing at the first spawn point')
+  assert.deepEqual(serverPlayers.get(B.id).spawn, { x: 4, y: STANDING, z: 0 }, 'B spawned standing at the second')
+  for (const c of clients) {
+    assert.equal(c.predictor.stats.corrections, 0, `${c.name} was corrected`)
+    assert.equal(c.predictor.stats.largestMismatch, 0, `${c.name} saw a nonzero mismatch`)
+    const server = serverPlayers.get(c.id).position
+    const client = c.body.translation()
+    // Both end standing still, which is a fixed point, so the client being a
+    // few ticks ahead makes no difference: the same bits on both sides.
+    assert.deepEqual({ x: client.x, y: client.y, z: client.z }, { x: server.x, y: server.y, z: server.z }, `client and server agree where ${c.name} ended up`)
+  }
+  // The scenario only means something if all of it really happened.
+  assert.ok(highest.A > 2.5, `A never climbed the ramp (highest y = ${highest.A})`)
+  assert.ok(Math.abs(highest.B - (KERB_HEIGHT + STANDING)) < 1e-3, `B never stood on the kerb (highest y = ${highest.B})`)
+  assert.ok(lowestB < -15, `B never fell off the world (lowest y = ${lowestB})`)
+  const b = B.body.translation()
+  assert.ok(Math.abs(b.y - STANDING) < 1e-3 && b.z < -5 && b.z > -20, `B is back on the floor, walking away from its spawn point (${b.x}, ${b.y}, ${b.z})`)
 })

@@ -14,6 +14,13 @@
 // previous and current physics states (so 30 Hz physics looks smooth at any
 // frame rate), positions the camera, and updates the remote players.
 //
+// The camera wants to be CAMERA_DISTANCE behind the player and CAMERA_HEIGHT
+// above, looking at them. The camera boom (client/camera.js) then pulls it
+// in along the line to the player's head as far as the level requires, so it
+// never ends up inside a wall. Only the position is pulled in: the direction
+// of view stays the one from the wanted place, so the picture does not swing
+// when the camera slides.
+//
 // Reconciliation happens outside this file, when a state message arrives
 // (client/main.js). If it moves the body, applyCorrection() is told by how
 // much: the interpolation's previous position is shifted along so the blend
@@ -47,7 +54,7 @@ const CAMERA_HEIGHT = 3
 
 export function startClientLoop({
   playerBody, playerMesh, camera, renderer, scene,
-  input, network, predictor, remotePlayers, isReady, onFrame,
+  input, network, predictor, remotePlayers, cameraBoom, isReady, onFrame,
   fixedCamera = null, // debug only: { position: [x,y,z], target: [x,y,z] }, see client/debug.js
   gpuTimer = null,    // from client/gpu-timer.js; null where the browser cannot time the GPU
 }) {
@@ -109,6 +116,8 @@ export function startClientLoop({
       camera.position.copy(playerMesh.position).addScaledVector(forward, -CAMERA_DISTANCE)
       camera.position.y += CAMERA_HEIGHT
       camera.lookAt(playerMesh.position)
+      const allowed = cameraBoom.place(playerMesh.position, camera.position, frameDt)
+      camera.position.set(allowed.x, allowed.y, allowed.z)
     }
 
     remotePlayers.update()

@@ -17,7 +17,8 @@
 //          measure round-trip time.
 //
 // Server -> Client
-//   welcome       { type:'welcome', playerId, color, spawn:{x,y,z}, players:[{playerId,color}], dayStart }
+//   welcome       { type:'welcome', playerId, color, spawn:{x,y,z}, players:[{playerId,color}], dayStart,
+//                   level:{name,hash} }
 //                 Sent once, on connect. `players` lists everyone already here,
 //                 so the client can create their meshes before any state arrives.
 //                 `dayStart` is the server time, in seconds on the same clock
@@ -25,6 +26,13 @@
 //                 is never broadcast: every client derives it from this one
 //                 number and its estimate of the server clock, so all of them
 //                 see the same sky (shared/daytime.js).
+//                 `level` says which static geometry the server simulates on:
+//                 its name and the fingerprint of its collision mesh
+//                 (shared/level.js). A client predicts by sweeping its capsule
+//                 through its own copy of the level, so the copy has to be the
+//                 same one; it compares and reports a difference
+//                 (levelMismatch in shared/level.js) instead of being
+//                 corrected on every step without anyone knowing why.
 //   playerJoined  { type:'playerJoined', playerId, color }
 //   playerLeft    { type:'playerLeft', playerId }
 //   state         { type:'state', tick, serverTime, ack,
@@ -53,8 +61,8 @@ export const buildInputMessage = ({ seq, forward, backward, left, right, yaw, re
 
 export const buildPingMessage = (t) => ({ type: MSG.PING, t })
 
-export const buildWelcomeMessage = ({ playerId, color, spawn, players, dayStart }) =>
-  ({ type: MSG.WELCOME, playerId, color, spawn, players, dayStart })
+export const buildWelcomeMessage = ({ playerId, color, spawn, players, dayStart, level }) =>
+  ({ type: MSG.WELCOME, playerId, color, spawn, players, dayStart, level: { name: level.name, hash: level.hash } })
 
 export const buildPlayerJoinedMessage = ({ playerId, color }) =>
   ({ type: MSG.PLAYER_JOINED, playerId, color })

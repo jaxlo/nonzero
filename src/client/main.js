@@ -5,6 +5,10 @@
 //                 corrected against server states by exact replay.
 // Remote players: wireframes interpolated between server snapshots
 //                 (client/remote-players.js).
+// The level:      its collision mesh is fetched before the physics world is
+//                 created (client/load-level.js). The welcome message says
+//                 which level the server runs on; if this page has another
+//                 one, or none, the HUD says so in red.
 //
 // With `?debug` in the URL, the hooks in client/debug.js apply: a fixed
 // camera, scripted input, and window.debugState() for scripts/shot.mjs.
@@ -17,6 +21,7 @@
 // them, one per line, under "Features" below.
 
 import { initClientPhysics } from './physics.js'
+import { fetchLevel } from './load-level.js'
 import { createRenderer, createFloor, registerWireframe } from './renderer.js'
 import { createInput } from './input.js'
 import { startClientLoop } from './loop.js'
@@ -30,11 +35,15 @@ import { createProfiler } from './profiler.js'
 import { registerResolution } from './resolution.js'
 import { registerFakePlayers } from './fake-players.js'
 import { createGpuTimer } from './gpu-timer.js'
+import { createCameraBoom, registerCameraCollision } from './camera.js'
+import { registerCollisionView } from './collision-view.js'
 import { parseDebugParams, createScriptedInput } from './debug.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
-import { setCharacterState } from '../shared/physics.js'
+import { setCharacterState, FLAT_FLOOR } from '../shared/physics.js'
+import { levelMismatch } from '../shared/level.js'
 import { isGrounded } from '../shared/movement.js'
 import { buildPingMessage } from '../shared/protocol.js'
+import { LEVEL_NAME } from '../shared/constants.js'
 import player from './player.js'
 
 // --- Bootstrap ---------------------------------------------------------------
@@ -49,13 +58,20 @@ const hudElement = document.getElementById('hud')
 const hud = createHud(hudElement)
 const features = createFeatures(location.search)
 
-const { world, character } = await initClientPhysics()
+// The static geometry this page predicts on: the baked level, or the flat
+// floor if it could not be fetched. The server names its own in the welcome
+// message, and the two must be the same level.
+const level = await fetchLevel()
+const missingLevel = level === FLAT_FLOOR ? `NO BAKED LEVEL "${LEVEL_NAME}": flat floor` : null
+let levelProblem = missingLevel // a sentence for the HUD while something is wrong with the level
+const { world, character } = await initClientPhysics(level)
 const playerBody = character.body // the loop only reads its position
 assertValidBasis(getBasis(0), 'init yaw=0') // dev-only sanity check of the orientation convention
 scene.add(player)
 
 const clock = createClock()
 const predictor = createPredictor({ world, character })
+const cameraBoom = createCameraBoom(world) // only asks the world questions; see client/camera.js
 const remotePlayers = createRemotePlayers(scene, clock)
 
 let localPlayerId = null
@@ -68,6 +84,14 @@ network.onWelcome((msg) => {
   localPlayerId = msg.playerId
   spawn = msg.spawn
   player.material.color.set(msg.color)
+
+  // Prediction is only exact on the server's own geometry. On any other the
+  // player would be corrected again and again, so say what is wrong instead.
+  const mismatch = levelMismatch(msg.level, level)
+  levelProblem = mismatch ?? missingLevel
+  if (mismatch) {
+    console.error(`[client] ${levelProblem}. Movement will be corrected constantly. Reload the page; if that does not help, the server and the page were not built from the same baked files.`)
+  }
 
   // Start from the server's spawn with no velocity and no stale predictions:
   // the character has been sitting at the origin since page load.
@@ -120,7 +144,7 @@ const pingInterval = setInterval(() => {
 // module needs something else.
 const frameListeners = []
 const context = {
-  features, scene, camera, renderer, clock, remotePlayers,
+  features, scene, camera, renderer, clock, remotePlayers, cameraBoom, level,
   onFrame: (listener) => { frameListeners.push(listener) },
 }
 
@@ -130,6 +154,8 @@ const context = {
 registerResolution(context)
 registerWireframe(context)
 registerFakePlayers(context)
+registerCameraCollision(context)
+registerCollisionView(context)
 
 // Every feature is registered above this line, so that the check for misspelt
 // names in `?set=` sees all of them.
@@ -153,7 +179,7 @@ const profiler = createProfiler({
 
 const loop = startClientLoop({
   playerBody, playerMesh: player, camera, renderer, scene,
-  input, network, predictor, remotePlayers,
+  input, network, predictor, remotePlayers, cameraBoom,
   isReady: () => localPlayerId !== null,
   fixedCamera: debug?.camera,
   gpuTimer,
@@ -167,6 +193,7 @@ const loop = startClientLoop({
       pingMs: clock.rtt() * 1000,
       corrections: predictor.stats.corrections,
       pending: predictor.pending,
+      problem: levelProblem,
     }))
   },
 })
@@ -186,10 +213,13 @@ if (debug) {
       connected: localPlayerId !== null,
       playerId: localPlayerId,
       spawn,
+      level: { name: level.name, hash: level.hash }, // what this page predicts on
+      levelProblem,                                  // null, or what is wrong with it
       position: { x: p.x, y: p.y, z: p.z },
       velocity: { x: v.x, y: v.y, z: v.z },
       grounded: isGrounded(character),
       yaw: input.getYaw(),
+      camera: { x: camera.position.x, y: camera.position.y, z: camera.position.z }, // after camera collision
       scriptDone: script ? script.done() : null,
       remotes: remotePlayers.drawnPositions(),
       corrections: predictor.stats.corrections,

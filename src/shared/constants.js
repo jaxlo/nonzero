@@ -163,8 +163,18 @@ export const CHARACTER_SNAP_TOLERANCE = 0.001
 // a face 84 degrees steep.
 export const CHARACTER_GROUND_MIN_NORMAL_Y = 0.1
 
-// Level geometry. The floor is a box of half-extent FLOOR_SIZE whose top
-// surface is at y = 0 (shared/physics.js lowers it by its half-thickness).
+// --- Level -------------------------------------------------------------------
+// The scene that is the level. The bake writes it to `baked/scenes/` as
+// `<LEVEL_NAME>.col.bin` (the collision mesh both sides walk on),
+// `<LEVEL_NAME>.json` (spawn points) and `<LEVEL_NAME>.mesh.bin` (what is
+// drawn). The server reads the first two from disk (server/load-level.js) and
+// the page fetches them (client/load-level.js).
+export const LEVEL_NAME = 'testyard'
+
+// The flat floor: what both sides fall back to when the baked level cannot be
+// loaded, and what most tests run on. It is a box of half-extent FLOOR_SIZE
+// whose top surface is at y = 0 (shared/physics.js lowers it by its
+// half-thickness).
 export const FLOOR_SIZE = 20
 export const FLOOR_THICKNESS = 0.1
 

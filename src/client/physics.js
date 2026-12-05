@@ -9,11 +9,12 @@ import { initRapier, createPhysicsWorld, createCharacter } from '../shared/physi
 import { SPAWN_HEIGHT } from '../shared/constants.js'
 
 /**
+ * @param {import('../shared/physics.js').Level} level  the static geometry; must be the server's
  * @returns {Promise<{ world: import('@dimforge/rapier3d-compat').World, character: import('../shared/physics.js').Character }>}
  */
-export async function initClientPhysics() {
+export async function initClientPhysics(level) {
   await initRapier()
-  const world = createPhysicsWorld()
+  const world = createPhysicsWorld(level)
   // Placed at the origin until the welcome message tells us our real spawn.
   const character = createCharacter(world, 0, SPAWN_HEIGHT, 0)
   return { world, character }
