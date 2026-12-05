@@ -6,7 +6,7 @@
 
 import { initClientPhysics } from './physics.js'
 import { createRenderer, createFloor, createFpsCounter, updateFpsCounter } from './renderer.js'
-import { setupPointerLock } from './input.js'
+import { createInput } from './input.js'
 import { startClientLoop } from './loop.js'
 import { createNetwork } from './network.js'
 import { createClock } from './clock.js'
@@ -22,7 +22,7 @@ import player from './player.js'
 const canvas = document.querySelector('canvas.webgl')
 const { scene, camera, renderer } = createRenderer(canvas)
 createFloor(scene)
-setupPointerLock(canvas)
+const input = createInput({ canvas })
 
 const { world, playerBody } = await initClientPhysics()
 assertValidBasis(getBasis(0), 'init yaw=0')
@@ -79,7 +79,7 @@ console.log(`[client] Starting fixed-timestep loop at ${TICK_RATE_HZ}Hz`)
 
 startClientLoop({
   world, playerBody, playerMesh: player, camera, renderer, scene,
-  network, reconciler, remotePlayers,
+  input, network, reconciler, remotePlayers,
   getPlayerId: () => localPlayerId,
   onFrame: () => updateFpsCounter(fpsCounter, 1 + remotePlayers.count()),
 })

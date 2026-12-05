@@ -6,7 +6,6 @@
 // interpolate remote players.
 
 import { FixedTimestepAccumulator } from '../shared/timestep.js'
-import { sampleInput, getYaw, getPitch, commitSentYaw } from './input.js'
 import { applyMovementInput } from '../shared/movement.js'
 import { orientationFromYawPitch, getCameraBasisFromYaw } from '../shared/orientation.js'
 import { buildInputMessage } from '../shared/protocol.js'
@@ -19,7 +18,7 @@ const MAX_STEPS_PER_FRAME = 5
 
 export function startClientLoop({
   world, playerBody, playerMesh, camera, renderer, scene,
-  network, reconciler, remotePlayers, getPlayerId, onTick, onFrame,
+  input, network, reconciler, remotePlayers, getPlayerId, onTick, onFrame,
 }) {
   const acc = new FixedTimestepAccumulator()
 
@@ -40,16 +39,16 @@ export function startClientLoop({
 
       // Commit the live yaw as the held prediction yaw BEFORE sampling, so
       // the entire send interval predicts with one consistent yaw.
-      if (isSendTick) commitSentYaw()
+      if (isSendTick) input.commitSentYaw()
 
-      const input = sampleInput(tick)
-      applyMovementInput(playerBody, input)
+      const snapshot = input.sample(tick)
+      applyMovementInput(playerBody, snapshot)
       world.step()
-      reconciler.record(tick, input, playerBody)
+      reconciler.record(tick, snapshot, playerBody)
 
       if (isSendTick) {
         const id = getPlayerId()
-        if (id) network.send(buildInputMessage({ playerId: id, tick, ...input }))
+        if (id) network.send(buildInputMessage({ playerId: id, tick, ...snapshot }))
       }
 
       acc.consume()
@@ -75,11 +74,11 @@ export function startClientLoop({
     }
 
     // Mesh + camera use the LIVE yaw/pitch for smooth mouse rotation.
-    const yaw = getYaw()
+    const yaw = input.getYaw()
     playerMesh.position.set(pos.x, pos.y, pos.z)
     playerMesh.quaternion.copy(orientationFromYawPitch(yaw, 0))
 
-    const pitch = getPitch()
+    const pitch = input.getPitch()
     const { forward } = getCameraBasisFromYaw(yaw, pitch)
     camera.position.copy(playerMesh.position).addScaledVector(forward, -8)
     camera.position.y += 3
