@@ -13,14 +13,14 @@
 //     pale cap at the top: three horizontal bands that make a 28 m wall read
 //     as a building rather than a block;
 //   - mid detail: the roller door (4 m by 3.5 m, its drum housing under the
-//     ledge, hazard-striped jambs, raised 0.75 m over a dark gap), a row of
+//     ledge, hazard-striped jambs, raised 0.75 m over a lit gap), a row of
 //     clerestory windows in the cladding with a gap in the middle for the
 //     fragment's sign, a red side door, an electrical cabinet;
-//   - small detail: the door's slats, sodium lamps either side of it,
-//     downpipes, a drip line under the ledge, vines hanging off the cap,
-//     and conduits that run from the cabinet along the wall and drop to the
-//     charging posts (`drops`, local x of each post; the fragment's posts
-//     stand there).
+//   - small detail: the door's slats, the warm light under it, sodium lamps
+//     either side of it, downpipes, a drip line under the ledge, vines
+//     hanging off the cap, and conduits that run from the cabinet along the
+//     wall and drop to the charging posts (`drops`, local x of each post; the
+//     fragment's posts stand there).
 //
 // How it is built: one solid block on a 0.25 m grid with the openings cut
 // out of it, as docs/authoring.md section 4 recommends for architecture.
@@ -112,11 +112,12 @@ export default {
 
     // --- What fills the openings -------------------------------------------
     // The roller door: a slatted panel in the opening, raised over a dark gap,
-    // and its drum housing above it, under the ledge. The gap is 'void',
-    // listed before the core so it wins their shared face.
+    // and its drum housing above it, under the ledge. The gap shows the lit
+    // inside of the shed (warm light under the door, day and night), listed
+    // before the core so it wins their shared face.
     const doorZ = CORE // doors are 0.5 m thick, half inside the core: their faces 0.25 m in front of it
     const doorPanel = translate([0, (DOOR.raised + DOOR.height) / 2, doorZ], box([DOOR.width, DOOR.height - DOOR.raised, 0.5], door))
-    const gap = translate([0, (DOOR.raised - FOUNDATION) / 2, CORE - 0.25], box([DOOR.width, DOOR.raised + FOUNDATION, 0.5], 'void'))
+    const gap = translate([0, (DOOR.raised - FOUNDATION) / 2, CORE - 0.25], box([DOOR.width, DOOR.raised + FOUNDATION, 0.5], 'window.warm'))
     const drum = translate([0, (DOOR.height + LEDGE.bottom) / 2, HD - 0.125], box([DOOR.width + 1, LEDGE.bottom - DOOR.height, 0.75], 'metal.dark'))
     // Hazard-striped jambs either side of the door, standing out to the
     // footprint; the black stripes are thin panels on their faces.
