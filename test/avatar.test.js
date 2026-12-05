@@ -44,6 +44,25 @@ test('the figure stays inside its triangle budget and every bone has a part', ()
   assert.deepEqual(AVATAR.warnings, [], 'no part is too thin for the grid')
 })
 
+test('every triangle of the figure lies on the part of the bone it is given to', () => {
+  // The two-box figure further down checks the bookkeeping where the parts
+  // are listed in bone order. The shipped PARTS are not (the arms are listed
+  // side by side, the rig goes down one arm and then the other), so a bone
+  // index taken from the order of the parts would hand a forearm to the
+  // other shoulder. The mesher puts every corner within a cell of the
+  // surface it meshed, and a part given to the wrong bone is decimetres away
+  // from that bone's own part.
+  const { mesh, bones } = AVATAR
+  for (let t = 0; t < bones.length; t++) {
+    const name = RIG.names[bones[t]]
+    for (let corner = 0; corner < 3; corner++) {
+      const point = mesh.positions.subarray(t * 9 + corner * 3, t * 9 + corner * 3 + 3)
+      const distance = Math.abs(distanceAt(PARTS[name], ...point))
+      assert.ok(distance < CELL_SIZE, `triangle ${t} of ${name} has a corner ${distance.toFixed(3)} m from that part`)
+    }
+  }
+})
+
 test('the figure is made of closed, outward-facing pieces', () => {
   const report = analyseMesh(AVATAR.mesh)
   assert.equal(report.closed, true)
