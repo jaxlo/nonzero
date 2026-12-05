@@ -1,12 +1,20 @@
-// Tests for the character rig maths (src/bake/rig.js, src/bake/quat.js), on
-// tiny hand-made rigs whose answers can be worked out on paper. The pose
-// texture is read exactly the way the header of rig.js tells a shader author
-// to read it.
+// Tests for the character rig (src/bake/rig.js, src/bake/quat.js) and the
+// avatar built on it (assets/avatar/skeleton.js, animations.js).
+//
+// The first half checks the maths on tiny hand-made rigs whose answers can be
+// worked out on paper. The second half checks the shipped avatar through the
+// baked pose texture only, reading it exactly the way the header of rig.js
+// tells a shader author to: if these pass, a vertex shader that follows that
+// header draws limbs that keep their length, feet that stay on the floor and
+// a run that is the same on both sides.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Quaternion, Vector3 } from 'three'
 import { quatFromAxisAngle, quatIdentity, quatMultiply, quatNormalize, quatRotate } from '../src/bake/quat.js'
 import { applyBone, createRig, sampleAnimations, solvePose } from '../src/bake/rig.js'
+import { JOINTS, RIG, SOLES } from '../assets/avatar/skeleton.js'
+import { CLIPS, FRAMES_PER_CLIP } from '../assets/avatar/animations.js'
+import { MOVEMENT_SPEED } from '../src/shared/constants.js'
 
 const QUARTER = Math.PI / 2
 
@@ -28,6 +36,16 @@ function readBone(texture, row, bone) {
     t: Array.from(texture.data.subarray(at + 4, at + 7)),
     spare: texture.data[at + 7],
   }
+}
+
+/** Largest difference between any two matching floats of two rows. */
+function rowDistance(texture, rowA, rowB) {
+  const floatsPerRow = texture.layout.width * 4
+  let largest = 0
+  for (let i = 0; i < floatsPerRow; i++) {
+    largest = Math.max(largest, Math.abs(texture.data[rowA * floatsPerRow + i] - texture.data[rowB * floatsPerRow + i]))
+  }
+  return largest
 }
 
 // ------------------------------------------------------------ quaternions --
@@ -195,4 +213,188 @@ test('sampleAnimations refuses a pose that is not finite, and a bad frame count'
   assert.throws(() => sampleAnimations(ARM, [adrift], 4), /clip "adrift"/)
   assert.throws(() => sampleAnimations(ARM, [], 0), /framesPerClip/)
   assert.throws(() => sampleAnimations(ARM, [], 2.5), /framesPerClip/)
+})
+
+// -------------------------------------------------------------- the avatar --
+
+const AVATAR = sampleAnimations(RIG, CLIPS, FRAMES_PER_CLIP)
+const clipNamed = (name) => AVATAR.clips.find((clip) => clip.name === name)
+
+/** Where a bind-pose point of a bone is in a given row of the avatar's texture. */
+function posed(row, bone, point) {
+  const { q, t } = readBone(AVATAR, row, bone)
+  return applyBone(q, t, point)
+}
+
+/** Lowest sole corner in a row. */
+function lowestSole(row) {
+  return Math.min(...SOLES.map(({ bone, point }) => posed(row, RIG.index.get(bone), point)[1]))
+}
+
+/** The bone on the other side of the body: thighL <-> thighR; middle bones map to themselves. */
+function mirrorBone(bone) {
+  const name = RIG.names[bone]
+  const other = name.endsWith('L') ? `${name.slice(0, -1)}R` : name.endsWith('R') ? `${name.slice(0, -1)}L` : name
+  return RIG.index.get(other)
+}
+
+test('the avatar skeleton is a humanoid that fits the player capsule and faces +Z', () => {
+  assert.ok(JOINTS.length >= 11 && JOINTS.length <= 15, `${JOINTS.length} bones`)
+  // Capsule: 2 m tall, 0.5 m radius, standing on y = 0.
+  for (let i = 0; i < RIG.names.length; i++) {
+    const [x, y, z] = RIG.bindPositions[i]
+    assert.ok(y >= 0 && y <= 2, `${RIG.names[i]} height ${y}`)
+    assert.ok(Math.hypot(x, z) <= 0.5, `${RIG.names[i]} is inside the capsule radius`)
+  }
+  // Left is +X (right is -X at yaw 0), and each left joint has a right twin.
+  for (let i = 0; i < RIG.names.length; i++) {
+    const [x, y, z] = RIG.bindPositions[i]
+    const twin = mirrorBone(i)
+    assert.notEqual(twin, undefined, `${RIG.names[i]} has a twin`)
+    assertClose(RIG.bindPositions[twin], [-x, y, z], 1e-12, `${RIG.names[i]} mirrors its twin`)
+    if (RIG.names[i].endsWith('L')) assert.ok(x > 0, `${RIG.names[i]} is on +X`)
+    if (twin === i) assert.equal(x, 0, `${RIG.names[i]} is on the centre line`)
+  }
+  // The soles are on the ground in the bind pose and the toes point to +Z.
+  for (const { bone, point } of SOLES) {
+    assert.ok(RIG.index.has(bone), bone)
+    assert.equal(point[1], 0)
+  }
+  assert.ok(SOLES[1].point[2] > SOLES[0].point[2], 'toe is in front of the heel')
+})
+
+test('the avatar bind pose gives every bone the identity transform', () => {
+  assertBindPoseIsIdentity(RIG)
+})
+
+test('the avatar texture holds idle, run and fall, all looping', () => {
+  assert.deepEqual(AVATAR.clips.map((clip) => clip.name), ['idle', 'run', 'fall'])
+  assert.equal(AVATAR.bones, RIG.names.length)
+  assert.equal(AVATAR.frames, 3 * FRAMES_PER_CLIP)
+  AVATAR.clips.forEach((clip, i) => {
+    assert.equal(clip.firstFrame, i * FRAMES_PER_CLIP)
+    assert.equal(clip.frameCount, FRAMES_PER_CLIP)
+    assert.equal(clip.loop, true)
+    assert.ok(clip.duration > 0)
+  })
+})
+
+test('the run covers a believable stride at the movement speed', () => {
+  // 10 m/s for one cycle: between 4 and 6 m, that is two steps of 2 to 3 m.
+  const stride = MOVEMENT_SPEED * clipNamed('run').duration
+  assert.ok(stride >= 4 && stride <= 6, `stride ${stride} m`)
+})
+
+test('every stored quaternion is unit length with w >= 0, and the spare float is 0', () => {
+  for (let row = 0; row < AVATAR.frames; row++) {
+    for (let bone = 0; bone < AVATAR.bones; bone++) {
+      const { q, spare } = readBone(AVATAR, row, bone)
+      assert.ok(Math.abs(Math.hypot(...q) - 1) < 1e-6, `row ${row} bone ${bone}: |q| = ${Math.hypot(...q)}`)
+      assert.ok(q[3] >= 0, `row ${row} bone ${bone}: w = ${q[3]}`)
+      assert.equal(spare, 0)
+    }
+  }
+})
+
+test('bone lengths are preserved in every sampled frame', () => {
+  for (let row = 0; row < AVATAR.frames; row++) {
+    for (let bone = 0; bone < AVATAR.bones; bone++) {
+      const parent = RIG.parents[bone]
+      if (parent < 0) continue
+      // Each joint, moved by its OWN bone's transform, must still be one
+      // bone length from its parent joint moved by the parent's transform.
+      const a = posed(row, bone, RIG.bindPositions[bone])
+      const b = posed(row, parent, RIG.bindPositions[parent])
+      const length = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+      const bindLength = Math.hypot(...RIG.offsets[bone])
+      assert.ok(Math.abs(length - bindLength) < 1e-5, `row ${row} ${RIG.names[bone]}: ${length} m, bind ${bindLength} m`)
+      // And the joint is one point, not two: the parent's transform puts
+      // the child's joint in the same place, so parts stay attached.
+      assertClose(posed(row, parent, RIG.bindPositions[bone]), a, 1e-5, `row ${row} ${RIG.names[bone]} joint`)
+    }
+  }
+})
+
+test('looping clips are continuous at the wrap', () => {
+  for (const clip of AVATAR.clips) {
+    const last = clip.firstFrame + clip.frameCount - 1
+    // The step from the last row back to the first must be an ordinary
+    // step: no larger than the largest step inside the clip (plus a little
+    // for a curve that happens to be steepest at the wrap).
+    let largestInside = 0
+    for (let row = clip.firstFrame; row < last; row++) {
+      largestInside = Math.max(largestInside, rowDistance(AVATAR, row, row + 1))
+    }
+    const wrap = rowDistance(AVATAR, last, clip.firstFrame)
+    assert.ok(largestInside > 0, `${clip.name} moves`)
+    assert.ok(wrap <= largestInside * 1.25, `${clip.name}: wrap step ${wrap}, largest step inside ${largestInside}`)
+  }
+  // And the pose functions themselves return to their start.
+  for (const clip of CLIPS) {
+    const start = solvePose(RIG, clip.pose(0))
+    const end = solvePose(RIG, clip.pose(1))
+    for (let bone = 0; bone < RIG.names.length; bone++) {
+      assertClose(end.q[bone], start.q[bone], 1e-9, `${clip.name} q of ${RIG.names[bone]}`)
+      assertClose(end.t[bone], start.t[bone], 1e-9, `${clip.name} t of ${RIG.names[bone]}`)
+    }
+  }
+})
+
+test('the feet stay on or above the ground in idle and run, and do reach it', () => {
+  for (const name of ['idle', 'run']) {
+    const clip = clipNamed(name)
+    let lowest = Infinity
+    for (let frame = 0; frame < clip.frameCount; frame++) {
+      const y = lowestSole(clip.firstFrame + frame)
+      // 1 mm of tolerance covers float32 storage; a real error is centimetres.
+      assert.ok(y >= -0.001, `${name} frame ${frame}: a sole is at y = ${y}`)
+      lowest = Math.min(lowest, y)
+    }
+    // Not floating either: at some moment a foot is within 5 mm of the floor.
+    assert.ok(lowest <= 0.005, `${name}: the feet never come lower than ${lowest}`)
+  }
+})
+
+test('in the idle both feet are planted for the whole clip', () => {
+  const clip = clipNamed('idle')
+  for (let frame = 0; frame < clip.frameCount; frame++) {
+    for (const { bone, point } of SOLES) {
+      assertClose(posed(clip.firstFrame + frame, RIG.index.get(bone), point), point, 1e-6, `idle frame ${frame} ${bone}`)
+    }
+  }
+})
+
+test('in the run the feet take turns: while one touches down the other is well off the ground', () => {
+  const clip = clipNamed('run')
+  // The height of the point under each ankle, per frame.
+  const height = (frame, bone) => {
+    const i = RIG.index.get(bone)
+    return posed(clip.firstFrame + frame, i, [RIG.bindPositions[i][0], 0, 0])[1]
+  }
+  const frames = Array.from({ length: clip.frameCount }, (_, frame) => frame)
+  const leftDown = frames.reduce((best, frame) => (height(frame, 'footL') < height(best, 'footL') ? frame : best))
+  assert.ok(height(leftDown, 'footL') < 0.05, `left foot comes down to ${height(leftDown, 'footL')} m`)
+  assert.ok(height(leftDown, 'footR') > 0.2, `right foot is at ${height(leftDown, 'footR')} m meanwhile`)
+})
+
+test('in the run, left and right are mirror images half a cycle apart', () => {
+  const clip = clipNamed('run')
+  assert.equal(clip.frameCount % 2, 0, 'an even frame count, so half a cycle is a whole number of rows')
+  for (let frame = 0; frame < clip.frameCount; frame++) {
+    const half = (frame + clip.frameCount / 2) % clip.frameCount
+    for (let bone = 0; bone < AVATAR.bones; bone++) {
+      const here = readBone(AVATAR, clip.firstFrame + frame, bone)
+      const there = readBone(AVATAR, clip.firstFrame + half, mirrorBone(bone))
+      // Reflecting in the plane x = 0 negates x of a position and the y and
+      // z components of a rotation quaternion.
+      assertClose(there.q, [here.q[0], -here.q[1], -here.q[2], here.q[3]], 1e-5, `frame ${frame} q of ${RIG.names[bone]}`)
+      assertClose(there.t, [-here.t[0], here.t[1], here.t[2]], 1e-5, `frame ${frame} t of ${RIG.names[bone]}`)
+    }
+  }
+})
+
+test('sampling is deterministic', () => {
+  const again = sampleAnimations(RIG, CLIPS, FRAMES_PER_CLIP)
+  assert.deepEqual(again.clips, AVATAR.clips)
+  assert.ok(Buffer.from(again.data.buffer).equals(Buffer.from(AVATAR.data.buffer)), 'the two textures are byte-identical')
 })
