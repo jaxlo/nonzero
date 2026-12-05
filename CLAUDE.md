@@ -30,6 +30,87 @@ Container: `podman build -t nonzero-prod .` then `podman run --rm -p 8080:8080 l
 
 Production knobs: `PORT`, and `NONZERO_DIST_DIR` to serve built files from another directory (the prod test uses it).
 
+## Looking at the game
+
+An agent cannot open a browser window, but it can take a picture of one. `scripts/shot.mjs` loads a URL in headless Firefox and writes a PNG of the whole page (the WebGL canvas and the DOM on top of it) plus a JSON report next to it. Use it after any change that is judged by eye, and open the PNG with the Read tool; a file having been written proves nothing.
+
+Run this as **one** shell command (shell variables do not survive between tool calls), from the repository root:
+
+```bash
+OUT=$(mktemp -d)                 # pictures and logs go here, never into the repository
+npm run build
+PORT=9100 node src/prod.js > "$OUT/server.log" 2>&1 &
+SERVER=$!                        # the PID of OUR server
+sleep 1
+node scripts/shot.mjs --url 'http://127.0.0.1:9100/?debug' --out "$OUT/shot.png" --wait 3000
+kill "$SERVER"                   # stop it by PID; never pkill or killall
+echo "$OUT"
+```
+
+Then read `$OUT/shot.png` and `$OUT/shot.json`. Replace 9100 with a port from the range you were given; never use 8080, 8787 or 5173 (`npm run dev` is tied to the last two, so use the build plus `src/prod.js` as above). A screenshot takes about 1.5 s on top of `--wait`.
+
+`node scripts/shot.mjs --url <url> --out <file.png> [--wait <ms>] [--size <W>x<H>]`
+
+- `--wait` (default 3000) is how long the page runs after its load event before the picture is taken. `--size` (default 1280x720) is the viewport.
+- The script starts its own Firefox with `--no-remote` and a throwaway profile, and stops only that process. It gives up after 30 s on any single step. Do not kill it with SIGKILL, or its Firefox is orphaned; SIGTERM and Ctrl+C clean up.
+- It works on any URL, also pages that are not the game (`file:///...` included).
+- `FIREFOX=/path/to/firefox` overrides the binary. `npm test` never starts Firefox.
+
+The report (`<file>.json`):
+
+| Field | Meaning |
+|---|---|
+| `errors` | `console.error` calls and uncaught exceptions. A shader that fails to compile lands here with its GLSL log, as does a bad `cam`/`script` parameter. **Must be empty.** The script also prints them. |
+| `console` | every other console line, prefixed with its level |
+| `state` | the result of `window.debugState()`, or `null` if the page does not define it (the game defines it only with `?debug`) |
+| `tookMs`, `url`, `width`, `height`, `waitMs` | what was run |
+
+### Debug URL parameters
+
+Defined in `src/client/debug.js`. All of them are ignored unless the URL contains `debug`.
+
+| Parameter | Effect |
+|---|---|
+| `debug` | defines `window.debugState()` (built at the bottom of `src/client/main.js`) |
+| `cam=x,y,z,tx,ty,tz` | fixes the camera at `(x,y,z)` looking at `(tx,ty,tz)` instead of following the player |
+| `script=w:2,wq:3,-:1,r:0.5` | replaces keyboard and mouse with scripted input for the local player |
+
+A script is a comma-separated list of `<letters>:<seconds>` steps, played in order from the moment the server's welcome arrives; afterwards the player stands still. Letters: `w a s d` are the movement keys, `q` / `e` turn left / right at 90 degrees per second (they stand in for the mouse), `r` presses R once at the start of the step, `-` holds nothing. Steps are counted in ticks, so a script always produces the same inputs.
+
+`state` holds: `connected`, `playerId`, `spawn`, `position`, `velocity`, `yaw`, `scriptDone`, `remotes` (id to drawn position of every other player), `corrections`, `largestMismatch`, `pending`, `hud` (the HUD text), `drawCalls`, `triangles`, `gpu`. When a new feature has something worth checking, add a field there; keep the hooks themselves few.
+
+Geometry to aim the camera with: +Y is up, yaw 0 faces +Z, the floor spans -20 to 20 on x and z with its top at y = 0, a standing player's centre is at y = 1, and players spawn at random within 4 units of the origin.
+
+```bash
+# Overview of the whole floor from above and behind (-Z side)
+node scripts/shot.mjs --url 'http://127.0.0.1:9100/?debug&cam=0,25,-25,0,0,0' --out "$OUT/overview.png"
+
+# Walk forward half a second, then a full circle to the left; look once the script is done
+node scripts/shot.mjs --url 'http://127.0.0.1:9100/?debug&script=w:0.5,wq:4' --out "$OUT/walk.png" --wait 6000
+
+# Walk off the +Z edge, fall, and respawn (side view of the edge)
+node scripts/shot.mjs --url 'http://127.0.0.1:9100/?debug&cam=40,4,24,0,-8,24&script=w:3.5' --out "$OUT/fall.png" --wait 8000
+
+# Two players: start the one being watched first, in the background, with the LONGER wait
+# (a client is gone as soon as its own picture is taken), then photograph it from the other.
+node scripts/shot.mjs --url 'http://127.0.0.1:9100/?debug&script=-:2,w:0.5,wq:4' --out "$OUT/walker.png" --wait 12000 &
+WALKER=$!
+node scripts/shot.mjs --url 'http://127.0.0.1:9100/?debug&cam=0,25,-25,0,0,0' --out "$OUT/watcher.png" --wait 5000
+wait "$WALKER"                   # not a bare `wait`: that would also wait for the server
+```
+
+What a healthy run looks like: `errors` is empty, `state.connected` is true, and for a single client `state.corrections` and `state.largestMismatch` are exactly 0 whatever the script does (walking, turning, R, falling off).
+
+Things that look like bugs and are not:
+
+- Players still collide with each other, and the client does not predict that, so two scripted players whose paths cross get corrections. Check `corrections` with one moving player, or keep paths apart.
+- Four Firefoxes at once load this machine enough to add real jitter. Two at a time is fine.
+- `[client] Pointer lock failed` appears in `errors` only if something clicks the canvas: a headless window has no focus, so pointer lock, mouse look and Esc cannot be exercised here. Scripted input bypasses `client/input.js` entirely; the real key handlers are covered by `test/client-input.test.js`.
+
+Facts about headless Firefox 161 on the development machine: WebGL2 runs on the real GPU (`state.gpu` reads "Intel(R) HD Graphics, or similar"; "llvmpipe" there would mean software rendering) while the page is composited in software; `requestAnimationFrame` is capped at 60 Hz, so the HUD's FPS cannot show headroom above that; `EXT_disjoint_timer_query_webgl2` is not available.
+
+Checked this way on 2026-12-05 (replacing manual checks 1, 2 and part of 3 and 5 in handoff.md section 7): the scene renders, two clients connect and each draws the other at the other's exact position, corrections stay 0 while walking and turning, R and falling off the floor both return the player to its spawn without a correction, a window blur stops a held key, and Ctrl+R is left to the browser. Still unchecked: pointer lock and mouse look, Esc while moving, behaviour under network throttling, and the container image.
+
 ## Architecture
 
 ### Layers under `src/`
@@ -37,7 +118,8 @@ Production knobs: `PORT`, and `NONZERO_DIST_DIR` to serve built files from anoth
 - `shared/` is imported by both sides and is the point of the design: anything that affects a body's motion lives here so client prediction and server authority run the same code. `constants.js` (every shared tunable, with reasoning; the render-only tunables for correction smoothing and the clock estimate sit at the top of `client/smoothing.js` and `client/clock.js`), `physics.js` (world factory), `orientation.js`, `movement.js`, `rules.js` (the per-tick sequence), `input.js`, `protocol.js`, `timestep.js`.
 - `server/`: `game.js` is the transport-free simulation (`createGame()` with a plain `tick()`), `loop.js` the stoppable timer, `network.js` wires any `ws.WebSocketServer` to the game, `input-queue.js` the per-player input policy, `players.js` the registry. `index.js` is the dev entry (standalone WebSocket server on `WS_PORT`).
 - `src/prod.js` is the production entry: one HTTP server for `dist/` plus WebSocket upgrades on `WS_PATH`, reusing the same three server modules. Only static serving and shutdown live here.
-- `client/`: `main.js` wires everything; `loop.js` runs fixed ticks inside requestAnimationFrame; `prediction.js`, `smoothing.js`, `clock.js`, `remote-players.js`, `input.js`, `network.js`, `renderer.js`, `hud.js`, `physics.js`, `player.js`.
+- `client/`: `main.js` wires everything; `loop.js` runs fixed ticks inside requestAnimationFrame; `prediction.js`, `smoothing.js`, `clock.js`, `remote-players.js`, `input.js`, `network.js`, `renderer.js`, `hud.js`, `physics.js`, `player.js`; `debug.js` holds the `?debug` hooks (fixed camera, scripted input), see "Looking at the game".
+- `scripts/shot.mjs` (outside `src/`) is the headless-Firefox screenshot tool.
 
 ### The per-tick contract (why prediction is exact)
 
@@ -66,7 +148,7 @@ Defined once in `shared/protocol.js` (JSON). `parseClientMessage()` is the only 
 
 All under `test/`, run by `npm test`:
 
-- Unit tests against real Rapier worlds: `orientation`, `movement`, `rules`, `physics`, `input-queue`, `prediction`, `smoothing`, `clock`, `protocol`, `client-input` (EventTarget fakes), `client-network`.
+- Unit tests against real Rapier worlds: `orientation`, `movement`, `rules`, `physics`, `input-queue`, `prediction`, `smoothing`, `clock`, `protocol`, `client-input` (EventTarget fakes), `client-network`, `debug` (URL parsing and scripted input), `shot` (the screenshot tool's command line only; no browser).
 - `server.test.js` starts the real server in-process on a free port and talks to it with `ws` clients (`test/helpers/ws-client.js` has promise helpers). `prod.test.js` runs `src/prod.js` as a child process with `PORT=0` and a temporary dist directory.
 - `acceptance.test.js` is the whole-system simulation in **virtual time**: real server and client stacks over a simulated link with seeded jitter and hitches. It encodes what "no jitter" means (zero corrections on an ideal link, one-tick corrections at most under jitter, no frozen or jumping remotes, bounded backlogs, respawns without corrections). Add a scenario there when changing netcode behaviour; its client reproduces `client/loop.js` logic, so keep the two in step.
 
