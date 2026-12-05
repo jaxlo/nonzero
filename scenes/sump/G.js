@@ -90,8 +90,9 @@ export default {
     // greenhouse at the end, the tower closing the left.
     { name: 'garden-walk-east', position: [-22, 13, 35], target: [-42, 10, 38] },
     // From the greenhouse door, back west and out over the plaza: the walk,
-    // the south terrace, and the court and the Root beyond.
-    { name: 'garden-view-west', position: [-45, 14, 33.5], target: [-10, 4, 15] },
+    // the south terrace, and the court and the Root beyond. Low and south of
+    // the canopy, so its corner post does not fill the right third.
+    { name: 'garden-view-west', position: [-46.5, 12.5, 32.75], target: [-12, 3, 18] },
     // From the plaza: the podium's face with green spilling over its edge,
     // the canopy above.
     { name: 'garden-from-plaza', position: [-30, 3, 14], target: [-36, 10.5, 31] },
