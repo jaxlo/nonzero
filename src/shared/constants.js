@@ -1,47 +1,62 @@
-// Shared constants - both client and server read from this file
-// Server is the authority for game rules
+// Shared constants. Both the client and the server import this file, so every
+// number that affects simulation or networking lives here exactly once.
+//
+// The server is the authority for game rules; the client runs the same code
+// only to predict what the server will decide.
 
-// --- Simulation timing ---
-// Fixed timestep for physics on both client and server.
-// Per netcode.md §1: "Never call world.step() with a variable dt".
-// 30Hz = 33.33ms per tick. Client prediction MUST step at this same dt as
-// the server so a future replay-based reconciliation would reproduce server
-// results; both sides read this single shared value so the rate can be
-// changed (e.g. to 60Hz) in one place.
+// --- Simulation timing -------------------------------------------------------
+// The physics world is stepped at a FIXED rate on both sides. Rapier, like
+// every physics engine, gives different results for different step sizes, so
+// the client can only reproduce the server's result if both step with the
+// same dt. 30 Hz is a common choice for this kind of game: cheap enough for a
+// busy server, fine enough that movement feels immediate.
 export const TICK_RATE_HZ = 30
-export const FIXED_DT = 1 / TICK_RATE_HZ // ~0.0333 seconds
+export const FIXED_DT = 1 / TICK_RATE_HZ // ~0.0333 s
 
-// --- Network rates ---
-// The server simulates every tick but only BROADCASTS state at a lower rate
-// to save bandwidth; the client SENDS input at the same lower rate. Both are
-// expressed as "every N physics ticks" so they stay locked to FIXED_DT if it
-// ever changes.
+// --- Network rates -----------------------------------------------------------
+// The server simulates every tick but broadcasts state less often to save
+// bandwidth; remote players are interpolated between broadcasts. Expressed as
+// "every N ticks" so it stays locked to FIXED_DT if the tick rate changes.
 export const BROADCAST_RATE_HZ = 10
 export const BROADCAST_EVERY_TICKS = Math.round(TICK_RATE_HZ / BROADCAST_RATE_HZ) // 3
-export const INPUT_SEND_RATE_HZ = 10
-export const INPUT_SEND_EVERY_TICKS = Math.round(TICK_RATE_HZ / INPUT_SEND_RATE_HZ) // 3
 
-// Remote players are rendered this far in the past (seconds) so there is
-// always a bracketing pair of received snapshots to interpolate between,
-// trading a small fixed latency for smooth motion despite network jitter.
-// At 10Hz broadcasts (100ms apart) 150ms keeps ~1.5 snapshots of cushion.
+// Clients send one input message per tick (30/s at ~120 bytes each). Sending
+// every tick, rather than every few ticks, is what lets the server apply each
+// input exactly once and acknowledge it by sequence number; see
+// server/input-queue.js and client/prediction.js for why that matters.
+
+// Remote players are rendered this far in the past (seconds) so that there is
+// always a pair of received snapshots to interpolate between. At 10 Hz
+// broadcasts (100 ms apart), 150 ms leaves 1.5 snapshots of cushion against
+// network jitter, at the price of seeing others 150 ms late.
 export const INTERPOLATION_DELAY = 0.15
 
-// --- Prediction reconciliation (tick-based replay) ---
-// When a server state arrives for tick T, the predicted state at T is
-// compared to the server's authoritative state; if position/rotation diverge
-// beyond these thresholds the local body is snapped to authority at T and
-// the buffered inputs T+1..now are replayed (re-stepped) to reconstruct the
-// present. Small drift is ignored to avoid jitter; large errors are corrected
-// through the input history so there is no backward teleport.
-export const SNAP_POSITION_THRESHOLD = 0.05 // meters
-export const SNAP_ROTATION_THRESHOLD = 0.1 // radians
+// --- Client-side prediction and reconciliation -------------------------------
+// Position mismatch (units) between the client's prediction and the server's
+// result for the SAME input before the client corrects itself. Replay is
+// exact on an ideal link, so this only needs to absorb floating-point noise.
+// It is deliberately tiny so that real divergences (another player bumped
+// you, a late packet) are corrected while still small enough to smooth away.
+export const RECONCILE_POSITION_EPSILON = 0.001
 
-// Max prediction-history entries retained (~3s at 30Hz) for clock-based
-// snap comparison.
+// Maximum number of unacknowledged predicted ticks kept for replay (3 s at
+// 30 Hz). The server acknowledges inputs in every broadcast, so this only
+// fills up if the link stalls for seconds; then the oldest entries go.
 export const PREDICTION_HISTORY_MAX = 90
 
-// --- WebSocket transport ---
+// --- Server input handling ---------------------------------------------------
+// Inputs that arrived but have not been applied yet wait in a per-player
+// queue; the server applies one per tick. If a burst of late packets arrives
+// or a client's clock runs fast, the queue grows; beyond this many entries the
+// oldest are dropped and the client gets corrected for them. 8 ticks = 267 ms.
+export const INPUT_QUEUE_MAX = 8
+// When no input is waiting at a tick, the server re-applies the previous one
+// for up to this many ticks, so one late packet does not make the player
+// stutter for everyone watching. After that the player is treated as idle:
+// they are probably frozen, backgrounded or gone. 3 ticks = 100 ms.
+export const INPUT_HOLD_MAX_TICKS = 3
+
+// --- WebSocket transport -----------------------------------------------------
 // Port the standalone development game server listens on. In production the
 // game shares the HTTP port instead (see src/prod.js), so this is dev-only.
 export const WS_PORT = 8787
@@ -55,7 +70,7 @@ export const WS_PATH = '/ws'
 // The library default is 100 MiB, which is far too generous for a game.
 export const MAX_CLIENT_MESSAGE_BYTES = 1024
 
-// --- Movement configuration (see shared/movement.js) ---
+// --- Movement (see shared/movement.js) ---------------------------------------
 // Top horizontal speed, in units per second. The controller sets velocity
 // directly, so this is a hard cap: holding a key can never exceed it.
 export const MOVEMENT_SPEED = 10
@@ -65,22 +80,32 @@ export const MOVEMENT_SPEED = 10
 // heavier. Applies in the air too (there is no separate air control yet).
 export const MOVEMENT_ACCELERATION = 50
 
-// --- Physics ---
+// --- Physics -----------------------------------------------------------------
 export const GRAVITY = Object.freeze({ x: 0, y: -9.81, z: 0 })
 
-// --- Player collider geometry (must match on client and server) ---
+// Player collider: an upright capsule. Used by the physics world AND by the
+// client meshes, so what you see is exactly what collides.
 export const PLAYER_CAPSULE_RADIUS = 0.5
-export const PLAYER_CAPSULE_HALF_HEIGHT = 0.5
+export const PLAYER_CAPSULE_HALF_HEIGHT = 0.5 // half the length of the straight section
 
-// --- Level geometry ---
-export const FLOOR_SIZE = 20 // half-extent of the static floor collider
+// Level geometry. The floor is a box of half-extent FLOOR_SIZE whose top
+// surface is at y = 0 (shared/physics.js lowers it by its half-thickness).
+export const FLOOR_SIZE = 20
 export const FLOOR_THICKNESS = 0.1
 
-// --- Player colors (distinct bright colors for visibility) ---
+// --- Spawning ----------------------------------------------------------------
+// Players appear this high above the floor and drop in. A standing capsule's
+// centre is at HALF_HEIGHT + RADIUS = 1, so 2 is a short, visible fall.
+export const SPAWN_HEIGHT = 2
+// Spawn points are random within +/- this distance of the origin on x and z,
+// so newcomers do not land inside each other.
+export const SPAWN_SPREAD = 4
+
+// --- Player colors (distinct bright colors for visibility) -------------------
 export const PLAYER_COLORS = [
   '#FF0000', '#FFFFFF', '#00FFFF', '#C0C0C0',
   '#0000FF', '#808080', '#00008B', '#ADD8E6',
   '#FFA500', '#800080', '#A52A2A', '#FFFF00',
   '#008000', '#800000', '#00FF00', '#808000',
-  '#FF00FF', '#7FFFD4', '#FFC0CB'
+  '#FF00FF', '#7FFFD4', '#FFC0CB',
 ]

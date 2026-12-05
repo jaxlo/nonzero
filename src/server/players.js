@@ -1,92 +1,83 @@
-// Server-side player registry.
+// Server-side player registry: one entry per connected client.
 //
-// One entry per connected client: an authoritative Rapier rigid body, the
-// player's last received input, the server-assigned id and color, and the
-// WebSocket to reach them. The server assigns ids and colors authoritatively
-// (the client never chooses its own).
+// Each player has an authoritative Rapier body, a server-assigned id, color
+// and spawn point (the client never chooses these), the WebSocket to reach
+// them, and an input queue (see input-queue.js) feeding the simulation.
 
 import { createPlayerBody } from '../shared/physics.js'
-import { createEmptyInput } from '../shared/input.js'
-import { PLAYER_COLORS } from '../shared/constants.js'
-
-// Simple monotonic id generator (per server run).
-let nextPlayerId = 1
-
-// Colors currently in use, so two players never share one.
-const usedColors = new Set()
-
-function pickColor() {
-  const available = PLAYER_COLORS.filter((c) => !usedColors.has(c))
-  // If the palette is exhausted, cycle back through it deterministically.
-  const pool = available.length > 0 ? available : PLAYER_COLORS
-  const color = pool[Math.floor(Math.random() * pool.length)]
-  usedColors.add(color)
-  return color
-}
-
-function releaseColor(color) {
-  usedColors.delete(color)
-}
-
-// Random spawn within a small radius so new players don't stack on top of
-// each other.
-function randomSpawn() {
-  return {
-    x: (Math.random() - 0.5) * 8,
-    z: (Math.random() - 0.5) * 8,
-  }
-}
+import { PLAYER_COLORS, SPAWN_HEIGHT, SPAWN_SPREAD } from '../shared/constants.js'
+import { createInputQueue } from './input-queue.js'
 
 /**
- * Create the server's player registry, bound to the authoritative world.
- *
- * @param {RAPIER.World} world
+ * @typedef {object} Player
+ * @property {string} id
+ * @property {string} color
+ * @property {{x:number,y:number,z:number}} spawn
+ * @property {import('@dimforge/rapier3d-compat').RigidBody} body
+ * @property {{readyState:number, send:(data:string)=>void}} ws
+ * @property {ReturnType<typeof createInputQueue>} inputs
  */
-export function createPlayersRegistry(world) {
-  const players = new Map() // id -> player
+
+/**
+ * @param {import('@dimforge/rapier3d-compat').World} world
+ * @param {object} [options]
+ * @param {(line: string) => void} [options.log]  defaults to console.log; tests pass a no-op
+ * @param {() => number} [options.random]          defaults to Math.random; tests can seed it
+ */
+export function createPlayersRegistry(world, { log = console.log, random = Math.random } = {}) {
+  const players = new Map() // id -> Player
+  let nextPlayerId = 1
+  const usedColors = new Set() // so two players present at once never share a color
+
+  function pickColor() {
+    const available = PLAYER_COLORS.filter((c) => !usedColors.has(c))
+    const pool = available.length > 0 ? available : PLAYER_COLORS // palette exhausted: reuse
+    const color = pool[Math.floor(random() * pool.length)]
+    usedColors.add(color)
+    return color
+  }
+
+  function randomSpawn() {
+    return {
+      x: (random() - 0.5) * 2 * SPAWN_SPREAD,
+      y: SPAWN_HEIGHT,
+      z: (random() - 0.5) * 2 * SPAWN_SPREAD,
+    }
+  }
 
   return {
+    /** Register a new connection. @returns {Player} */
     add(ws) {
       const id = String(nextPlayerId++)
       const color = pickColor()
       const spawn = randomSpawn()
-      const body = createPlayerBody(world, spawn.x, 10, spawn.z)
-
       const player = {
         id,
-        body,
         color,
         spawn,
+        body: createPlayerBody(world, spawn.x, spawn.y, spawn.z),
         ws,
-        // The last received input; re-applied every tick until a new one
-        // arrives (so holding W keeps moving forward between input packets).
-        input: createEmptyInput(0),
+        inputs: createInputQueue(),
       }
       players.set(id, player)
-
-      console.log(`[server] Player ${id} connected (color ${color}) — ${players.size} player(s) online`)
+      log(`[server] Player ${id} connected (color ${color}), ${players.size} online`)
       return player
     },
 
-    get(id) {
-      return players.get(id)
-    },
+    get(id) { return players.get(id) },
 
-    all() {
-      return players.values()
-    },
+    /** Iterate every player. A fresh iterator each call, so it can be nested. */
+    all() { return players.values() },
 
-    count() {
-      return players.size
-    },
+    count() { return players.size },
 
     remove(id) {
       const player = players.get(id)
       if (!player) return
       world.removeRigidBody(player.body)
-      releaseColor(player.color)
+      usedColors.delete(player.color)
       players.delete(id)
-      console.log(`[server] Player ${id} disconnected — ${players.size} player(s) online`)
+      log(`[server] Player ${id} disconnected, ${players.size} online`)
     },
   }
 }

@@ -5,19 +5,14 @@
 // not receive key events; it receives "for tick N the player held W and faced
 // yaw Y". The client applies exactly the same per-tick snapshot to its own
 // predicted body, stores it, and can replay it later if the server disagrees
-// about where the player ended up. Discrete per-tick commands are what make
-// that replay possible; raw events or mouse deltas would not be replayable.
+// about where the player ended up (client/prediction.js). Discrete per-tick
+// commands are what make that replay possible; raw events or mouse deltas
+// would not be replayable.
 //
-// Two yaw values are kept on purpose:
-//   - yaw (live):     updated on every mouse move; drives the camera and the
-//                     local mesh so turning feels instant and smooth.
-//   - sentYaw (held): the yaw the server currently knows. Input is sent every
-//                     INPUT_SEND_EVERY_TICKS ticks and the server re-applies
-//                     the last received yaw every tick until the next arrives,
-//                     so prediction must use the same held value or the two
-//                     sides would integrate movement in different directions
-//                     while turning. The loop commits a new sentYaw at the
-//                     moment it sends.
+// Yaw is sampled at the tick like everything else, so the yaw the client
+// predicts with is exactly the yaw the server receives for that tick. Between
+// ticks the camera and the local mesh follow the live yaw (getYaw) so turning
+// looks smooth at any frame rate; the body itself only needs the per-tick value.
 //
 // This is a factory rather than module-level state so that nothing happens at
 // import time: the module can be imported in Node tests with fake window and
@@ -52,7 +47,6 @@ export function createInput({ canvas, win = globalThis.window, doc = globalThis.
   const keys = { forward: false, backward: false, left: false, right: false }
   let yaw = 0
   let pitch = 0
-  let sentYaw = 0
   let pointerLocked = false
 
   /**
@@ -110,22 +104,19 @@ export function createInput({ canvas, win = globalThis.window, doc = globalThis.
 
   return {
     /**
-     * Sample the input for one fixed tick. Uses the HELD yaw so prediction
-     * matches what the server holds (see the header comment).
-     * @param {number} tick
-     * @returns {import('../shared/input.js').InputSnapshot}
+     * Sample the input for one fixed tick. `seq` is the tick index; it becomes
+     * the sequence number the server acknowledges.
+     * @param {number} seq
+     * @returns {{ seq: number, forward: boolean, backward: boolean, left: boolean, right: boolean, yaw: number }}
      */
-    sample(tick) {
-      return { tick, ...keys, yaw: sentYaw, pitch }
+    sample(seq) {
+      return { seq, ...keys, yaw }
     },
-
-    /** Commit the live yaw as the held/sent yaw. The loop calls this when it sends. */
-    commitSentYaw() { sentYaw = yaw },
 
     /** Live yaw for rendering (camera and local mesh); updates on every mouse move. */
     getYaw() { return yaw },
 
-    /** Live pitch for rendering. Camera-only: never applied to the body. */
+    /** Live pitch for rendering. Camera-only: never sent, never applied to the body. */
     getPitch() { return pitch },
 
     isPointerLocked() { return pointerLocked },

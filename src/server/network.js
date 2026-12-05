@@ -6,16 +6,20 @@
 // apart; now there is exactly one.
 //
 // Responsibilities:
-//   - on connect:   register the player, send `welcome` (id, color, spawn)
-//   - on message:   parse JSON; store the latest input, or answer a ping
-//   - on close:     unregister, tell everyone else via `playerLeft`
+//   - on connect:   register the player; send them `welcome` (their id, color,
+//                   spawn and the roster); tell everyone else `playerJoined`
+//   - on message:   validate (shared/protocol.js); queue an input, or answer a ping
+//   - on close:     unregister; tell everyone else `playerLeft`
 //   - heartbeat:    detect dead connections that never sent a TCP FIN
 //
 // It does NOT send state broadcasts. Those come from the fixed-timestep loop
 // through game.broadcast(), so state is published at a steady rate rather
 // than whenever a socket happens to be serviced.
 
-import { MSG, buildWelcomeMessage, buildPlayerLeftMessage, buildPongMessage } from '../shared/protocol.js'
+import {
+  MSG, parseClientMessage,
+  buildWelcomeMessage, buildPlayerJoinedMessage, buildPlayerLeftMessage, buildPongMessage,
+} from '../shared/protocol.js'
 
 // How often the server pings every socket. A client that produced no traffic
 // at all (no message, no pong) for a whole interval is terminated. Without
@@ -26,22 +30,6 @@ import { MSG, buildWelcomeMessage, buildPlayerLeftMessage, buildPongMessage } fr
 export const HEARTBEAT_INTERVAL_MS = 5000
 
 const OPEN = 1 // WebSocket.readyState value for an open socket
-
-/**
- * Copy the fields of an `input` message onto the player's held input.
- *
- * The client is untrusted: coerce the booleans explicitly and accept only a
- * finite number for yaw, so malformed JSON can never put NaN into the
- * physics world (NaN positions spread to everything they touch).
- */
-function handleInput(player, msg) {
-  const input = player.input
-  input.forward = !!msg.forward
-  input.backward = !!msg.backward
-  input.left = !!msg.left
-  input.right = !!msg.right
-  if (typeof msg.yaw === 'number' && Number.isFinite(msg.yaw)) input.yaw = msg.yaw
-}
 
 /**
  * Wire a WebSocketServer to the game.
@@ -57,14 +45,17 @@ function handleInput(player, msg) {
 export function attachGameNetwork(wss, game, { heartbeatMs = HEARTBEAT_INTERVAL_MS } = {}) {
   const { players } = game
 
-  function broadcastPlayerLeft(playerId) {
-    const message = JSON.stringify(buildPlayerLeftMessage({ playerId }))
+  /** Send a message to every player except `exceptId`. */
+  function broadcastToOthers(exceptId, message) {
+    const data = JSON.stringify(message)
     for (const p of players.all()) {
-      if (p.id !== playerId && p.ws.readyState === OPEN) p.ws.send(message)
+      if (p.id !== exceptId && p.ws.readyState === OPEN) p.ws.send(data)
     }
   }
 
   function onConnection(ws) {
+    // The roster is read BEFORE adding the newcomer, so it lists everyone else.
+    const roster = [...players.all()].map((p) => ({ playerId: p.id, color: p.color }))
     const player = players.add(ws)
 
     // Heartbeat bookkeeping: any inbound traffic proves the peer is alive.
@@ -74,33 +65,27 @@ export function attachGameNetwork(wss, game, { heartbeatMs = HEARTBEAT_INTERVAL_
     ws.send(JSON.stringify(buildWelcomeMessage({
       playerId: player.id,
       color: player.color,
-      spawnX: player.spawn.x,
-      spawnZ: player.spawn.z,
+      spawn: player.spawn,
+      players: roster,
     })))
+    broadcastToOthers(player.id, buildPlayerJoinedMessage({ playerId: player.id, color: player.color }))
 
     ws.on('message', (data) => {
       ws.isAlive = true
-      let msg
-      try {
-        msg = JSON.parse(data.toString())
-      } catch {
-        return // not JSON: ignore it rather than crash the server for everyone
-      }
-      if (msg === null || typeof msg !== 'object') return
-      if (msg.type === MSG.INPUT) handleInput(player, msg)
+      const msg = parseClientMessage(data.toString())
+      if (msg === null) return // malformed or unknown: ignore, never crash
+      if (msg.type === MSG.INPUT) player.inputs.push(msg)
       else if (msg.type === MSG.PING) ws.send(JSON.stringify(buildPongMessage(msg.t)))
-      // Unknown message types are ignored on purpose: a newer client talking
-      // to an older server should degrade, not disconnect.
     })
 
     ws.on('close', () => {
       players.remove(player.id)
-      broadcastPlayerLeft(player.id)
+      broadcastToOthers(player.id, buildPlayerLeftMessage({ playerId: player.id }))
     })
 
     ws.on('error', (err) => {
       // 'close' always follows 'error', so cleanup happens there; just log.
-      console.error(`[server] Player ${player.id} socket error:`, err.message)
+      game.log(`[server] Player ${player.id} socket error: ${err.message}`)
     })
   }
 

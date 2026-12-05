@@ -1,22 +1,21 @@
 // End-to-end tests of the game server, started IN-PROCESS on a free port.
 //
-// This replaces the old scripts/smoke-multiplayer.mjs, which needed a server
-// started by hand in another terminal. Because the game, the loop and the
-// network layer are separate modules, the test can assemble them exactly as
-// src/server/index.js does and tear them down again afterwards.
+// Because the game, the loop and the network layer are separate modules, the
+// test can assemble them exactly as src/server/index.js does and tear them
+// down again afterwards.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { WebSocketServer } from 'ws'
 import { createGame } from '../src/server/game.js'
 import { attachGameNetwork } from '../src/server/network.js'
 import { startGameLoop } from '../src/server/loop.js'
-import { WS_PATH, MAX_CLIENT_MESSAGE_BYTES } from '../src/shared/constants.js'
+import { WS_PATH, MAX_CLIENT_MESSAGE_BYTES, MOVEMENT_SPEED, SPAWN_HEIGHT } from '../src/shared/constants.js'
 import { connectTestClient } from './helpers/ws-client.js'
 
 let game, wss, stopLoop, detach, baseUrl
 
 before(async () => {
-  game = await createGame()
+  game = await createGame({ log: () => {} })
   // port 0 asks the OS for any free port, so tests never collide with a dev server.
   wss = new WebSocketServer({ port: 0, path: WS_PATH, maxPayload: MAX_CLIENT_MESSAGE_BYTES })
   await new Promise((resolve) => wss.once('listening', resolve))
@@ -43,12 +42,15 @@ async function join() {
   return { client, welcome: await welcome }
 }
 
-const inputMessage = (playerId, keys, yaw = 0) => ({
-  type: 'input', playerId, tick: 0,
-  forward: false, backward: false, left: false, right: false, ...keys, yaw,
-})
+async function leave(...joined) {
+  for (const j of joined) j.client.close()
+  await Promise.all(joined.map((j) => j.client.closed))
+}
 
-test('each client is welcomed with a unique id, a unique color and a spawn point', async () => {
+const inputMessage = (seq, keys = {}, yaw = 0) =>
+  ({ type: 'input', seq, forward: false, backward: false, left: false, right: false, ...keys, yaw })
+
+test('each client is welcomed with a unique id, a unique color, a spawn point and the roster', async () => {
   const a = await join()
   const b = await join()
   try {
@@ -56,50 +58,68 @@ test('each client is welcomed with a unique id, a unique color and a spawn point
     assert.notEqual(a.welcome.color, b.welcome.color)
     for (const w of [a.welcome, b.welcome]) {
       assert.match(w.color, /^#[0-9a-f]{6}$/i)
-      assert.equal(typeof w.spawnX, 'number')
-      assert.equal(typeof w.spawnZ, 'number')
+      assert.equal(typeof w.spawn.x, 'number')
+      assert.equal(w.spawn.y, SPAWN_HEIGHT)
+      assert.equal(typeof w.spawn.z, 'number')
     }
+    assert.deepEqual(a.welcome.players, [], 'A was first: nobody else present')
+    assert.deepEqual(b.welcome.players, [{ playerId: a.welcome.playerId, color: a.welcome.color }], 'B sees A in the roster')
   } finally {
-    a.client.close(); b.client.close()
-    await Promise.all([a.client.closed, b.client.closed])
+    await leave(a, b)
   }
 })
 
-test('state broadcasts carry every player with position, velocity, yaw and the server tick', async () => {
+test('existing players are told about a newcomer with playerJoined', async () => {
+  const a = await join()
+  const joined = a.client.nextOfType('playerJoined')
+  const b = await join()
+  try {
+    assert.deepEqual(await joined, { type: 'playerJoined', playerId: b.welcome.playerId, color: b.welcome.color })
+  } finally {
+    await leave(a, b)
+  }
+})
+
+test('state broadcasts carry every player with position, velocity and yaw, plus tick, time and ack', async () => {
   const a = await join()
   const b = await join()
   try {
-    // Wait for a state that already includes B (B joined after A's first states).
     const state = await a.client.next(
       (m) => m.type === 'state' && m.players[b.welcome.playerId] !== undefined, 'state with both players')
     assert.equal(typeof state.tick, 'number')
     assert.equal(typeof state.serverTime, 'number')
+    assert.equal(state.ack, -1, 'A has sent no input yet')
     for (const id of [a.welcome.playerId, b.welcome.playerId]) {
       const p = state.players[id]
-      for (const field of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'rotY']) assert.equal(typeof p[field], 'number', field)
-      assert.match(p.color, /^#[0-9a-f]{6}$/i)
+      for (const field of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw']) assert.equal(typeof p[field], 'number', field)
+      assert.equal(p.color, undefined, 'color travels in roster messages, not in every state')
     }
   } finally {
-    a.client.close(); b.client.close()
-    await Promise.all([a.client.closed, b.client.closed])
+    await leave(a, b)
   }
 })
 
-test('holding forward moves the player along +Z on the server', async () => {
+test('inputs move the player at a bounded speed and are acknowledged by seq', async () => {
   const { client, welcome } = await join()
   try {
     const first = await client.nextOfType('state')
-    const startZ = first.players[welcome.playerId].z
-    // Send "W held" for roughly half a second at the client's 10Hz send rate.
-    for (let i = 0; i < 5; i++) {
-      client.send(inputMessage(welcome.playerId, { forward: true }))
-      await new Promise((r) => setTimeout(r, 100))
+    const start = first.players[welcome.playerId]
+    const t0 = first.serverTime
+    // One input per tick for half a second, as the real client does.
+    const lastSeq = 14
+    for (let seq = 0; seq <= lastSeq; seq++) {
+      client.send(inputMessage(seq, { forward: true }))
+      await new Promise((r) => setTimeout(r, 1000 / 30))
     }
-    const later = await client.nextOfType('state')
-    assert.ok(later.players[welcome.playerId].z > startZ + 0.5,
-      `expected z to grow from ${startZ}, got ${later.players[welcome.playerId].z}`)
+    const acked = await client.next((m) => m.type === 'state' && m.ack === lastSeq, `ack ${lastSeq}`)
+    const me = acked.players[welcome.playerId]
+    const distance = Math.hypot(me.x - start.x, me.z - start.z)
+    const elapsed = acked.serverTime - t0
+    assert.ok(me.z > start.z + 0.5, `moved along +Z (${start.z} -> ${me.z})`)
+    assert.ok(distance <= MOVEMENT_SPEED * elapsed * 1.05, `${distance} units in ${elapsed}s exceeds MOVEMENT_SPEED`)
+    assert.ok(Math.hypot(me.vx, me.vz) <= MOVEMENT_SPEED + 1e-6, 'speed is capped')
   } finally {
-    client.close(); await client.closed
+    await leave({ client })
   }
 })
 
@@ -114,20 +134,22 @@ test('when a client disconnects the others get playerLeft and later states omit 
     assert.equal(state.players[b.welcome.playerId], undefined)
     assert.ok(state.players[a.welcome.playerId], 'A is still present')
   } finally {
-    a.client.close(); await a.client.closed
+    await leave(a)
   }
 })
 
-test('malformed JSON and unknown message types are ignored, not fatal', async () => {
-  const { client } = await join()
+test('malformed JSON, unknown types and invalid inputs are ignored, not fatal', async () => {
+  const { client, welcome } = await join()
   try {
     client.ws.send('this is not json')
     client.send({ type: 'no-such-type' })
-    client.send({ type: 'input', yaw: 'NaN please' }) // non-numeric yaw must be dropped, not applied
+    client.send({ type: 'input', seq: 'zero', yaw: 'NaN please' })
+    client.send(inputMessage(0, {}, Number.NaN)) // JSON turns NaN into null: still rejected
     const state = await client.nextOfType('state')
-    assert.ok(state, 'server still broadcasting')
+    assert.ok(state.players[welcome.playerId], 'server still broadcasting')
+    assert.equal(state.ack, -1, 'none of the garbage was accepted as an input')
   } finally {
-    client.close(); await client.closed
+    await leave({ client })
   }
 })
 

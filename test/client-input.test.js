@@ -21,7 +21,7 @@ test('WASD are tracked by physical key code, independent of the character produc
   const input = createInput(b)
   b.key('keydown', 'KeyW', 'z') // AZERTY: the key in the W position produces "z"
   b.key('keydown', 'KeyD', 'D') // Shift held: uppercase character
-  assert.deepEqual(input.sample(0), { tick: 0, forward: true, backward: false, left: false, right: true, yaw: 0, pitch: 0 })
+  assert.deepEqual(input.sample(0), { seq: 0, forward: true, backward: false, left: false, right: true, yaw: 0 })
   b.key('keyup', 'KeyW', 'z')
   assert.equal(input.sample(1).forward, false)
   assert.equal(input.sample(1).right, true)
@@ -66,14 +66,13 @@ test('mouse movement turns the camera only while the pointer is locked, and pitc
   input.destroy()
 })
 
-test('prediction uses the held yaw until the loop commits a new one', () => {
+test('a sample carries the live yaw at the moment it is taken', () => {
   const b = fakeBrowser()
   const input = createInput(b)
   b.canvas.dispatchEvent(new Event('click'))
   b.mouse(50, 0)
-  assert.equal(input.sample(0).yaw, 0, 'held yaw unchanged by mouse movement alone')
-  input.commitSentYaw()
-  assert.equal(input.sample(1).yaw, input.getYaw())
+  assert.equal(input.sample(0).yaw, input.getYaw())
+  assert.notEqual(input.sample(0).yaw, 0)
   input.destroy()
 })
 

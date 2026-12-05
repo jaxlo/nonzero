@@ -23,6 +23,8 @@ import { buildStateMessage } from '../shared/protocol.js'
 import { BROADCAST_EVERY_TICKS } from '../shared/constants.js'
 import { createPlayersRegistry } from './players.js'
 
+const OPEN = 1 // WebSocket.readyState for an open socket
+
 /**
  * @typedef {object} Game
  * @property {import('@dimforge/rapier3d-compat').World} world
@@ -31,6 +33,7 @@ import { createPlayersRegistry } from './players.js'
  * @property {() => void} broadcast  send the current state to every player now
  * @property {() => void} destroy    free the physics world (call once, at shutdown)
  * @property {number} tickCount      ticks simulated so far
+ * @property {(line: string) => void} log
  */
 
 /**
@@ -41,12 +44,13 @@ import { createPlayersRegistry } from './players.js'
  *   seconds. Injectable so tests can use a virtual clock. Defaults to
  *   performance.now()/1000, which is monotonic (never jumps when the system
  *   clock is adjusted), unlike Date.now().
+ * @param {(line: string) => void} [options.log] defaults to console.log
  * @returns {Promise<Game>}
  */
-export async function createGame({ now = () => performance.now() / 1000 } = {}) {
+export async function createGame({ now = () => performance.now() / 1000, log = console.log } = {}) {
   await initRapier() // idempotent: safe even if another world was already created
   const world = createPhysicsWorld()
-  const players = createPlayersRegistry(world)
+  const players = createPlayersRegistry(world, { log })
   let tickCount = 0
 
   /** Read every player's body into the plain object the state message carries. */
@@ -58,24 +62,27 @@ export async function createGame({ now = () => performance.now() / 1000 } = {}) 
       snapshot[p.id] = {
         x: t.x, y: t.y, z: t.z,
         vx: v.x, vy: v.y, vz: v.z,
-        rotY: yawFromQuaternion(p.body.rotation()),
-        color: p.color,
+        yaw: yawFromQuaternion(p.body.rotation()),
       }
     }
     return snapshot
   }
 
-  /** Send the current authoritative state to every connected player. */
+  /**
+   * Send the current authoritative state to every connected player.
+   *
+   * The player table is the same for everyone, but `ack` is per recipient
+   * (the seq of THEIR last applied input), so each player gets their own
+   * message. With a handful of players this costs nothing measurable; with
+   * hundreds, serialise the table once and splice the ack in.
+   */
   function broadcast() {
-    const message = JSON.stringify(buildStateMessage({
-      serverTime: now(),
-      tick: tickCount,
-      players: snapshotPlayers(),
-    }))
+    const shared = { tick: tickCount, serverTime: now(), players: snapshotPlayers() }
     for (const p of players.all()) {
-      // readyState 1 === OPEN. A socket that is closing still sits in the
-      // registry until its 'close' event fires; skip it rather than throw.
-      if (p.ws.readyState === 1) p.ws.send(message)
+      // A socket that is closing still sits in the registry until its 'close'
+      // event fires; skip it rather than throw.
+      if (p.ws.readyState !== OPEN) continue
+      p.ws.send(JSON.stringify(buildStateMessage({ ...shared, ack: p.inputs.ack })))
     }
   }
 
@@ -84,12 +91,13 @@ export async function createGame({ now = () => performance.now() / 1000 } = {}) 
    *
    * The order mirrors the client's prediction step exactly, which is what
    * makes prediction reproducible:
-   *   1. apply every player's current input to their body,
+   *   1. take one input per player from their queue and apply it,
    *   2. step the physics world once,
-   *   3. every BROADCAST_EVERY_TICKS ticks, publish the result.
+   *   3. every BROADCAST_EVERY_TICKS ticks, publish the result together with
+   *      each player's ack.
    */
   function tick() {
-    for (const p of players.all()) applyMovementInput(p.body, p.input)
+    for (const p of players.all()) applyMovementInput(p.body, p.inputs.next())
     world.step()
     tickCount++
     if (tickCount % BROADCAST_EVERY_TICKS === 0) broadcast()
@@ -106,6 +114,7 @@ export async function createGame({ now = () => performance.now() / 1000 } = {}) 
     tick,
     broadcast,
     destroy,
+    log,
     get tickCount() { return tickCount },
   }
 }
