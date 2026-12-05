@@ -3,7 +3,8 @@
 // result, so the bake hands back facts that reveal the usual mistakes:
 //
 //   components > 1        a part floats free of the rest
-//   closed === false      the surface has holes or stray sheets
+//   closed === false      the surface has a hole, a stray sheet or a
+//                         flipped triangle
 //   signedVolume < 0      the triangles are wound inside-out
 //   touchesGround false   the asset hovers above, or is buried below, y = 0
 //   bounds                the asset is the wrong size or off-centre
@@ -16,6 +17,22 @@
 // has to be rediscovered from coordinates. Corners are welded by rounding
 // their coordinates to WELD metres; everything about connectivity (edges,
 // components) is then computed on the welded corner numbers.
+//
+// What "closed" means here
+// ------------------------
+// Every triangle walks its three edges in the order of its winding. In a
+// watertight, consistently wound surface each edge is walked as often one
+// way as the other: where two triangles meet, the neighbour walks the shared
+// edge backwards. An edge with unequal counts is OPEN: the rim of a hole
+// (once, one way), a fin (an odd triangle out), or a flipped triangle (twice
+// the same way). `closed` means there is no such edge.
+//
+// An edge walked twice or more each way is PINCHED: two sheets of the
+// surface touch along it. That is not a hole, and the surface-nets mesher
+// produces it legitimately wherever two sheets pass through one grid cell
+// (two crates touching along an edge; a few boulder seeds), so it is counted
+// separately and does not make a mesh "not closed". It is worth a look in
+// the picture all the same: it marks a spot where two parts barely touch.
 
 // Corners closer together than about a tenth of a millimetre are the same
 // corner. Far below any feature an asset can have, far above float32 noise
@@ -38,8 +55,10 @@ const MIN_AREA = 1e-10
  *   surfaceArea          square metres
  *   components           groups of triangles connected through shared corners
  *   degenerateTriangles  triangles with (almost) no area
- *   closed               true when every edge is shared by exactly two triangles
- *   openEdges            number of edges that are not (0 when closed)
+ *   closed               true when no edge is open (see the header)
+ *   openEdges            edges walked more often one way than the other:
+ *                        holes, fins, flipped triangles
+ *   pinchedEdges         edges where two sheets of a closed surface touch
  *   signedVolume         cubic metres; negative means inside-out. Only
  *                        meaningful when closed.
  *   touchesGround        the lowest point is within GROUND_TOLERANCE of y = 0
@@ -83,7 +102,10 @@ export function analyseMesh(mesh) {
   }
 
   // Pass 2 over triangles: area, volume, edges, groups.
-  const edgeUses = new Map() // edge (pair of corner numbers) -> triangles using it
+  // Edge (pair of corner numbers) -> how many triangles walk it from the
+  // lower corner number to the higher, and how many the other way.
+  const walkedUp = new Map()
+  const walkedDown = new Map()
   let surfaceArea = 0
   let signedVolume = 0
   let degenerateTriangles = 0
@@ -110,13 +132,13 @@ export function analyseMesh(mesh) {
     const k = cornerOf[t * 3 + 2]
     parent[find(i)] = find(j)
     parent[find(j)] = find(k)
-    // A triangle collapsed onto two corners has no edges worth counting; it
-    // would only make its healthy neighbours look like they share an edge
-    // three ways.
+    // A triangle collapsed onto two corners has no edges worth counting: its
+    // "edge" from a corner to itself would be reported as open.
     if (i === j || j === k || k === i) continue
     for (const [p, q] of [[i, j], [j, k], [k, i]]) {
       const key = Math.min(p, q) * cornerCount + Math.max(p, q)
-      edgeUses.set(key, (edgeUses.get(key) ?? 0) + 1)
+      const walked = p < q ? walkedUp : walkedDown
+      walked.set(key, (walked.get(key) ?? 0) + 1)
     }
   }
 
@@ -124,7 +146,13 @@ export function analyseMesh(mesh) {
   for (let t = 0; t < triangles; t++) groups.add(find(cornerOf[t * 3]))
 
   let openEdges = 0
-  for (const uses of edgeUses.values()) if (uses !== 2) openEdges++
+  let pinchedEdges = 0
+  for (const key of new Set([...walkedUp.keys(), ...walkedDown.keys()])) {
+    const up = walkedUp.get(key) ?? 0
+    const down = walkedDown.get(key) ?? 0
+    if (up !== down) openEdges++
+    else if (up > 1) pinchedEdges++
+  }
 
   return {
     triangles,
@@ -134,6 +162,7 @@ export function analyseMesh(mesh) {
     degenerateTriangles,
     closed: triangles > 0 && openEdges === 0,
     openEdges,
+    pinchedEdges,
     signedVolume,
     touchesGround: triangles > 0 && Math.abs(min[1]) <= GROUND_TOLERANCE,
   }

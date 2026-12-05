@@ -3,6 +3,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { analyseMesh } from '../src/bake/report.js'
+import { meshTree } from '../src/bake/mesher.js'
+import { box, translate, union } from '../src/bake/sdf.js'
 import { boxMesh, joinMeshes, FACE } from './helpers/box-mesh.js'
 
 // A 2 m cube standing on the ground, centred on the origin.
@@ -53,6 +55,40 @@ test('a box without its lid is not closed: the four rim edges are open', () => {
   assert.equal(r.components, 1)
 })
 
+test('two cubes that touch along an edge are closed: the shared edge is pinched, not open', () => {
+  // The vertical edge at x = 1, z = 1 belongs to both cubes, so four
+  // triangles meet there: two walk it upward and two downward. No hole.
+  const r = analyseMesh(joinMeshes(cube(), boxMesh([1, 0, 1], [2, 2, 2])))
+  assert.equal(r.closed, true)
+  assert.equal(r.openEdges, 0)
+  assert.equal(r.pinchedEdges, 1)
+  assert.equal(r.components, 1)
+  assert.equal(analyseMesh(cube()).pinchedEdges, 0)
+})
+
+test('the mesher output for two crates touching along an edge is reported as closed', () => {
+  // The case that occurs in practice: surface nets joins two sheets that
+  // pass through one cell, which leaves edges shared by four triangles
+  // (src/bake/mesher.js). The mesh is watertight all the same.
+  const tree = union(translate([0, 0.5, 0], box([1, 1, 1])), translate([1, 0.5, 1], box([1, 1, 1])))
+  const r = analyseMesh(meshTree(tree))
+  assert.equal(r.closed, true)
+  assert.equal(r.openEdges, 0)
+  assert.ok(r.pinchedEdges > 0, 'the touching edge shows up as pinched')
+  assert.ok(r.signedVolume > 1.5 && r.signedVolume < 2, `volume of two 1 m crates, corners rounded: ${r.signedVolume}`)
+})
+
+test('one flipped triangle is not closed: its three edges are walked the same way twice', () => {
+  const mesh = cube()
+  // Swap the second and third corner of the first triangle.
+  const second = mesh.positions.slice(3, 6)
+  mesh.positions.copyWithin(3, 6, 9)
+  mesh.positions.set(second, 6)
+  const r = analyseMesh(mesh)
+  assert.equal(r.closed, false)
+  assert.equal(r.openEdges, 3)
+})
+
 test('a floating or buried mesh does not touch the ground', () => {
   assert.equal(analyseMesh(boxMesh([-1, 0.5, -1], [1, 2, 1])).touchesGround, false)
   assert.equal(analyseMesh(boxMesh([-1, -0.5, -1], [1, 2, 1])).touchesGround, false)
@@ -90,6 +126,7 @@ test('an empty mesh gives an empty report instead of throwing', () => {
     degenerateTriangles: 0,
     closed: false,
     openEdges: 0,
+    pinchedEdges: 0,
     signedVolume: 0,
     touchesGround: false,
   })
