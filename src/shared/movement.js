@@ -1,26 +1,64 @@
 // The single entry point that turns an InputSnapshot into motion of a player
-// body. Both the client (prediction) and the server (authority) call this
-// every tick, so the "input -> body" path is identical on both sides.
+// character. Both the client (prediction) and the server (authority) call
+// this every tick, so the "input -> motion" path is identical on both sides.
 //
-// How the player moves: a velocity-driven dynamic body
-// ----------------------------------------------------
-// The player is a dynamic Rapier body (so gravity and collisions apply), but
-// its HORIZONTAL velocity is set directly each tick rather than pushed with
-// forces. Each tick we compute the velocity the player wants (the WASD
-// direction times MOVEMENT_SPEED) and move the current horizontal velocity
-// toward it by at most MOVEMENT_ACCELERATION * FIXED_DT. The vertical
-// component is left alone so gravity, landing and falling work normally.
+// How the player moves: a kinematic character
+// -------------------------------------------
+// The player's body is kinematic (shared/physics.js): the physics solver
+// never moves it, this file does. Each tick:
 //
-// Why not applyImpulse() every tick? An impulse adds momentum, so holding a
-// key would keep adding speed every tick with nothing to take it away: the
-// previous implementation reached 90 units/s within a second and flew off the
-// 40-unit floor. Setting velocity gives a hard top speed, a predictable stop
-// when keys are released, and makes the server's job of judging a client's
-// movement trivial (it never trusts anything but the booleans).
+//   1. Horizontal velocity moves toward the WASD direction times
+//      MOVEMENT_SPEED, by at most MOVEMENT_ACCELERATION * FIXED_DT. Setting
+//      velocity (instead of adding impulses) gives a hard top speed and a
+//      predictable stop when the keys are released.
+//   2. Vertical velocity: gravity, but only while airborne. A player on the
+//      ground is not pushed into it (see "Staying on the ground").
+//   3. velocity * FIXED_DT is the move the player WANTS. Rapier's
+//      KinematicCharacterController works out the move the player GETS: it
+//      sweeps the capsule through the level, slides along what it hits,
+//      walks up slopes below CHARACTER_MAX_CLIMB_ANGLE and steps onto
+//      obstacles below CHARACTER_STEP_HEIGHT.
+//   4. A ground check decides whether the player is standing or falling and
+//      lowers a standing player onto the ground.
+//   5. The body is told its next position; world.step() moves it there.
 //
-// Why not Rapier's KinematicCharacterController? It is a fine choice for
-// stairs, slopes and moving platforms, but a dynamic body gets collisions
-// with other players for free and keeps this file small enough to read.
+// The velocity kept in the character is the velocity the player is TRYING to
+// move at, not what the level let them do. Running into a wall leaves it
+// pointing at the wall; that costs nothing and keeps it a pure function of
+// the inputs.
+//
+// Staying on the ground
+// ---------------------
+// A character is on the ground exactly when its vertical velocity is 0.
+// Landing sets it to 0; the first airborne tick makes it negative. That one
+// number is the whole "grounded" state, and it is already in every state
+// message (vy), so nothing extra has to be stored, sent or restored on a
+// rewind. (If jumping is ever added, an explicit flag will be needed: the
+// top of a jump can also have a vertical velocity of exactly 0.)
+//
+// A grounded player moves horizontally only, and is then put back on the
+// ground by one downward sweep of the capsule: if there is ground within
+// CHARACTER_SNAP_DISTANCE, the player is placed CHARACTER_SKIN above it and
+// stays grounded; otherwise they have walked off a ledge and start to fall.
+// An airborne player lands when the ground is within one extra skin.
+//
+// Why not the usual recipe (apply gravity every tick and let the controller
+// stop it, with Rapier's snap-to-ground)? Both were measured on this floor:
+//   - pushing a walking capsule into the floor every tick made it bob by up
+//     to 4 cm and hitch about once a second;
+//   - Rapier's snap-to-ground gives up whenever a move ended even slightly
+//     upward, which is the case on every flat-to-downhill edge and at the top
+//     of every ramp, so the player left the ground exactly where the design
+//     needs them to stay on it.
+//
+// Players do not collide with each other
+// --------------------------------------
+// Every query below passes ONLY_FIXED: it sees the static level and nothing
+// else (not even the player's own capsule, which a downward sweep would
+// otherwise hit first). On the server, where every player's capsule is in
+// the same world, this is what keeps one player from blocking another, and
+// it is why the server computes exactly what a client predicts with only its
+// own capsule.
 //
 // Orientation: the body's quaternion is the source of truth
 // ---------------------------------------------------------
@@ -29,66 +67,101 @@
 //      is intentionally NOT written: the capsule only yaws; pitch is a
 //      camera-only concern.
 //   2. Read the rotation back and derive the ground movement basis from it.
-//      Because the body's rotations are locked (shared/physics.js), physics
-//      can never perturb its orientation, so what we read is what we wrote.
+//      Nothing else rotates a kinematic body, so what we read is what we wrote.
 //   3. Hand the basis to inputToMoveDirection(), which knows nothing about
 //      angles. It only combines forward/right with the WASD intents.
 
+import RAPIER from '@dimforge/rapier3d-compat'
 import {
   orientationFromYawPitch,
   getGroundBasisFromQuaternion,
   assertValidBasis,
 } from './orientation.js'
 import { inputToMoveDirection } from './input.js'
-import { MOVEMENT_SPEED, MOVEMENT_ACCELERATION, FIXED_DT } from './constants.js'
+import {
+  MOVEMENT_SPEED, MOVEMENT_ACCELERATION, FIXED_DT, GRAVITY,
+  CHARACTER_SKIN, CHARACTER_SNAP_DISTANCE,
+} from './constants.js'
+
+const LEVEL_ONLY = RAPIER.QueryFilterFlags.ONLY_FIXED
+const DOWN = { x: 0, y: -1, z: 0 }
+
+/** True while the character stands on something. See "Staying on the ground". */
+export function isGrounded(character) {
+  return character.velocity.y === 0
+}
 
 /**
- * Apply one tick of a player's input to their rigid body.
+ * Apply one tick of a player's input to their character.
  *
- * Must be called before world.step(). Deterministic: the same body state and
- * the same input always produce the same velocity, which is what lets the
- * client predict and replay what the server will compute.
+ * Must be called before world.step(). Deterministic: the same character
+ * state and the same input always produce the same result, which is what
+ * lets the client predict and replay what the server will compute.
  *
- * @param {import('@dimforge/rapier3d-compat').RigidBody} body
+ * @param {import('./physics.js').Character} character
  * @param {import('./input.js').InputSnapshot} input
- * @returns {{ vx: number, vz: number }} the horizontal velocity that was set (for tests and logging)
  */
-export function applyMovementInput(body, input) {
+export function applyMovementInput(character, input) {
+  const { world, body, collider, controller, velocity } = character
+
   // 1. Face the way the player is looking. Only yaw: the capsule never pitches.
   const orientation = orientationFromYawPitch(input.yaw, 0)
   body.setRotation({ x: orientation.x, y: orientation.y, z: orientation.z, w: orientation.w }, true)
 
   // 2. Derive the horizontal movement basis from the body's actual rotation,
   //    never from a separate yaw float that could drift out of sync.
-  const basis = getGroundBasisFromQuaternion(body.rotation())
+  const rotation = body.rotation()
+  const basis = getGroundBasisFromQuaternion(rotation)
   assertValidBasis(basis, 'movement') // dev-only: catches a broken convention immediately
 
-  // 3. Where the player wants to go, at full speed.
+  // 3. Move the horizontal velocity toward what the player wants, but by no
+  //    more than one tick's worth of acceleration. The same rule covers
+  //    speeding up, turning and braking, so releasing every key decelerates
+  //    smoothly to a stop instead of freezing in place.
   const direction = inputToMoveDirection(input, basis)
   const targetVx = direction.x * MOVEMENT_SPEED
   const targetVz = direction.z * MOVEMENT_SPEED
-
-  // 4. Move the current horizontal velocity toward the target, but by no more
-  //    than one tick's worth of acceleration. The same rule covers speeding
-  //    up, turning and braking, so releasing every key decelerates smoothly
-  //    to a stop instead of freezing in place.
-  const current = body.linvel()
-  const dvx = targetVx - current.x
-  const dvz = targetVz - current.z
+  const dvx = targetVx - velocity.x
+  const dvz = targetVz - velocity.z
   const needed = Math.hypot(dvx, dvz)
   const maxChange = MOVEMENT_ACCELERATION * FIXED_DT
-  let vx, vz
   if (needed <= maxChange) {
-    vx = targetVx
-    vz = targetVz
+    velocity.x = targetVx
+    velocity.z = targetVz
   } else {
-    const scale = maxChange / needed
-    vx = current.x + dvx * scale
-    vz = current.z + dvz * scale
+    velocity.x += dvx * (maxChange / needed)
+    velocity.z += dvz * (maxChange / needed)
   }
 
-  // 5. Write it back, keeping whatever vertical velocity gravity has produced.
-  body.setLinvel({ x: vx, y: current.y, z: vz }, true)
+  // 4. Gravity. A grounded player keeps the vertical velocity out of the
+  //    move; if the ground check below finds no ground, it is already the
+  //    velocity of the first tick of the fall.
+  const wasGrounded = isGrounded(character)
+  velocity.y += GRAVITY.y * FIXED_DT
 
-  return { vx, vz }
+  // 5. Ask the controller how far the capsule can actually go.
+  controller.computeColliderMovement(collider, {
+    x: velocity.x * FIXED_DT,
+    y: wasGrounded ? 0 : velocity.y * FIXED_DT,
+    z: velocity.z * FIXED_DT,
+  }, LEVEL_ONLY)
+  const move = controller.computedMovement()
+  const from = body.translation()
+  const next = { x: from.x + move.x, y: from.y + move.y, z: from.z + move.z }
+
+  // 6. Ground check: sweep the capsule straight down from where it ended up.
+  //    time_of_impact is the distance to the ground itself (the sweep moves
+  //    one unit per unit of time), so the skin is added to the reach, and the
+  //    player is placed exactly one skin above the ground: lowered after
+  //    walking downhill, raised by a few millimetres after the controller
+  //    slid it along a slope, which it does at a smaller gap (physics.js).
+  const reach = wasGrounded ? CHARACTER_SNAP_DISTANCE : CHARACTER_SKIN
+  const ground = world.castShape(next, rotation, DOWN, collider.shape, 0, CHARACTER_SKIN + reach, true, LEVEL_ONLY)
+  if (ground) {
+    velocity.y = 0
+    next.y += CHARACTER_SKIN - ground.time_of_impact
+  }
+
+  // 7. world.step() moves the body (and its collider) to this position.
+  body.setNextKinematicTranslation(next)
 }

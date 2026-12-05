@@ -20,6 +20,8 @@ import { createRemotePlayers } from './remote-players.js'
 import { createHud } from './hud.js'
 import { parseDebugParams, createScriptedInput } from './debug.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
+import { setCharacterState } from '../shared/physics.js'
+import { isGrounded } from '../shared/movement.js'
 import { buildPingMessage } from '../shared/protocol.js'
 import player from './player.js'
 
@@ -34,12 +36,13 @@ const input = script ?? createInput({ canvas })
 const hudElement = document.getElementById('hud')
 const hud = createHud(hudElement)
 
-const { world, playerBody } = await initClientPhysics()
+const { world, character } = await initClientPhysics()
+const playerBody = character.body // the loop only reads its position
 assertValidBasis(getBasis(0), 'init yaw=0') // dev-only sanity check of the orientation convention
 scene.add(player)
 
 const clock = createClock()
-const predictor = createPredictor({ world, body: playerBody })
+const predictor = createPredictor({ world, character })
 const remotePlayers = createRemotePlayers(scene, clock)
 
 let localPlayerId = null
@@ -54,9 +57,8 @@ network.onWelcome((msg) => {
   player.material.color.set(msg.color)
 
   // Start from the server's spawn with no velocity and no stale predictions:
-  // the body has been sitting at the origin since page load.
-  playerBody.setTranslation(msg.spawn, true)
-  playerBody.setLinvel({ x: 0, y: 0, z: 0 }, true)
+  // the character has been sitting at the origin since page load.
+  setCharacterState(character, { x: msg.spawn.x, y: msg.spawn.y, z: msg.spawn.z, vx: 0, vy: 0, vz: 0 })
   predictor.setSpawn(msg.spawn)
   predictor.reset()
   loop.snapToBody()
@@ -126,13 +128,14 @@ if (debug) {
   const gpuInfo = gl.getExtension('WEBGL_debug_renderer_info')
   window.debugState = () => {
     const p = playerBody.translation()
-    const v = playerBody.linvel()
+    const v = character.velocity
     return {
       connected: localPlayerId !== null,
       playerId: localPlayerId,
       spawn,
       position: { x: p.x, y: p.y, z: p.z },
       velocity: { x: v.x, y: v.y, z: v.z },
+      grounded: isGrounded(character),
       yaw: input.getYaw(),
       scriptDone: script ? script.done() : null,
       remotes: remotePlayers.drawnPositions(),

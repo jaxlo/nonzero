@@ -1,29 +1,102 @@
-// The shared physics world must put a resting player exactly where the client
-// draws the floor: body centre at HALF_HEIGHT + RADIUS above y = 0.
+// The shared physics world must put a resting player where the client draws
+// the floor: body centre at HALF_HEIGHT + RADIUS (+ the controller's skin)
+// above y = 0. Also covers the character's motion state and the level
+// parameter of createPhysicsWorld.
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { initRapier, createPhysicsWorld, createPlayerBody } from '../src/shared/physics.js'
-import { PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT, TICK_RATE_HZ } from '../src/shared/constants.js'
+import {
+  initRapier, createPhysicsWorld, createCharacter, removeCharacter, getCharacterState, setCharacterState,
+} from '../src/shared/physics.js'
+import { applyMovementInput } from '../src/shared/movement.js'
+import { createEmptyInput } from '../src/shared/input.js'
+import { PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT, CHARACTER_SKIN, TICK_RATE_HZ, FIXED_DT, GRAVITY } from '../src/shared/constants.js'
 
 before(async () => { await initRapier() })
 
+const idle = (character, ticks) => {
+  for (let i = 0; i < ticks; i++) { applyMovementInput(character, createEmptyInput(i)); character.world.step() }
+}
+
 test('a dropped player comes to rest standing on y = 0', () => {
   const world = createPhysicsWorld()
-  const body = createPlayerBody(world, 0, 3, 0)
-  for (let i = 0; i < TICK_RATE_HZ * 3; i++) world.step() // three simulated seconds
-  const restingCentre = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS
-  assert.ok(Math.abs(body.translation().y - restingCentre) < 0.02,
-    `expected centre near ${restingCentre}, got ${body.translation().y}`)
-  assert.ok(Math.abs(body.linvel().y) < 0.05, 'vertical velocity has settled')
+  const character = createCharacter(world, 0, 3, 0)
+  idle(character, TICK_RATE_HZ * 3) // three simulated seconds
+  const restingCentre = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
+  const y = character.body.translation().y
+  assert.ok(Math.abs(y - restingCentre) < 1e-4, `expected centre at ${restingCentre}, got ${y}`)
+  assert.equal(character.velocity.y, 0, 'vertical velocity is exactly 0 on the ground')
   world.free()
 })
 
-test('the player body cannot be rotated by physics (rotations are locked)', () => {
+test('physics never rotates the player body (it is kinematic)', () => {
   const world = createPhysicsWorld()
-  const body = createPlayerBody(world, 0, 3, 0)
-  body.applyTorqueImpulse({ x: 0, y: 5, z: 0 }, true)
+  const character = createCharacter(world, 0, 3, 0)
+  character.body.applyTorqueImpulse({ x: 0, y: 5, z: 0 }, true)
   for (let i = 0; i < 30; i++) world.step()
-  const q = body.rotation()
+  const q = character.body.rotation()
   assert.ok(Math.abs(q.x) < 1e-9 && Math.abs(q.y) < 1e-9 && Math.abs(q.z) < 1e-9 && Math.abs(q.w - 1) < 1e-9)
+  world.free()
+})
+
+test('nothing but the movement code moves a character: stepping the world alone leaves it in mid-air', () => {
+  const world = createPhysicsWorld()
+  const character = createCharacter(world, 1, 3, 2)
+  for (let i = 0; i < 30; i++) world.step()
+  assert.deepEqual(getCharacterState(character), { x: 1, y: 3, z: 2, vx: 0, vy: 0, vz: 0 })
+  world.free()
+})
+
+test('setCharacterState teleports position and velocity, and the next move starts from there', () => {
+  const world = createPhysicsWorld()
+  const character = createCharacter(world, 0, 3, 0)
+  idle(character, TICK_RATE_HZ) // land, so the capsule rests on the floor
+  setCharacterState(character, { x: 5, y: 3, z: -5, vx: 0, vy: -6, vz: 0 })
+  assert.deepEqual(getCharacterState(character), { x: 5, y: 3, z: -5, vx: 0, vy: -6, vz: 0 })
+
+  // One tick of falling from the new place. Had the collider stayed behind on
+  // the floor, the controller would have found the floor in the way and the
+  // character would not have moved at all.
+  idle(character, 1)
+  const vy = -6 + GRAVITY.y * FIXED_DT
+  const s = getCharacterState(character)
+  assert.equal(s.vy, vy)
+  assert.ok(Math.abs(s.y - (3 + vy * FIXED_DT)) < 1e-5, `fell to y = ${s.y}`)
+  assert.equal(s.x, 5)
+  assert.equal(s.z, -5)
+  world.free()
+})
+
+test('createPhysicsWorld builds the level it is given instead of the flat floor', () => {
+  // One small box with its top at y = 2, nothing else.
+  const world = createPhysicsWorld({ boxes: [{ halfExtents: [1, 0.5, 1], position: [0, 1.5, 0] }] })
+  const onBox = createCharacter(world, 0, 4, 0)
+  const besideBox = createCharacter(world, 5, 4, 0)
+  idle(onBox, TICK_RATE_HZ * 2)
+  idle(besideBox, TICK_RATE_HZ * 2)
+  const standing = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
+  assert.ok(Math.abs(onBox.body.translation().y - (2 + standing)) < 1e-4, `on the box: y = ${onBox.body.translation().y}`)
+  assert.ok(besideBox.body.translation().y < 0, 'there is no floor beside the box')
+  world.free()
+})
+
+test('a level is one collider, however many boxes it has', () => {
+  // Not an implementation detail: with several level colliders a crowded
+  // server can disagree with a client. See the header of shared/physics.js.
+  const boxes = [0, 1, 2, 3].map((i) => ({ halfExtents: [1, 0.5, 1], position: [i * 3, 0, 0] }))
+  const world = createPhysicsWorld({ boxes })
+  assert.equal(world.colliders.len(), 1)
+  world.free()
+})
+
+test('removeCharacter takes the body, the collider and the controller out of the world', () => {
+  const world = createPhysicsWorld()
+  const statics = world.colliders.len()
+  const character = createCharacter(world, 0, 3, 0)
+  assert.equal(world.bodies.len(), 1)
+  assert.equal(world.characterControllers.size, 1)
+  removeCharacter(character)
+  assert.equal(world.bodies.len(), 0)
+  assert.equal(world.colliders.len(), statics)
+  assert.equal(world.characterControllers.size, 0)
   world.free()
 })

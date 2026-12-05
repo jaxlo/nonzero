@@ -39,8 +39,9 @@ export const INTERPOLATION_DELAY = 0.2
 // Position mismatch (units) between the client's prediction and the server's
 // result for the SAME input before the client corrects itself. Replay is
 // exact on an ideal link, so this only needs to absorb floating-point noise.
-// It is deliberately tiny so that real divergences (another player bumped
-// you, a late packet) are corrected while still small enough to smooth away.
+// It is deliberately tiny so that real divergences (a late packet made the
+// server hold or drop an input) are corrected while still small enough to
+// smooth away.
 export const RECONCILE_POSITION_EPSILON = 0.001
 
 // Maximum number of unacknowledged predicted ticks kept for replay (3 s at
@@ -55,7 +56,7 @@ export const PREDICTION_HISTORY_MAX = 90
 // oldest are dropped and the client gets corrected for them. 8 ticks = 267 ms.
 export const INPUT_QUEUE_MAX = 8
 // A player's inputs only start being applied once this many are waiting
-// (a "jitter buffer"). Until then the player's body is frozen at its spawn
+// (a "jitter buffer"). Until then the player's character waits at its spawn
 // point, so the client's first predictions and the server's first results
 // start from identical states. The buffer also means ordinary jitter of up to
 // (INPUT_BUFFER_TARGET - 1) ticks never empties the queue. 2 ticks = 67 ms of
@@ -82,8 +83,10 @@ export const WS_PATH = '/ws'
 export const MAX_CLIENT_MESSAGE_BYTES = 1024
 
 // --- Movement (see shared/movement.js) ---------------------------------------
-// Top horizontal speed, in units per second. The controller sets velocity
-// directly, so this is a hard cap: holding a key can never exceed it.
+// Top horizontal speed, in units per second. The movement code sets the
+// horizontal velocity directly, so this is a hard cap: holding a key can
+// never exceed it. (Rapier's controller shortens the step on an upward
+// slope, so a 30 degree ramp is climbed at about 7.5 units/s over the ground.)
 export const MOVEMENT_SPEED = 10
 // How quickly the horizontal velocity may change, in units per second squared.
 // 50 means a standing player reaches full speed, or a running player stops,
@@ -92,12 +95,50 @@ export const MOVEMENT_SPEED = 10
 export const MOVEMENT_ACCELERATION = 50
 
 // --- Physics -----------------------------------------------------------------
+// Applied to an airborne player by shared/movement.js (the player is a
+// kinematic body, which the physics solver does not accelerate). The world is
+// given the same vector so that any dynamic body added later falls alike.
 export const GRAVITY = Object.freeze({ x: 0, y: -9.81, z: 0 })
 
 // Player collider: an upright capsule. Used by the physics world AND by the
 // client meshes, so what you see is exactly what collides.
 export const PLAYER_CAPSULE_RADIUS = 0.5
 export const PLAYER_CAPSULE_HALF_HEIGHT = 0.5 // half the length of the straight section
+
+// --- Character controller (see shared/movement.js) ----------------------------
+// How the capsule is moved against the level. These are starting values from
+// the design record (design.md D19), to be tuned once there is a real level.
+//
+// Height at which the capsule hovers above the ground it stands on, so a
+// standing player's centre is at HALF_HEIGHT + RADIUS + 0.02. Rapier's
+// controller requires a gap that is not zero to stay numerically stable (its
+// sweeps must not start already touching). 2 cm is hard to see and far above
+// the rounding error of 32-bit floats on a 40 m floor. The gap the controller
+// itself keeps from walls is derived from this in shared/physics.js.
+export const CHARACTER_SKIN = 0.02
+// Steepest slope that can be walked up, in radians (45 degrees). The level is
+// designed with ramps of at most 30 degrees, so this leaves a wide margin
+// while still stopping a player from running up a wall-like surface.
+export const CHARACTER_MAX_CLIMB_ANGLE = Math.PI / 4
+// A falling player that touches a slope steeper than this (50 degrees) slides
+// down it instead of being stopped. Slightly above the climb limit so there
+// is no angle at which a player could neither walk nor slide.
+export const CHARACTER_MIN_SLIDE_ANGLE = (50 * Math.PI) / 180
+// Obstacles up to this high are stepped onto without a jump (there is none):
+// kerbs and the lip of a sunken court. 0.35 m is a tall stair; anything
+// higher reads as a wall and should block.
+export const CHARACTER_STEP_HEIGHT = 0.35
+// Free depth required on top of a step before it is climbed: the capsule's
+// radius, so that half the capsule is supported after the step. A smaller
+// value would also let the round bottom ride over edges a few centimetres
+// higher than CHARACTER_STEP_HEIGHT.
+export const CHARACTER_STEP_MIN_WIDTH = PLAYER_CAPSULE_RADIUS
+// A player who was on the ground stays glued to it while the ground is at
+// most this far below after the move: walking down a ramp, off a kerb, or
+// over the top of a ramp. One tick at full speed covers 0.33 m, which on a
+// 30 degree ramp is a 0.19 m drop; 0.3 m covers that with margin. A larger
+// drop is a ledge, and the player falls.
+export const CHARACTER_SNAP_DISTANCE = 0.3
 
 // Level geometry. The floor is a box of half-extent FLOOR_SIZE whose top
 // surface is at y = 0 (shared/physics.js lowers it by its half-thickness).
@@ -106,10 +147,11 @@ export const FLOOR_THICKNESS = 0.1
 
 // --- Spawning ----------------------------------------------------------------
 // Players appear this high above the floor and drop in. A standing capsule's
-// centre is at HALF_HEIGHT + RADIUS = 1, so 2 is a short, visible fall.
+// centre is at about HALF_HEIGHT + RADIUS = 1, so 2 is a short, visible fall.
 export const SPAWN_HEIGHT = 2
-// Spawn points are random within +/- this distance of the origin on x and z,
-// so newcomers do not land inside each other.
+// Spawn points are random within +/- this distance of the origin on x and z.
+// Players pass through each other, so the spread is only there to make
+// newcomers easy to tell apart.
 export const SPAWN_SPREAD = 4
 // A player whose body falls below this height has left the floor and would
 // otherwise fall forever; they are put back at their spawn point. Enforced in

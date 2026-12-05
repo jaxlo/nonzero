@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseDebugParams, createScriptedInput, TURN_RATE } from '../src/client/debug.js'
 import { createPredictor } from '../src/client/prediction.js'
-import { initRapier, createPhysicsWorld, createPlayerBody } from '../src/shared/physics.js'
+import { initRapier, createPhysicsWorld, createCharacter } from '../src/shared/physics.js'
 import { TICK_RATE_HZ, MOVEMENT_SPEED, SPAWN_HEIGHT } from '../src/shared/constants.js'
 
 /** Play a script from its start for `ticks` ticks and return the snapshots. */
@@ -88,8 +88,9 @@ test('a scripted walk drives the real predictor: forward at yaw 0 moves along +Z
   await initRapier()
   const world = createPhysicsWorld()
   const spawn = { x: 1, y: SPAWN_HEIGHT, z: -2 }
-  const body = createPlayerBody(world, spawn.x, spawn.y, spawn.z)
-  const predictor = createPredictor({ world, body, spawn })
+  const character = createCharacter(world, spawn.x, spawn.y, spawn.z)
+  const body = character.body
+  const predictor = createPredictor({ world, character, spawn })
   const input = createScriptedInput(parseDebugParams('?debug&script=w:1,r:0').script)
   input.start()
 

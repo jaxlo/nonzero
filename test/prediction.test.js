@@ -3,11 +3,11 @@
 // a "client" world fed the same inputs, exactly as in the game.
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { initRapier, createPhysicsWorld, createPlayerBody } from '../src/shared/physics.js'
+import { initRapier, createPhysicsWorld, createCharacter, getCharacterState, setCharacterState } from '../src/shared/physics.js'
 import { applyMovementInput } from '../src/shared/movement.js'
 import { applyPlayerInput, settleAfterStep } from '../src/shared/rules.js'
 import { createEmptyInput } from '../src/shared/input.js'
-import { createPredictor, readBodyState } from '../src/client/prediction.js'
+import { createPredictor } from '../src/client/prediction.js'
 import { SPAWN_HEIGHT, RECONCILE_POSITION_EPSILON, PREDICTION_HISTORY_MAX } from '../src/shared/constants.js'
 
 before(async () => { await initRapier() })
@@ -16,23 +16,23 @@ const input = (seq, overrides = {}) => ({ ...createEmptyInput(seq), seq, ...over
 
 function makeClient() {
   const world = createPhysicsWorld()
-  const body = createPlayerBody(world, 0, SPAWN_HEIGHT, 0)
-  return { world, body, predictor: createPredictor({ world, body }) }
+  const character = createCharacter(world, 0, SPAWN_HEIGHT, 0)
+  return { world, character, body: character.body, predictor: createPredictor({ world, character }) }
 }
 
 function makeServer() {
   const world = createPhysicsWorld()
-  const body = createPlayerBody(world, 0, SPAWN_HEIGHT, 0)
-  const apply = (inp) => { applyMovementInput(body, inp); world.step(); return readBodyState(body) }
-  return { world, body, apply }
+  const character = createCharacter(world, 0, SPAWN_HEIGHT, 0)
+  const apply = (inp) => { applyMovementInput(character, inp); world.step(); return getCharacterState(character) }
+  return { world, character, body: character.body, apply }
 }
 
 test('with nothing to compare against (ack = -1), reconcile does nothing', () => {
   const c = makeClient()
   c.predictor.step(input(0))
-  const before = readBodyState(c.body)
+  const before = getCharacterState(c.character)
   assert.equal(c.predictor.reconcile({ x: 9, y: 9, z: 9, vx: 0, vy: 0, vz: 0 }, -1), null)
-  assert.deepEqual(readBodyState(c.body), before)
+  assert.deepEqual(getCharacterState(c.character), before)
   assert.equal(c.predictor.pending, 1, 'history kept until the server acks')
 })
 
@@ -76,23 +76,22 @@ test('a divergence is corrected by rewinding to the server state and replaying l
 
   // Reference: what a client that had been at `authority` after seq 4 would predict for seq 5..9.
   const ref = makeServer()
-  ref.body.setTranslation({ x: authority.x, y: authority.y, z: authority.z }, true)
-  ref.body.setLinvel({ x: authority.vx, y: authority.vy, z: authority.vz }, true)
+  setCharacterState(ref.character, authority)
   let expected
   for (let seq = 5; seq < 10; seq++) expected = ref.apply(input(seq, { forward: true }))
-  assert.deepEqual(readBodyState(c.body), expected, 'replay reproduces the reference exactly')
+  assert.deepEqual(getCharacterState(c.character), expected, 'replay reproduces the reference exactly')
 })
 
 test('history entries older than the ack are discarded; an ack we no longer hold is ignored', () => {
   const c = makeClient()
   for (let seq = 0; seq < PREDICTION_HISTORY_MAX + 10; seq++) c.predictor.step(input(seq))
   assert.equal(c.predictor.pending, PREDICTION_HISTORY_MAX, 'history is bounded')
-  const before = readBodyState(c.body)
+  const before = getCharacterState(c.character)
   assert.equal(c.predictor.reconcile({ x: 50, y: 50, z: 50, vx: 0, vy: 0, vz: 0 }, 3), null, 'seq 3 fell off the history')
-  assert.deepEqual(readBodyState(c.body), before)
+  assert.deepEqual(getCharacterState(c.character), before)
   // A later ack we do hold culls everything before it.
   const ackSeq = PREDICTION_HISTORY_MAX + 5
-  c.predictor.reconcile(readBodyState(c.body), ackSeq)
+  c.predictor.reconcile(getCharacterState(c.character), ackSeq)
   assert.equal(c.predictor.pending, PREDICTION_HISTORY_MAX + 10 - ackSeq - 1)
 })
 
@@ -107,8 +106,8 @@ test('a predicted reset matches the server exactly, so pressing R causes no corr
     // Server lags by 3 ticks and applies the same rules.
     if (seq >= 3) {
       const sseq = seq - 3
-      applyPlayerInput(s.body, script(sseq), spawn); s.world.step(); settleAfterStep(s.body, spawn)
-      if (sseq % 3 === 0) assert.equal(c.predictor.reconcile(readBodyState(s.body), sseq), null, `correction at ack ${sseq}`)
+      applyPlayerInput(s.character, script(sseq), spawn); s.world.step(); settleAfterStep(s.character, spawn)
+      if (sseq % 3 === 0) assert.equal(c.predictor.reconcile(getCharacterState(s.character), sseq), null, `correction at ack ${sseq}`)
     }
     if (seq === 12) {
       const t = c.body.translation()
