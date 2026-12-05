@@ -17,8 +17,10 @@
 //             or "n/a" in a browser that does not allow measuring it
 //   draws     draw calls and triangles of the last frame (renderer.info).
 //             Draw calls cost CPU; triangles are comparatively cheap
-//             (design.md section 2). Anything drawn as lines, which includes
-//             every wireframe material, is not counted as triangles.
+//             (design.md section 2). A wireframe material draws each
+//             triangle as three lines, which Three.js counts as lines and
+//             not as triangles; drawnTriangles() counts them back, so the
+//             wireframe view shows the triangles it draws instead of 0.
 //   scale     the resolution scale and the drawing-buffer size it gives
 //   features  one control per entry in the feature registry (client/features.js)
 //
@@ -58,6 +60,19 @@ const GUIDE_COLOR = '#888'
 /** Height of a frame time on the graph. */
 function msToPixels(ms) {
   return Math.round((Math.min(ms, GRAPH_MAX_MS) / GRAPH_MAX_MS) * GRAPH_HEIGHT)
+}
+
+/**
+ * The triangles of the last render() call, those drawn as wireframes
+ * included. Three.js counts a wireframe (gl.LINES over an index of three
+ * edges per triangle) as lines, three per triangle, and the scene draws no
+ * other lines, so lines / 3 is the triangles drawn that way.
+ *
+ * @param {{ render: { triangles: number, lines: number } }} info  renderer.info
+ * @returns {number}
+ */
+export function drawnTriangles(info) {
+  return info.render.triangles + Math.round(info.render.lines / 3)
 }
 
 /**
@@ -202,7 +217,7 @@ export function createProfiler({ element, renderer, features, gpuTimer, open = f
         // last render() call from renderer.info.
         gpuMs,
         drawCalls: renderer.info.render.calls,
-        triangles: renderer.info.render.triangles,
+        triangles: drawnTriangles(renderer.info),
       }
       sum = { frameMs: 0, simMs: 0, sceneMs: 0, renderMs: 0 }
       frames = 0

@@ -35,7 +35,7 @@ import { createPredictor } from './prediction.js'
 import { createRemotePlayers } from './remote-players.js'
 import { createHud } from './hud.js'
 import { createFeatures } from './features.js'
-import { createProfiler } from './profiler.js'
+import { createProfiler, drawnTriangles } from './profiler.js'
 import { registerResolution } from './resolution.js'
 import { registerFakePlayers } from './fake-players.js'
 import { createAvatars, loadAvatar, registerAvatars } from './avatars.js'
@@ -251,7 +251,7 @@ if (debug) {
       avatars: { ...avatars.stats(), clip: playerFigure.clip },
       world: drawnWorld.debugState(), // level (null: the demo assets), triangles, dayFraction, lightIntensity; {} while loading
       drawCalls: renderer.info.render.calls,
-      triangles: renderer.info.render.triangles,
+      triangles: drawnTriangles(renderer.info), // wireframes included (client/profiler.js)
       // "llvmpipe" or "SwiftShader" here means software rendering, and frame
       // times measured on it say nothing about a real GPU.
       gpu: gpuInfo ? gl.getParameter(gpuInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
