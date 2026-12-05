@@ -25,7 +25,9 @@
 // and shared/daytime.js turns the two into a day fraction, the one light and
 // the colormap keyframes. Every client computes the same, so everyone sees
 // the same sky. Every frame this module writes the result into the shader's
-// uniforms; that is all a day/night cycle costs.
+// uniforms; that is all a day/night cycle costs. It also writes the light,
+// the fog and the colormap's tints of the moment into the avatars' uniforms
+// (client/avatars.js), so the players stand in the same time of day.
 //
 // Features (client/features.js), all measured by switching them:
 //
@@ -95,6 +97,42 @@ function createSky(material) {
   return sky
 }
 
+// sRGB 0..1 to linear: the avatars' colours are linear (Three.js converts
+// them when it reads '#rrggbb'), the colormap's are sRGB.
+const linear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+
+/**
+ * What each keyframe of the colormap does to a colour, as two linear RGB
+ * factors: `shade` for a face that gets no light (level 0) and `lit` for one
+ * facing the light (the top level), both relative to noon in full light.
+ * Averaged over the palette's entries that are not emissive. The avatars
+ * multiply their own colours by these (client/avatars.js), which puts them
+ * under the same time of day as the world without a colormap of their own.
+ *
+ * @param {{ data: Uint8Array, entries: number, lightLevels: number, keyframes: number }} colormap
+ * @returns {{ shade: number[], lit: number[] }[]}  one per keyframe
+ */
+export function colormapTints({ data, entries, lightLevels, keyframes }) {
+  const noon = colormapKeyframes(0.25).from
+  const at = (entry, level, keyframe) => ((keyframe * lightLevels + level) * entries + entry) * 4
+  const sum = (level, keyframe) => {
+    const total = [0, 0, 0]
+    for (let entry = 0; entry < entries; entry++) {
+      const reference = at(entry, lightLevels - 1, noon)
+      // Emissive entries keep their colour all day; entries past the palette are black.
+      if (data[reference + 3] !== 0 || data[reference] + data[reference + 1] + data[reference + 2] === 0) continue
+      for (let channel = 0; channel < 3; channel++) total[channel] += linear(data[at(entry, level, keyframe) + channel] / 255)
+    }
+    return total
+  }
+  const reference = sum(lightLevels - 1, noon)
+  const relative = (total) => total.map((value, channel) => value / reference[channel])
+  return Array.from({ length: keyframes }, (_, keyframe) => ({
+    shade: relative(sum(0, keyframe)),
+    lit: relative(sum(lightLevels - 1, keyframe)),
+  }))
+}
+
 /**
  * Register the world's features and start loading it.
  *
@@ -107,16 +145,18 @@ function createSky(material) {
  * @param {THREE.Object3D} context.floor      the wireframe floor, hidden once a level is drawn
  * @param {() => number | null} context.dayStart  server time at which a day began; null before the welcome
  * @param {string} context.levelName           which scene under /baked/scenes/ is the level
+ * @param {ReturnType<import('./avatars.js').createAvatars>} context.avatars  lit and fogged like the world
  * @returns {{loaded: Promise<void>, debugState: () => object}}
  *   `loaded` settles when loading has ended, whether it worked or not (a
  *   failure is a console.error); `debugState` is for window.debugState and
  *   is empty until something is drawn.
  */
-export function registerWorld({ features, scene, camera, clock, onFrame, floor, dayStart, levelName }) {
+export function registerWorld({ features, scene, camera, clock, onFrame, floor, dayStart, levelName, avatars }) {
   const materials = createWorldMaterials(camera)
   const uniforms = { ...materials.world.uniforms, ...materials.sky.uniforms }
   const sky = createSky(materials.sky)
   let skyColours = null // from the colormap file: nine bytes per keyframe
+  let tints = null      // colormapTints() of the colormap, for the avatars
   let drawn = null      // what is on screen, for debugState: { level, triangles }
   let fraction = 0.25   // the day fraction on screen; noon until the server's time is known
 
@@ -170,6 +210,20 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
       })
     }
 
+    // The avatars: the same light and fog, and the colormap's tints of the moment.
+    const { lighting } = avatars
+    lighting.lightDirection.value.copy(uniforms.lightDirection.value)
+    lighting.lightIntensity.value = light.intensity
+    lighting.fogColor.value.copy(uniforms.fogColor.value)
+    lighting.fogDensity.value = uniforms.fogDensity.value
+    if (tints) {
+      for (const which of ['shade', 'lit']) {
+        const a = tints[from][which]
+        const b = tints[to][which]
+        lighting[`${which}Tint`].value.set(...[0, 1, 2].map((channel) => a[channel] + (b[channel] - a[channel]) * blend))
+      }
+    }
+
     if (grain === 'white') uniforms.grainShift.value.x = frame % 4096
     if (grain === 'pulse') {
       // A new offset of the 4 x 4 matrix, 0..3 each way, PULSE_HZ times a second.
@@ -192,6 +246,7 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
     texture.needsUpdate = true
     uniforms.colormap.value = texture
     skyColours = colormap.sky
+    tints = colormapTints(colormap)
 
     const level = await fetchMesh(`${BAKED_URL}scenes/${levelName}.mesh.bin`)
     if (level) {

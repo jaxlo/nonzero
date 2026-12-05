@@ -55,8 +55,11 @@
 // every material, this one included, so the figures appear in their bind
 // pose: standing at the right place, facing the right way, not animated.
 //
-// SHADING is one small function in the vertex shader, light(), marked below.
-// It is a stand-in until the avatar shares the world's shader.
+// SHADING is one small function in the vertex shader, light(), marked below,
+// fed with the world's light of the moment, plus the world's fog in the
+// fragment shader. It is a stand-in until the avatar shares the world's
+// shader: the figure's colours are not looked up in the colormap, and the
+// world's grain does not touch it.
 
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -104,13 +107,18 @@ const VERTEX_SHADER = /* glsl */ `
   }
 
   // ---- LIGHTING: the one function to replace -------------------------------
-  // A stand-in until the avatar shares the world's shader: one fixed light,
-  // per face, no time of day. It is the light of the bake's preview pictures
-  // (src/bake/preview.js), so a figure in the game is lit like its sheet:
-  // 0.25 for a face turned away from the light, 1 for one facing it.
-  float light(vec3 worldNormal) {
-    const vec3 TOWARDS_LIGHT = normalize(vec3(1.0, 5.0, 3.0));
-    return 0.25 + 0.75 * (0.5 + 0.5 * dot(worldNormal, TOWARDS_LIGHT));
+  // A stand-in until the avatar shares the world's shader, but under the
+  // world's light: the one light of the moment (sun or moon, D22) and, from
+  // the colormap, what that time of day does to a colour in shade and in
+  // full light (shadeTint, litTint; see client/world.js). The world looks a
+  // face's colour up in the colormap; the figure multiplies its own colour.
+  // Before the world is loaded it is noon under a fixed light.
+  uniform vec3 lightDirection;  // towards the light
+  uniform float lightIntensity;
+  uniform vec3 shadeTint;
+  uniform vec3 litTint;
+  vec3 light(vec3 worldNormal) {
+    return mix(shadeTint, litTint, lightIntensity * max(dot(worldNormal, lightDirection), 0.0));
   }
   // ---------------------------------------------------------------------------
 
@@ -133,11 +141,18 @@ const VERTEX_SHADER = /* glsl */ `
   }
 `
 
+// The world's fog (client/world-material.js), applied the same way: after
+// the conversion to sRGB, because the world mixes its sRGB colours with an
+// sRGB fog colour.
 const FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 fogColor;
+  uniform float fogDensity;
   varying vec3 vColor;
   void main() {
     gl_FragColor = vec4(vColor, 1.0);
     #include <colorspace_fragment>
+    float d = fogDensity / gl_FragCoord.w;
+    gl_FragColor.rgb = mix(fogColor, gl_FragColor.rgb, exp(-d * d));
   }
 `
 
@@ -251,6 +266,17 @@ export function createAvatars(scene, data) {
   // White wireframe, tinted per instance by instanceColor.
   const capsules = addMesh(capsuleGeometry(), new THREE.MeshBasicMaterial({ wireframe: true }))
 
+  // The world's light and fog, which client/world.js writes every frame.
+  // Tints are linear RGB factors, the fog colour is sRGB (as in the world).
+  const lighting = {
+    lightDirection: { value: new THREE.Vector3(1, 5, 3).normalize() },
+    lightIntensity: { value: 1 },
+    shadeTint: { value: new THREE.Vector3(0.25, 0.25, 0.25) },
+    litTint: { value: new THREE.Vector3(1, 1, 1) },
+    fogColor: { value: new THREE.Vector3() },
+    fogDensity: { value: 0 },
+  }
+
   let figures = null
   let clips = null // { idle, run, fall }: each { name, firstFrame, frameCount, duration }
   let runCycleMetres = 0
@@ -273,7 +299,7 @@ export function createAvatars(scene, data) {
     const geometry = figureGeometry(data)
     geometry.setAttribute('poseRow', rows)
     figures = addMesh(geometry, new THREE.ShaderMaterial({
-      uniforms: { poseTexture: { value: poseTexture } },
+      uniforms: { poseTexture: { value: poseTexture }, ...lighting },
       vertexShader: VERTEX_SHADER,
       fragmentShader: FRAGMENT_SHADER,
     }))
@@ -310,6 +336,9 @@ export function createAvatars(scene, data) {
   }
 
   return {
+    /** The figures' light and fog uniforms; client/world.js sets their values every frame. */
+    lighting,
+
     /**
      * The state of one player's figure. Keep it for as long as the player
      * exists and pass it to draw() every frame.

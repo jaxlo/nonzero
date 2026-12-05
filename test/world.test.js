@@ -9,7 +9,8 @@ import * as THREE from 'three'
 import { buildColormap } from '../src/bake/colormap.js'
 import { createFeatures } from '../src/client/features.js'
 import { registerWireframe } from '../src/client/renderer.js'
-import { registerWorld } from '../src/client/world.js'
+import { colormapTints, registerWorld } from '../src/client/world.js'
+import { createAvatars } from '../src/client/avatars.js'
 import { encodeColormap } from '../src/shared/colormap-format.js'
 import { DAY_LENGTH_SECONDS } from '../src/shared/constants.js'
 import { directionalLight } from '../src/shared/daytime.js'
@@ -44,6 +45,7 @@ async function setup(t, files, { search = '', synced = true } = {}) {
     floor: new THREE.Group(),
     dayStart: () => state.dayStart,
     levelName: 'testyard',
+    avatars: createAvatars(new THREE.Scene(), null),
   }
   const world = registerWorld(context)
   await world.loaded
@@ -114,7 +116,7 @@ test('a page instead of a mesh (the dev server\'s answer for a missing file) cou
   const floor = new THREE.Group()
   const world = registerWorld({
     features: createFeatures(), scene, camera: new THREE.PerspectiveCamera(), clock: { isSynced: () => false },
-    onFrame: () => {}, floor, dayStart: () => null, levelName: 'testyard',
+    onFrame: () => {}, floor, dayStart: () => null, levelName: 'testyard', avatars: createAvatars(new THREE.Scene(), null),
   })
   await world.loaded
   assert.equal(errors.mock.callCount(), 0)
@@ -199,7 +201,7 @@ test('the pulsing dither holds its matrix still and moves it four times a second
 })
 
 test('a fixed day fraction sets the light, the keyframes and the sky colours of that moment', async (t) => {
-  const { features, drawn, sky, frame, world } = await setup(t, WITH_LEVEL)
+  const { features, drawn, sky, frame, world, avatars } = await setup(t, WITH_LEVEL)
   const uniforms = drawn[0].material.uniforms
   /** which: 0 zenith, 1 horizon, 2 fog (bake/colormap.js). */
   const skyColour = (keyframe, which) => [0, 1, 2].map((channel) => colormap.sky[keyframe * 9 + which * 3 + channel] / 255)
@@ -219,6 +221,14 @@ test('a fixed day fraction sets the light, the keyframes and the sky colours of 
   assertColour(sky.material.uniforms.skyHorizon, skyColour(3, 1), 'horizon')
   assertColour(uniforms.fogColor, skyColour(3, 2), 'fog')
   assert.equal(world.debugState().dayFraction, 0.75)
+  // The avatars get the same light and fog, and the night's tints.
+  const { lighting } = avatars
+  assert.deepEqual(lighting.lightDirection.value.toArray(), [moon.x, moon.y, moon.z])
+  assert.equal(lighting.lightIntensity.value, 1)
+  assertColour(lighting.fogColor, skyColour(3, 2), 'the avatars\' fog')
+  assert.equal(lighting.fogDensity.value, uniforms.fogDensity.value)
+  assertColour(lighting.litTint, colormapTints(colormap)[3].lit, 'the avatars\' light at night')
+  assertColour(lighting.shadeTint, colormapTints(colormap)[3].shade, 'the avatars\' shade at night')
 
   features.set('dayFraction', 0.375) // half way from noon (1) to dusk (2)
   frame()
@@ -229,6 +239,16 @@ test('a fixed day fraction sets the light, the keyframes and the sky colours of 
   features.set('dayFraction', 0.5) // sunset: the hand-over, no directional light
   frame()
   assert.ok(uniforms.lightIntensity.value < 1e-9)
+})
+
+test('the avatars\' tints: noon in full light is 1, shade is darker, and night is darker and bluer than noon', () => {
+  const tints = colormapTints(colormap)
+  assert.equal(tints.length, colormap.keyframes)
+  const [, noon, , night] = tints
+  noon.lit.forEach((value) => assert.ok(near(value, 1)))
+  for (const { shade, lit } of tints) shade.forEach((value, channel) => assert.ok(value < lit[channel], `shade ${shade} under lit ${lit}`))
+  night.lit.forEach((value, channel) => assert.ok(value < 0.8 * noon.lit[channel], `night ${night.lit}`))
+  assert.ok(night.lit[2] > night.lit[0], `night is bluer than it is red: ${night.lit}`)
 })
 
 test('the time of day follows the server clock once the welcome has said when the day began', async (t) => {
