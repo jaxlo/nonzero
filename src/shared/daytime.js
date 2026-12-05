@@ -127,13 +127,18 @@ export function sunIntensity(fraction) {
  * keyframe's time, blend is 0 and `from` is that keyframe. After the last
  * keyframe (night) the pair wraps around to the first (dawn).
  *
+ * Like the sun functions above, this accepts any number and wraps it, so a
+ * caller may write "a quarter of a day earlier" as fraction - 0.25. The
+ * wrap is done by hand because JavaScript's % keeps the sign of a negative
+ * number, which would give a keyframe index of -1.
+ *
  * @param {number} fraction  day fraction, see dayFraction()
  * @returns {{from:number, to:number, blend:number}} indices into
  *   KEYFRAME_NAMES, and blend in [0, 1)
  */
 export function colormapKeyframes(fraction) {
   const count = KEYFRAME_NAMES.length
-  const position = fraction * count
+  const position = (fraction - Math.floor(fraction)) * count
   const from = Math.floor(position) % count
   return { from, to: (from + 1) % count, blend: position - Math.floor(position) }
 }

@@ -107,6 +107,20 @@ test('each colormap keyframe is exact at its quarter of the day', () => {
   assert.deepEqual(colormapKeyframes(0.875), { from: 3, to: 0, blend: 0.5 }, 'night blends back into dawn')
 })
 
+test('a fraction outside [0, 1) wraps to the same keyframes as the sun does, also below zero', () => {
+  // The sun functions are periodic, so "a quarter of a day earlier" may be
+  // written as fraction - 0.25. The keyframes must follow the same sun.
+  assert.deepEqual(colormapKeyframes(-0.125), colormapKeyframes(0.875))
+  assert.deepEqual(colormapKeyframes(-0.75), colormapKeyframes(0.25))
+  assert.deepEqual(colormapKeyframes(1), colormapKeyframes(0))
+  assert.deepEqual(colormapKeyframes(2.375), colormapKeyframes(0.375))
+  for (const f of [-1e-18, -1e-9, -3, -0.999, 1 + 1e-9, 41.7]) {
+    const { from, to, blend } = colormapKeyframes(f)
+    assert.ok([0, 1, 2, 3].includes(from) && to === (from + 1) % 4, `fraction ${f}: from ${from}, to ${to}`)
+    assert.ok(blend >= 0 && blend < 1, `fraction ${f}: blend ${blend}`)
+  }
+})
+
 test('the two keyframe weights sum to one and no keyframe weight ever jumps', () => {
   /** The pair as one weight per keyframe, so pairs can be compared across a change of `from`. */
   const weights = (f) => {
