@@ -17,7 +17,8 @@
 //             or "n/a" in a browser that does not allow measuring it
 //   draws     draw calls and triangles of the last frame (renderer.info).
 //             Draw calls cost CPU; triangles are comparatively cheap
-//             (design.md section 2).
+//             (design.md section 2). Anything drawn as lines, which includes
+//             every wireframe material, is not counted as triangles.
 //   scale     the resolution scale and the drawing-buffer size it gives
 //   features  one control per entry in the feature registry (client/features.js)
 //
@@ -207,8 +208,6 @@ export function createProfiler({ element, renderer, features, gpuTimer, open = f
       frames = 0
       if (open) drawText()
     },
-
-    isOpen() { return open },
 
     /** Averages over the last half second (see frame()), or null during the first half second. */
     stats() { return latest },
