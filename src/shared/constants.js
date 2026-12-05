@@ -134,7 +134,8 @@ export const CHARACTER_MAX_CLIMB_ANGLE = Math.PI / 4
 export const CHARACTER_MIN_SLIDE_ANGLE = (50 * Math.PI) / 180
 // Obstacles up to this high are stepped onto without a jump (there is none):
 // kerbs and the lip of a sunken court. 0.35 m is a tall stair; anything
-// higher reads as a wall and should block.
+// higher reads as a wall and blocks (Rapier's auto-step alone climbed up to
+// 0.45 m at a corner; shared/movement.js checks its result).
 export const CHARACTER_STEP_HEIGHT = 0.35
 // Free depth required on top of a step before it is climbed: the capsule's
 // radius, so that half the capsule is supported after the step. A smaller

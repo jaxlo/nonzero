@@ -66,6 +66,27 @@
 //     came out on the other side. So the player is raised only when there is
 //     room above (hasRoomAbove), and otherwise stands a few millimetres low.
 //
+// Checking the controller's step
+// -------------------------------
+// Rapier's auto-step (stepping onto anything up to CHARACTER_STEP_HEIGHT)
+// makes two mistakes where a capsule slides along a block and rounds its
+// corner, both found by walking at blocks from 72 directions
+// (test/character.test.js):
+//   - It lifts the capsule partway, onto the block's top edge, and the
+//     rounded bottom then rides up the edge like a slope. Blocks of 0.36 to
+//     0.45 m were climbed that way, although the step height is 0.35 m.
+//   - On blocks of 0.45 to 0.7 m a step that fails leaves the capsule up to
+//     5 cm inside the edge. The ground check then finds no ground and the
+//     player "falls" for one tick or more (the fall animation flickers).
+// Both are caught after the move: the capsule overlaps the level, or a
+// standing player's ground check hits a point more than the step height
+// above the ground they stood on. The move is then asked for again with
+// auto-step switched off, which keeps the player on the floor, sliding along
+// the block. A real kerb passes both checks, and a slope never needed
+// auto-step, so neither notices the fallback. Measured on the baked test yard
+// with random walks (2026-12-05): before, the capsule overlapped the level in
+// 111 of 286 000 ticks, up to 5.3 cm deep; with the check, in none of 78 000.
+//
 // Why not the usual recipe (apply gravity every tick and let the controller
 // stop it, with Rapier's snap-to-ground)? Both were measured on this floor:
 //   - pushing a walking capsule into the floor every tick made it bob by up
@@ -116,12 +137,14 @@ import {
 import { inputToMoveDirection } from './input.js'
 import {
   MOVEMENT_SPEED, MOVEMENT_ACCELERATION, FIXED_DT, GRAVITY,
-  CHARACTER_SKIN, CHARACTER_SNAP_DISTANCE, CHARACTER_SNAP_TOLERANCE, CHARACTER_GROUND_MIN_NORMAL_Y,
+  CHARACTER_SKIN, CHARACTER_SNAP_DISTANCE, CHARACTER_STEP_HEIGHT, CHARACTER_STEP_MIN_WIDTH,
+  PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SNAP_TOLERANCE, CHARACTER_GROUND_MIN_NORMAL_Y,
 } from './constants.js'
 
 const LEVEL_ONLY = RAPIER.QueryFilterFlags.ONLY_FIXED
 const DOWN = { x: 0, y: -1, z: 0 }
 const UP = { x: 0, y: 1, z: 0 }
+const STANDING_CENTRE = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
 
 /** True while the character stands on something. See "Staying on the ground". */
 export function isGrounded(character) {
@@ -140,6 +163,40 @@ export function isGrounded(character) {
 function hasRoomAbove(character, position, rotation, lift) {
   const { world, collider } = character
   return world.castShape(position, rotation, UP, collider.shape, 0, lift + CHARACTER_SKIN, false, LEVEL_ONLY) === null
+}
+
+/** The controller's answer for this tick's move, as the position it ends at. */
+function controllerMove(character, desired, from) {
+  const { controller, collider } = character
+  controller.computeColliderMovement(collider, desired, LEVEL_ONLY)
+  const move = controller.computedMovement()
+  return { x: from.x + move.x, y: from.y + move.y, z: from.z + move.z }
+}
+
+/**
+ * Sweep the capsule straight down from `next`. time_of_impact is the
+ * distance to the ground itself (the sweep moves one unit per unit of time),
+ * so the skin is added to the reach. normal1 is the normal of the level's
+ * surface at the hit, witness1 the point it hit (in world space: the level
+ * collider sits at the origin).
+ */
+function groundBelow(character, next, rotation, wasGrounded) {
+  const reach = wasGrounded ? CHARACTER_SNAP_DISTANCE : CHARACTER_SKIN
+  return character.world.castShape(next, rotation, DOWN, character.collider.shape, 0, CHARACTER_SKIN + reach, true, LEVEL_ONLY)
+}
+
+/**
+ * False when the controller's move shows one of the two auto-step mistakes
+ * described under "Checking the controller's step": the capsule ends inside
+ * the level, or a standing player ends on something that rises more than
+ * CHARACTER_STEP_HEIGHT above the ground they stood on.
+ */
+function moveIsSound(character, next, rotation, ground, from, wasGrounded) {
+  const { world, collider } = character
+  if (world.intersectionWithShape(next, rotation, collider.shape, LEVEL_ONLY) !== null) return false
+  if (!wasGrounded || !ground) return true
+  const feet = from.y - STANDING_CENTRE // the height of the ground the player stood on
+  return ground.witness1.y - feet <= CHARACTER_STEP_HEIGHT
 }
 
 /**
@@ -193,23 +250,23 @@ export function applyMovementInput(character, input) {
   const wasGrounded = isGrounded(character)
   velocity.y += GRAVITY.y * FIXED_DT
 
-  // 5. Ask the controller how far the capsule can actually go.
-  controller.computeColliderMovement(collider, {
-    x: velocity.x * FIXED_DT,
-    y: wasGrounded ? 0 : velocity.y * FIXED_DT,
-    z: velocity.z * FIXED_DT,
-  }, LEVEL_ONLY)
-  const move = controller.computedMovement()
+  // 5. Ask the controller how far the capsule can actually go, and ask again
+  //    without auto-step if its answer is one of auto-step's mistakes (see
+  //    "Checking the controller's step"). The two calls use the same settings
+  //    as shared/physics.js gives every controller.
+  const desired = { x: velocity.x * FIXED_DT, y: wasGrounded ? 0 : velocity.y * FIXED_DT, z: velocity.z * FIXED_DT }
   const from = body.translation()
-  const next = { x: from.x + move.x, y: from.y + move.y, z: from.z + move.z }
+  let next = controllerMove(character, desired, from)
+  let ground = groundBelow(character, next, rotation, wasGrounded)
+  if (!moveIsSound(character, next, rotation, ground, from, wasGrounded)) {
+    controller.disableAutostep()
+    next = controllerMove(character, desired, from)
+    controller.enableAutostep(CHARACTER_STEP_HEIGHT, CHARACTER_STEP_MIN_WIDTH, false)
+    ground = groundBelow(character, next, rotation, wasGrounded)
+  }
 
-  // 6. Ground check: sweep the capsule straight down from where it ended up.
-  //    time_of_impact is the distance to the ground itself (the sweep moves
-  //    one unit per unit of time), so the skin is added to the reach.
-  //    normal1 is the normal of the level's surface at the hit; see
-  //    CHARACTER_GROUND_MIN_NORMAL_Y for why it is looked at.
-  const reach = wasGrounded ? CHARACTER_SNAP_DISTANCE : CHARACTER_SKIN
-  const ground = world.castShape(next, rotation, DOWN, collider.shape, 0, CHARACTER_SKIN + reach, true, LEVEL_ONLY)
+  // 6. Ground check, from where the capsule ended up (groundBelow). See
+  //    CHARACTER_GROUND_MIN_NORMAL_Y for why the normal is looked at.
   if (ground && ground.normal1.y > CHARACTER_GROUND_MIN_NORMAL_Y) {
     velocity.y = 0
     // Place the player exactly one skin above the ground: lowered after

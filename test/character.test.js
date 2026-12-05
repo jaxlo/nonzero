@@ -561,3 +561,48 @@ test('on rolling terrain prediction is exact: against a crowded server, and afte
   assert.ok(corrected > holds / 2, `most holds needed a correction (${corrected} of ${holds})`)
   serverWorld.free(); clientWorld.free()
 })
+
+// Walking at a 4 x 4 m block from 72 directions, each aimed a little off the
+// centre so the capsule slides along a face and rounds a corner. Rapier's
+// auto-step used to go wrong there: it lifted the capsule onto the block's
+// edge, from where it climbed blocks up to 0.45 m (CHARACTER_STEP_HEIGHT is
+// 0.35), and on blocks 0.45 to 0.7 m high it left the capsule up to 5 cm
+// inside the edge, where the ground check found no ground and the player
+// "fell" for a tick or more. The block is tried as boxes and as a mesh.
+function walkAtBlock(height, visit) {
+  const floor = { halfExtents: [20, 0.1, 20], position: [0, -0.1, 0] }
+  const block = { halfExtents: [2, height / 2, 2], position: [0, height / 2, 0] }
+  for (const level of [{ boxes: [floor, block] }, meshLevelFromBoxes([floor, block])]) {
+    const world = createPhysicsWorld(level)
+    for (let a = 0; a < 72; a++) {
+      const angle = (a / 72) * 2 * Math.PI
+      const c = createCharacter(world, Math.sin(angle) * 6, STANDING, Math.cos(angle) * 6)
+      const yaw = angle + Math.PI + (((a * 7) % 11) - 5) * 0.05
+      for (let t = 0; t < 60; t++) {
+        tick(c, { forward: true, yaw }, t)
+        visit(c, `${level.boxes ? 'boxes' : 'mesh'}, direction ${a}, tick ${t}`)
+      }
+      removeCharacter(c)
+    }
+    world.free()
+  }
+}
+
+test('a block lower than the step height is climbed from every direction, and a higher one from none', () => {
+  const climbed = new Set() // of 'boxes, direction 5' and the like
+  walkAtBlock(0.3, (c, where) => { if (position(c).y > STANDING + 0.25) climbed.add(where.split(', tick')[0]) })
+  assert.equal(climbed.size, 2 * 72)
+  for (const height of [0.4, 0.45]) {
+    walkAtBlock(height, (c, where) => assert.ok(position(c).y < STANDING + 0.2, `${height} m block climbed: ${where}`))
+  }
+})
+
+test('walking along a block 0.45 to 0.7 m high never sinks into its edge or leaves the ground', () => {
+  for (const height of [0.45, 0.5, 0.6, 0.7]) {
+    walkAtBlock(height, (c, where) => {
+      const at = position(c)
+      assert.equal(c.world.intersectionWithShape(at, c.body.rotation(), c.collider.shape, RAPIER.QueryFilterFlags.ONLY_FIXED), null, `${height} m: inside the block, ${where}`)
+      assert.ok(isGrounded(c), `${height} m: in the air, ${where}`)
+    })
+  }
+})
