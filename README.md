@@ -17,7 +17,8 @@ npm ci              # install
 npm run dev         # game server on :8787 + Vite dev server on http://localhost:5173
 npm test            # unit, integration and acceptance tests (node --test, no extra dependency)
 
-npm run build       # production client build into dist/
+npm run bake        # turn assets/*.js into meshes, preview pictures and reports under public/baked/
+npm run build       # the bake, then the production client build into dist/
 npm run prod        # one process serving dist/ and the game on :8080 (PORT to change)
 ```
 

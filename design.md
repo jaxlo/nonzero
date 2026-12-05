@@ -6,7 +6,12 @@ reopened later with its original reasoning in view. Netcode design lives in
 CLAUDE.md and the README; this file only touches netcode where the visual
 work forces a change.
 
-Nothing in this file is implemented yet. Last updated 2026-12-04.
+Implemented so far (2026-12-05): the profiler, feature registry and dynamic
+resolution (D3, D13, D15); the SDF library, the bake with surface nets, and
+the preview and report loop (D5, D7, D8, A1, A2, A6); the kinematic
+controller without player-to-player collision (D19, D20). No baked mesh is
+drawn or collided with yet. Everything else is still design. The change log
+at the end lists what differed from the plan.
 
 **Status legend**
 
@@ -229,6 +234,17 @@ Design rules that follow:
 - **Known hazards:** QEF solutions can leave the cell (clamp, or fall back
   to the mass point); thin walls produce non-manifold vertices; self
   intersections are possible. All are visual, none affect collision (D8).
+- **As implemented (2026-12-05, surface nets only).** Three things differ
+  from the textbook method; each fixed a defect seen in a preview and is
+  explained at the top of `src/bake/mesher.js`.
+  - Edge crossings are found by halving the edge until the sign change is
+    located, not by interpolating the two distances. Distances inside a
+    union are wrong near seams, which dented stacked boxes by up to 6 cm.
+  - Grid points sit half a cell plus a small nudge off the round numbers,
+    so that no sample lands exactly on a face written at a round number.
+  - The material is taken once per quad, where the surface crosses the
+    quad's grid edge, not per triangle. Per triangle, a material boundary
+    on a flat wall came out as saw teeth.
 - **Revisit when:** bake time or mesher defects dominate the work.
 
 ### D7. Facet size: 25 cm default `DECIDED`, per-asset override `DEFAULT`
@@ -805,3 +821,17 @@ lookups built behind a toggle, D4).
   player-to-player collision) and D21 (speed unchanged) as defaults.
 - 2026-12-05: D19 and D20 implemented. Added the "as implemented" notes to
   D19 and the one-collider constraint to D9.
+- 2026-12-05: first overnight wave merged on `overnight/integration`:
+  profiler and features (D3, D13, D15), SDF library and bake (D5, D7, D8,
+  A1, A2), preview and report (A6). Differences from the plan:
+  - D6: surface nets only, with the three notes added there. Dual
+    contouring and planar simplification are not merged.
+  - D8: the bake's cache key includes the source of the bake code, so
+    there is no version number. A8 (sandboxing the bake) is not done.
+  - A6: the report has no bake time (it would make output differ between
+    runs) and "features thinner than the grid" is a separate list of
+    warnings computed from the tree, not from the mesh.
+  - D15: the panel is its own module, `src/client/profiler.js`, beside the
+    HUD. Dynamic resolution and the forced scale are one control.
+  - Previews are written next to the meshes in `public/baked/`, so they
+    are also copied into `dist/`.

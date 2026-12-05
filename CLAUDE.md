@@ -20,13 +20,14 @@ npm ci              # install from the lockfile
 npm run dev         # game server on :8787 + Vite dev server on :5173 (via concurrently)
 npm run server      # game server only (same as npm start)
 npm test            # everything under test/ with node --test (~5 s)
-npm run build       # vite build -> dist/
+npm run bake        # assets/*.js -> public/baked/ (meshes, preview sheets, reports); see "Assets and the bake"
+npm run build       # the bake, then vite build -> dist/
 npm run prod        # node src/prod.js: dist/ and the WebSocket on one port ($PORT, default 8080); build first
 ```
 
 Single file: `node --test test/prediction.test.js`. To filter by name, combine `--test-name-pattern` with a single file only. Across the whole glob, a file whose tests are all filtered out still runs its top-level `before` hook (an in-process server) but never its `after`, so the command never exits.
 
-Container: `podman build -t nonzero-prod .` then `podman run --rm -p 8080:8080 localhost/nonzero-prod` (the Containerfile runs the build and `src/prod.js`).
+Container: `podman build -t nonzero-prod .` then `podman run --rm -p 8080:8080 localhost/nonzero-prod` (the Containerfile runs the bake, the build and `src/prod.js`).
 
 Production knobs: `PORT`, and `NONZERO_DIST_DIR` to serve built files from another directory (the prod test uses it).
 
@@ -145,7 +146,7 @@ Measured in headless Firefox on the development machine (2026-12-05, capsule-and
 
 ## Looking at a mesh
 
-Generated geometry is checked without a browser (design.md A6). Three pure-Node modules under `src/bake/` take a mesh `{ positions: Float32Array, materials: Uint8Array }` (9 floats per triangle, not indexed, metres, +Y up, counter-clockwise from outside; one palette index per triangle):
+Generated geometry is checked without a browser (design.md A6). For an asset under `assets/`, run `npm run bake` and open `public/baked/<name>.png` with the Read tool; the numbers are the `report` field of `public/baked/<name>.json`. For any other mesh, call the modules directly, as below. Three pure-Node modules under `src/bake/` take a mesh `{ positions: Float32Array, materials: Uint8Array }` (9 floats per triangle, not indexed, metres, +Y up, counter-clockwise from outside; one palette index per triangle):
 
 - `preview.js`: `renderViews(mesh, { paletteRGB, width, height })` returns a PNG contact sheet (1024x768 by default; `paletteRGB` is 768 bytes).
 - `report.js`: `analyseMesh(mesh)` returns the numbers.
@@ -186,7 +187,8 @@ Tests: `png`, `report` and `preview` (the last reads the sheet's pixels back; ha
 - `server/`: `game.js` is the transport-free simulation (`createGame()` with a plain `tick()`), `loop.js` the stoppable timer, `network.js` wires any `ws.WebSocketServer` to the game, `input-queue.js` the per-player input policy, `players.js` the registry. `index.js` is the dev entry (standalone WebSocket server on `WS_PORT`).
 - `src/prod.js` is the production entry: one HTTP server for `dist/` plus WebSocket upgrades on `WS_PATH`, reusing the same three server modules. Only static serving and shutdown live here.
 - `client/`: `main.js` wires everything; `loop.js` runs fixed ticks inside requestAnimationFrame and times the stages of a frame; `prediction.js`, `smoothing.js`, `clock.js`, `remote-players.js`, `input.js`, `network.js`, `renderer.js`, `hud.js`, `physics.js`, `player.js`; `debug.js` holds the `?debug` hooks (fixed camera, scripted input), see "Looking at the game". The measuring tools are `features.js` (the registry of runtime switches), `profiler.js` (the panel, key P), `resolution.js` (the dynamic-resolution decision, no DOM), `gpu-timer.js` and `fake-players.js`, see "Features and the profiler".
-- `scripts/shot.mjs` (outside `src/`) is the headless-Firefox screenshot tool.
+- `bake/` runs only in Node at build time and is never imported by the client or the server: `sdf.js`, `palette.js`, `random.js` and `mesher.js` turn asset code into triangles, `preview.js`, `report.js` and `png.js` show the result. See "Assets and the bake" and "Looking at a mesh". The one piece the game shares with it is `shared/mesh-format.js`.
+- Outside `src/`: `assets/` holds one module per asset, `scripts/bake.mjs` bakes them into `public/baked/` (gitignored; Vite copies it into `dist/`), and `scripts/shot.mjs` is the headless-Firefox screenshot tool.
 
 ### The per-tick contract (why prediction is exact)
 
@@ -245,9 +247,9 @@ npm run bake -- --watch   # the same, then re-bake when a file in assets/ is sav
 - `src/bake/random.js`: the seeded PRNG and noise that asset code uses instead of `Math.random`.
 - `src/bake/mesher.js`: surface nets, 0.25 m cells unless the asset sets `cellSize`. Output is `{ positions, materials }`: nine floats and one palette index per triangle, counter-clockwise from outside.
 - `src/shared/mesh-format.js`: `encodeMesh` / `decodeMesh` for the `.mesh.bin` files (shared, because the client will read them).
-- `scripts/bake.mjs`: the command above. Its cache key covers the asset's tree, its cell size and the source of the bake code itself, so there is no version number to bump.
+- `scripts/bake.mjs`: the command above. Per asset it writes `<name>.mesh.bin`, the preview sheet `<name>.png` and `<name>.json` (cache hash, warnings and the mesh `report`); see "Looking at a mesh" for how to read the last two. Its cache key covers the asset's tree, its cell size and the source of the bake code itself, so there is no version number to bump.
 
-Nothing loads the baked files yet: the client does not draw them and `npm run build` does not run the bake.
+`npm run build` and the Containerfile run the bake first, so the files are served at `/baked/<name>.mesh.bin`. Nothing loads them yet: the client does not draw them and the physics world does not use them.
 
 Things that are easy to get wrong:
 
