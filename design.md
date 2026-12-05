@@ -8,14 +8,16 @@ work forces a change.
 
 Implemented so far (2026-12-05): the profiler, feature registry and dynamic
 resolution (D3, D13, D15); the SDF library, the bake with surface nets, and
-the preview and report loop (D5, D7, D8, A1, A2, A6); the kinematic
-controller without player-to-player collision (D19, D20). Merged as modules
-with tests, but not yet called by the bake or the client: the QEF vertex
-solver and planar simplification (D6), thin-geometry primitives (A3), the
-rig and the avatar's skeleton and clips (D12, A4), the colormap (D4), the
-time of day with `dayStart` in the welcome message (D14, D22), and the
-measured blockout of the Sump with its layout rules (A5, section 6). No
-baked mesh is drawn or collided with yet. Everything else is still design.
+the preview and report loop (D5, D7, D8, A1, A2, A6); thin geometry in
+assets (A3); scenes as data, baked into one world mesh and one collision
+mesh with their checks, and a test scene, `scenes/testyard.js` (A5, D9,
+D10); the kinematic controller without player-to-player collision (D19,
+D20). Merged as modules with tests, but not yet called by the bake or the
+client: the QEF vertex solver and planar simplification (D6), the rig and
+the avatar's skeleton and clips (D12, A4), the colormap (D4), the time of
+day with `dayStart` in the welcome message (D14, D22), and the measured
+blockout of the Sump with its layout rules (A5, section 6). No baked mesh
+is drawn or collided with yet. Everything else is still design.
 The change log at the end lists what differed from the plan.
 
 **Status legend**
@@ -323,6 +325,25 @@ Design rules that follow:
   compound in Rapier 0.20, so "trimesh plus primitive colliders" above is
   not available as written: it is one trimesh, or one compound of
   primitives. See the header of `src/shared/physics.js`.
+- **As implemented (2026-12-05, `src/bake/asset.js` and `scene.js`): no
+  coarse pass by default.** A second pass at 50 cm loses what the level is
+  made of: a 30 cm wall or a kerb is thinner than two such cells and
+  vanishes, and a doorway comes out a different size from the one drawn.
+  So an asset's collision mesh is its own meshed tree, the same triangles
+  that are drawn (after whatever the mesher does to them, planar
+  simplification included), and the coarse pass is an option:
+  - `collisionCellSize` on an asset meshes its collision on another grid
+    (the coarse pass of the plan, per asset, where it is known to be safe);
+  - `collisionTree` returned by `build()` is a simpler shape to collide
+    with (a plain post for the lamp, a low wall for the railing);
+  - `collision: false` means nothing collides;
+  - thin geometry (A3) is never collided with.
+  The scene's collision file is the placed assets' collision meshes moved
+  and concatenated: one mesh, so one collider, but not a union. Surfaces
+  inside other solids (the ground under a wall) are still in it.
+- **Revisit when (added):** collision triangles dominate the server's step
+  time. Then give the large flat assets a `collisionCellSize`, or mesh the
+  scene's collision as one union so that buried surfaces disappear.
 
 ### D10. World structure: one plaza baked as a single mesh `DECIDED`
 
@@ -335,6 +356,13 @@ Design rules that follow:
 - **Cheap mitigation `DEFAULT`:** the bake sorts triangles by spatial cell
   and records index ranges. The file stays single, but the client can later
   draw only the ranges in view without changing the format.
+- **As implemented (2026-12-05, `src/bake/scene.js`):** the visual mesh is
+  sorted into 16 m squares of the ground plane by each triangle's centre,
+  and the scene's JSON lists, per square that has triangles, the run
+  (`first`, `count`, in triangles) and the box around those triangles. The
+  box is there because a large triangle reaches well outside its square
+  once flat areas are merged, so the square itself is no use for culling.
+  Nothing reads the runs yet. The collision mesh is not sorted.
 - **Revisit when:** vertex time is a measurable share of the frame on the
   reference machine, or a second district is wanted.
 
@@ -559,7 +587,7 @@ Design rules that follow:
 
 ```
 assets/*.js            pure functions -> SDF expression tree + metadata
-scenes/plaza.js        placements: { asset, position, yaw, params, seed }, spawns
+scenes/plaza.js        placements: { asset, at, yaw, params, seed }, spawns
         |
         v   npm run bake  (Node, no browser)
   evaluate tree -> sample grid -> dual contouring -> planar simplification
@@ -581,6 +609,15 @@ scenes/plaza.js        placements: { asset, position, yaw, params, seed }, spawn
 Runtime frame on the client: fixed ticks (unchanged), then one draw for the
 world, one instanced draw for avatars, one instanced draw for neon halos,
 one full-screen triangle for the sky.
+
+As implemented (2026-12-05), the scene part of the diagram reads: a scene
+`scenes/<name>.js` bakes to `public/baked/scenes/<name>.mesh.bin`,
+`<name>.col.bin` and `<name>.json` (bounds, spawns, named points, camera
+views, chunk runs). Both `.bin` files use the one container of
+`src/shared/mesh-format.js`: positions and a palette index per triangle,
+not indexed; normals and the random byte are left to the loader, and the
+collision file has no index buffer. The "coarse pass" is per asset and
+optional (D9).
 
 ---
 
@@ -641,6 +678,10 @@ cables, pipes and neon; `panel(quad)` for signs and awnings;
 `lattice(...)` for railings and grating. These are the staples of the
 chosen aesthetic and the exact cases grid sampling handles worst. They are
 simple enough that the validity argument above still mostly holds.
+As implemented (2026-12-05): the primitives are `tube`, `panel`, `railing`
+and `grating` in `src/bake/thin.js`, they take material names, and an
+asset's `build()` returns their meshes as `thin` beside or instead of its
+SDF tree. They are drawn and never collided with.
 
 **A4. Rigid-bone rig, pose functions, baked animation texture `DECIDED`.**
 - A character is a short joint hierarchy (data: parent, offset) and one SDF
@@ -665,6 +706,15 @@ separates "what a lamp is" from "where the lamps are", which are different
 generation tasks, and enables automated checks: no overlapping placements,
 every spawn on walkable ground, and every named landmark reachable from
 spawn by flood fill over the collision mesh within the slope limit.
+As implemented (2026-12-05, `src/bake/scene.js`): a scene is
+`scenes/<name>.js`, and the bake runs four checks on it: every placement
+names an existing asset; every spawn stands on the collision mesh at the
+height it states with room for a player (2 m high, a capsule wide, and not
+inside a solid); no spawn, named point or camera target lies outside the
+box around the scene; and a warning above 300 000 triangles to draw or
+100 000 to collide with. Not done: the overlap check and reachability by
+flood fill. The blockout has its own, richer rules
+(`src/bake/blockout-check.js`); the two are not connected.
 
 **A6. A closed feedback loop `DECIDED`. The most important amendment.**
 A model writing geometry blind will produce plausible code and wrong
@@ -926,3 +976,16 @@ lookups built behind a toggle, D4).
   from `client/main.js` with a shared context. The bake now removes the
   output of deleted or renamed assets (it keeps `assets.txt` to know what
   it wrote), and the scripts run when started through a symlink.
+- 2026-12-05: scenes (branch `overnight/w2-scene`). Assets may return thin
+  geometry and choose their collision; scenes are data and bake to one
+  world mesh, one collision mesh and a JSON file; `scenes/testyard.js` is
+  the first one. Differences from the plan:
+  - D9: no coarse 50 cm collision pass by default; the collision mesh is
+    the asset's own meshed tree. See the note under D9.
+  - D10: the chunk runs carry a box each, and are in the JSON, not in the
+    mesh file.
+  - A3: `lattice(...)` became `railing` and `grating`; thin geometry never
+    collides.
+  - A5: the overlap and reachability checks are not done.
+  - Section 4: the scene files are named after the scene, under
+    `public/baked/scenes/`, and both use the existing mesh container.
