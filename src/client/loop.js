@@ -56,6 +56,10 @@ export function startClientLoop({
       if (onTick) onTick(tick)
       steps++
     }
+    // If the step cap was hit we are still behind. Drop the leftover time:
+    // otherwise alpha() below would exceed 1 and the render would extrapolate
+    // past the current physics state, then jump back next frame.
+    if (acc.shouldStep()) acc.reset()
 
     // --- Render ---
     if (reconciler.consumeCorrection()) {
