@@ -109,11 +109,12 @@
 // Two consequences are handled in step 4:
 //
 // - Vertices beside a crease sit ON the crease, so the four corners of a
-//   quad are not always a convex outline. Split along the wrong diagonal,
-//   such a quad gets a triangle that faces into the wall. The split is the
-//   shorter diagonal unless that happens and the other diagonal avoids it;
-//   "faces into the wall" is judged against the normal at the quad's
-//   crossing.
+//   quad are not always a convex outline, and three of them can be in one
+//   line. Split along the wrong diagonal, such a quad gets a triangle that
+//   faces into the wall, or one whose corners are in a line and which has
+//   no area. The split is the shorter diagonal unless that happens and the
+//   other diagonal avoids it; "faces into the wall" is judged against the
+//   normal at the quad's crossing.
 // - Two neighbouring cells can both find the same corner. The triangles
 //   between two vertices in the same place have no area and are left out;
 //   what remains is still closed.
@@ -128,6 +129,14 @@
 //   one slant between them: a 12 cm jamb between a window and a wall
 //   corner, for instance. A step of a full cell is always exact, a smaller
 //   one only where the grid happens to separate its creases.
+// - A crease that runs on past a corner (where a wall meets a taller block,
+//   the line between them above the wall's top) can leave one triangle
+//   without area: three vertices on that line, visited by their quad in an
+//   order that doubles back, so that neither diagonal avoids it. Its
+//   corners are three different places, so unlike the case above it cannot
+//   be left out without opening the mesh. It is invisible, and the report
+//   counts it under `degenerateTriangles`: 67 in 120 scenes of two to five
+//   turned buildings on a slab.
 // - One vertex per cell means two sheets of surface in one cell are joined
 //   there (a wall thinner than a cell that is turned against the grid, or
 //   two blocks meeting at a shallow angle). The mesh stays closed, but edges
@@ -218,6 +227,14 @@ const NORMAL_STEP = 1 / 4096
 // How far outside its own cell a vertex may be placed, in cells. See "Sharp
 // edges" in the header.
 const REACH = 1 / 2
+
+// A triangle with less area than this fraction of a cell's face counts as
+// having none. It is the area of one half a cell long and a ten-thousandth
+// of a cell high (25 micrometres at the default size): well above what
+// three corners in a line come to once they are rounded to 32-bit floats
+// (under a micrometre), well below any triangle the grid means to make.
+// See "Sharp edges" in the header.
+const SLIVER = 1 / 40000
 
 /**
  * Mesh an SDF tree. Returns { positions, materials }: `positions` is a
@@ -364,6 +381,7 @@ export function meshTree(tree, { cellSize = DEFAULT_CELL_SIZE, soft = false, sim
   // 4. Two triangles per quad, in the contract's layout: every triangle owns
   // its three corners (flat shading needs that, design.md D16).
   const quadCount = quadMaterials.length
+  const sliver = SLIVER * cellSize * cellSize
   const positions = new Float32Array(quadCount * 18)
   const materials = new Uint8Array(quadCount * 2)
   let triangleCount = 0
@@ -373,9 +391,10 @@ export function meshTree(tree, { cellSize = DEFAULT_CELL_SIZE, soft = false, sim
     let split = [a, b, c, a, c, d]
     let other = [a, b, d, b, c, d]
     if (distanceSquared(vertices, a, c) > distanceSquared(vertices, b, d)) [split, other] = [other, split]
-    // Unless that folds the quad and the other diagonal does not.
+    // Unless that gives a triangle that faces inward or has no area, and
+    // the other diagonal does not.
     const outward = quadNormals.slice(q * 3, q * 3 + 3)
-    if (!soft && facesInward(vertices, split, outward) && !facesInward(vertices, other, outward)) split = other
+    if (!soft && isSpoiled(vertices, split, outward, sliver) && !isSpoiled(vertices, other, outward, sliver)) split = other
 
     for (let t = 0; t < 6; t += 3) {
       const [i, j, k] = split.slice(t, t + 3)
@@ -438,19 +457,22 @@ function mean(points) {
   return sum.map((s) => s / (points.length / 3))
 }
 
-// Whether one of the two triangles in `corners` (six vertex numbers) faces
-// away from the direction `outward`.
-function facesInward(vertices, corners, outward) {
+// Whether one of the two triangles in `corners` (six vertex numbers) is no
+// good: it faces away from the direction `outward`, or its three corners
+// are in a line, so that it has no area (less than `sliver`, in square
+// metres, counts as none).
+function isSpoiled(vertices, corners, outward, sliver) {
   for (let t = 0; t < 6; t += 3) {
     const [ax, ay, az] = vertices.subarray(corners[t] * 3, corners[t] * 3 + 3)
     const [bx, by, bz] = vertices.subarray(corners[t + 1] * 3, corners[t + 1] * 3 + 3)
     const [cx, cy, cz] = vertices.subarray(corners[t + 2] * 3, corners[t + 2] * 3 + 3)
-    // (b - a) x (c - a) points the way the triangle faces.
-    const facing =
-      ((by - ay) * (cz - az) - (bz - az) * (cy - ay)) * outward[0] +
-      ((bz - az) * (cx - ax) - (bx - ax) * (cz - az)) * outward[1] +
-      ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) * outward[2]
-    if (facing < 0) return true
+    // (b - a) x (c - a) points the way the triangle faces, and is twice its
+    // area long.
+    const nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay)
+    const ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az)
+    const nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+    if (nx * outward[0] + ny * outward[1] + nz * outward[2] < 0) return true
+    if (Math.hypot(nx, ny, nz) < 2 * sliver) return true
   }
   return false
 }

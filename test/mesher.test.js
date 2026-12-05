@@ -26,6 +26,7 @@ import { countOpenEdges, signedVolume } from './helpers/mesh-topology.js'
 
 // Positions are 32-bit floats, so "exactly at" means "within this of".
 const MICROMETRE = 1e-6
+const MILLIMETRE = 0.001
 const CENTIMETRE = 0.01
 
 // The grid's own output, before flat areas are merged: one vertex per cell
@@ -99,6 +100,22 @@ function worstFacetTilt(tree, { positions: p }) {
     worst = Math.max(worst, (Math.acos(Math.min(cosine, 1)) * 180) / Math.PI)
   }
   return worst
+}
+
+/**
+ * How thin the thinnest triangle is: its height above its longest side, in
+ * metres. 0 means three corners in a line (or in one place).
+ */
+function thinnestTriangle({ positions: p }) {
+  let thinnest = Infinity
+  for (let t = 0; t < p.length; t += 9) {
+    const u = [p[t + 3] - p[t], p[t + 4] - p[t + 1], p[t + 5] - p[t + 2]]
+    const v = [p[t + 6] - p[t], p[t + 7] - p[t + 1], p[t + 8] - p[t + 2]]
+    const doubleArea = Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+    const longest = Math.max(Math.hypot(...u), Math.hypot(...v), Math.hypot(v[0] - u[0], v[1] - u[1], v[2] - u[2]))
+    thinnest = Math.min(thinnest, doubleArea / longest)
+  }
+  return thinnest
 }
 
 // ---------------------------------------------------------------------------
@@ -455,7 +472,7 @@ test('a wall one cell thick is exact; a thinner one turned against the grid brea
   }
 })
 
-test('two vertices in the same place leave no triangle without area, and no hole', () => {
+test('two vertices in the same place leave no triangle between them, and no hole', () => {
   // Two blocks that meet at an odd angle: next to their corners, a cell and
   // its neighbour both find the same corner.
   const tree = union(translate([0, 1, 0], box([3, 2, 2])), translate([1.1, 1.3, 0.4], rotateY(2.34, box([2, 2.6, 2]))))
@@ -468,6 +485,32 @@ test('two vertices in the same place leave no triangle without area, and no hole
   }
   assert.equal(countOpenEdges(mesh), 0)
   assert.equal(countOpenEdges(meshTree(tree)), 0, 'and simplified')
+
+  // What this scene still has is the other kind of triangle without area,
+  // the known limit: the line where the lower block's side meets the taller
+  // block runs on above the lower block's top, three vertices sit on it,
+  // and their quad doubles back along it. One triangle, with three
+  // different corners, so it has to stay or the mesh would open.
+  for (const result of [mesh, meshTree(tree)]) {
+    assert.equal(analyseMesh(result).degenerateTriangles, 1)
+    assert.equal(thinnestTriangle(result), 0)
+  }
+})
+
+test('a quad with three corners in a line is split so that neither triangle is left without area', () => {
+  // The vertices along a crease sit on the crease, so a quad next to it can
+  // have three corners in one line. Split along the diagonal that joins the
+  // outer two, it is one triangle with no area and one that covers the
+  // whole quad. With only "the shorter diagonal" as the rule, this box had
+  // such triangles (under 0.1 micrometre thin) at 26 of the 267 whole
+  // degrees it can be turned by about one axis, 40 degrees among them on
+  // all three.
+  for (const turn of [rotateX, rotateY, rotateZ]) {
+    const tree = translate([0.13, 1.02, -0.21], turn((40 * Math.PI) / 180, box([3, 2, 2])))
+    const thinnest = thinnestTriangle(unsimplified(tree))
+    assert.ok(thinnest > CENTIMETRE, `turned by ${turn.name}: a triangle only ${thinnest} m thin`)
+    assert.equal(meshTree(tree).materials.length, 12)
+  }
 })
 
 // ---------------------------------------------------------------------------
@@ -523,7 +566,6 @@ test('simplification never merges across a change of material', () => {
   // The line between them follows the grid (see "Materials" in the mesher's
   // header), which here is a quarter of a millimetre above the seam.
   const red = materialIndex('paint.red')
-  const MILLIMETRE = 0.001
   for (let t = 0; t < materials.length; t++) {
     for (let n = 0; n < 3; n++) {
       const y = positions[t * 9 + n * 3 + 1]
