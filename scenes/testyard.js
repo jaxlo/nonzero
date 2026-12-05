@@ -35,8 +35,10 @@
 //
 //   o spawn   b, B boulders   L lamp post
 //
-// Players spawn in a ring around the origin facing north, toward the doorway,
-// so "walk forward" (the scripted input `w`) goes through it.
+// Players spawn in a ring around the origin facing north, toward the wall
+// with the doorway. From the two spawns on the centre line (x = 0) "walk
+// forward" (the scripted input `w`) goes through the doorway; from the other
+// four, 2.6 m to either side, it ends at the wall beside it.
 
 const DEG = Math.PI / 180
 
