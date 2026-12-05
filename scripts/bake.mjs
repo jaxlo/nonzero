@@ -12,6 +12,11 @@
 // Vite serves and copies public/ as it is, so a baked file is reachable at
 // /baked/<name>.mesh.bin in development and in the production build.
 //
+// This script is orchestration only: it finds the asset modules, decides
+// which need baking (the cache), and writes the files. Turning one asset
+// into triangles is src/bake/asset.js (buildAsset, meshAsset), which never
+// touches a file; change the meshing there, and the files here.
+//
 // What is written per asset
 // -------------------------
 //   <name>.mesh.bin   the triangles (src/shared/mesh-format.js)
@@ -49,22 +54,24 @@
 //
 // The cache
 // ---------
-// The bake skips an asset whose hash in <name>.json has not changed. The hash covers three things:
-// the tree that build() returned (sdf.js hashTree), the cell size, and the
-// source text of the bake code itself (everything in src/bake/, the mesh
-// format, this script). The last part means that fixing the mesher or
-// reordering the palette re-bakes everything without anyone having to
-// remember to bump a version number.
+// The bake skips an asset whose hash in <name>.json has not changed. The
+// hash covers two things: the asset's own fingerprint from buildAsset() (the
+// tree that build() returned and the cell size), and the source text of the
+// bake code itself (everything in src/bake/, the mesh format, this script).
+// The last part means that fixing the mesher or reordering the palette
+// re-bakes everything without anyone having to remember to bump a version
+// number.
 //
 // Running build() is cheap (it only constructs a tree), so every run builds
 // every tree and only the expensive part, meshing, is skipped.
 //
-// One kind of asset is never skipped: one whose tree contains a custom()
-// node. Such a node holds a function, and the hash only sees the function's
-// source text. A variable the function captures or a helper it calls can
-// change the shape without changing that text, and a stale mesh would then
-// be trusted (and with it, a bake error hidden). Baking it every time is the
-// rule that cannot go wrong.
+// One kind of asset is never skipped: one that buildAsset() reports as not
+// cacheable, which today means its tree contains a custom() node. Such a
+// node holds a function, and the hash only sees the function's source text.
+// A variable the function captures or a helper it calls can change the shape
+// without changing that text, and a stale mesh would then be trusted (and
+// with it, a bake error hidden). Baking it every time is the rule that
+// cannot go wrong.
 //
 // Watch mode
 // ----------
@@ -83,20 +90,14 @@ import { watch } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { DEFAULT_CELL_SIZE, meshTree } from '../src/bake/mesher.js'
+import { buildAsset, meshAsset } from '../src/bake/asset.js'
 import { paletteRGB } from '../src/bake/palette.js'
 import { renderViews } from '../src/bake/preview.js'
-import { createRng } from '../src/bake/random.js'
 import { analyseMesh } from '../src/bake/report.js'
-import { containsCustom, hashTree, thinFeatures } from '../src/bake/sdf.js'
 import { encodeMesh } from '../src/shared/mesh-format.js'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const USAGE = 'usage: node scripts/bake.mjs [--watch]'
-
-// The seed every asset is built with here. Scene placements will later give
-// each instance its own; a fixed one keeps a lone bake reproducible.
-const DEFAULT_SEED = 1
 
 // The hash of the bake code, taken once, when this process loads that code.
 // Not per bake: in watch mode the files can change on disk while the process
@@ -124,7 +125,7 @@ export async function bakeAll({
   for (const file of files) {
     let result
     try {
-      result = await bakeAsset(path.join(assetsDir, file), outDir)
+      result = await bakeFile(path.join(assetsDir, file), outDir)
     } catch (error) {
       throw new Error(`${file}: ${error.message}`, { cause: error })
     }
@@ -134,7 +135,8 @@ export async function bakeAll({
   return results
 }
 
-async function bakeAsset(file, outDir) {
+/** Bake one asset module into its three files, unless the cache says they are current. */
+async function bakeFile(file, outDir) {
   const started = performance.now()
   const name = path.basename(file, '.js')
 
@@ -142,36 +144,27 @@ async function bakeAsset(file, outDir) {
   // watch mode); an unchanged file keeps its URL and is not loaded twice.
   const { mtimeMs } = await stat(file)
   const asset = (await import(`${pathToFileURL(file).href}?mtime=${mtimeMs}`)).default
-  if (typeof asset?.build !== 'function') {
-    throw new Error('an asset module must "export default { build(params, rng) { ... } }"')
-  }
-  const cellSize = asset.cellSize ?? DEFAULT_CELL_SIZE
-  const tree = asset.build({}, createRng(DEFAULT_SEED))
-  const hash = sha256(JSON.stringify([TOOL_HASH, cellSize, hashTree(tree)]))
+  const built = buildAsset(asset) // default params ({}) and seed
+  const hash = sha256(JSON.stringify([TOOL_HASH, built.hash]))
 
   const meshFile = path.join(outDir, `${name}.mesh.bin`)
   const previewFile = path.join(outDir, `${name}.png`)
   const infoFile = path.join(outDir, `${name}.json`)
   const previous = await readJson(infoFile)
-  // A tree with a custom() function in it is never skipped: see "The cache".
-  const unchanged = previous?.hash === hash && !containsCustom(tree)
+  // An asset that is not cacheable is never skipped: see "The cache".
+  const unchanged = previous?.hash === hash && built.cacheable
   if (unchanged && (await exists(meshFile)) && (await exists(previewFile))) {
     return { name, skipped: true, triangles: previous.triangles, seconds: 0, warnings: previous.warnings }
   }
 
-  const mesh = meshTree(tree, { cellSize })
-  const warnings = thinFeatures(tree, cellSize).map(
-    ({ kind, material, thickness, count, cut }) =>
-      `${count} ${cut ? 'cut-out ' : ''}${kind} of '${material}' ${thickness.toFixed(3)} m thick: ` +
-      `under two cells (${(cellSize * 2).toFixed(3)} m) it will break up or vanish`
-  )
+  const { mesh, warnings } = meshAsset(built)
   const triangles = mesh.materials.length
 
   // The mesh and its picture go first and the hash last, so a bake that is
   // interrupted in between is redone instead of being trusted.
   await writeFile(meshFile, encodeMesh(mesh))
   await writeFile(previewFile, renderViews(mesh, { paletteRGB: paletteRGB() }))
-  const info = { name, hash, cellSize, triangles, bounds: tree.bounds, warnings, report: analyseMesh(mesh) }
+  const info = { name, hash, cellSize: built.cellSize, triangles, bounds: built.bounds, warnings, report: analyseMesh(mesh) }
   await writeFile(infoFile, JSON.stringify(info, null, 2) + '\n')
   return { name, skipped: false, triangles, seconds: (performance.now() - started) / 1000, warnings }
 }
