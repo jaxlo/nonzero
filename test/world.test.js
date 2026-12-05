@@ -9,8 +9,9 @@ import * as THREE from 'three'
 import { buildColormap } from '../src/bake/colormap.js'
 import { createFeatures } from '../src/client/features.js'
 import { registerWireframe } from '../src/client/renderer.js'
-import { colormapTints, registerWorld } from '../src/client/world.js'
+import { registerWorld } from '../src/client/world.js'
 import { createAvatars } from '../src/client/avatars.js'
+import { createLightUniforms } from '../src/client/world-material.js'
 import { encodeColormap } from '../src/shared/colormap-format.js'
 import { DAY_LENGTH_SECONDS } from '../src/shared/constants.js'
 import { directionalLight } from '../src/shared/daytime.js'
@@ -45,7 +46,9 @@ async function setup(t, files, { search = '', synced = true } = {}) {
     floor: new THREE.Group(),
     dayStart: () => state.dayStart,
     levelName: 'testyard',
-    avatars: createAvatars(new THREE.Scene(), null),
+    // What registerWorld uses of the avatars: their light uniforms and the
+    // material that takes the world's modes (client/avatars.js).
+    avatars: { lighting: createLightUniforms(), litMaterial: new THREE.ShaderMaterial({ defines: { LIGHTING: 0, GRAIN: 1, FOG: 1 } }) },
   }
   const world = registerWorld(context)
   await world.loaded
@@ -134,7 +137,7 @@ test('without the colormap nothing is drawn and the reason is logged once', asyn
 })
 
 test('each feature reaches the shader: defines for the modes, uniforms for the rest', async (t) => {
-  const { features, drawn, sky, frame } = await setup(t, WITH_LEVEL)
+  const { features, drawn, sky, frame, avatars } = await setup(t, WITH_LEVEL)
   const world = drawn[0].material
   assert.deepEqual(features.list().map((f) => f.name), ['lighting', 'worldNoise', 'worldNoiseStrength', 'grain', 'fog', 'timeOfDay', 'dayFraction'])
   assert.deepEqual(world.defines, { LIGHTING: 0, GRAIN: 1, NOISE: 1, FOG: 1 })
@@ -144,6 +147,14 @@ test('each feature reaches the shader: defines for the modes, uniforms for the r
   assert.equal(world.defines.LIGHTING, 1)
   features.set('lighting', 'colormap')
   assert.equal(world.defines.LIGHTING, 0)
+  // The figures follow the world's lighting, grain and fog modes.
+  const figures = avatars.litMaterial
+  features.set('lighting', 'multiply')
+  features.set('grain', 'white')
+  features.set('fog', false)
+  assert.deepEqual(figures.defines, { LIGHTING: 1, GRAIN: 2, FOG: 0 })
+  features.set('lighting', 'colormap')
+  features.set('fog', true)
 
   const versionBefore = world.version
   for (const [mode, define] of [['off', 0], ['white', 2], ['pulse', 1], ['bayer', 1]]) {
@@ -223,14 +234,8 @@ test('a fixed day fraction sets the light, the keyframes and the sky colours of 
   assertColour(sky.material.uniforms.skyHorizon, skyColour(3, 1), 'horizon')
   assertColour(uniforms.fogColor, skyColour(3, 2), 'fog')
   assert.equal(world.debugState().dayFraction, 0.75)
-  // The avatars get the same light and fog, and the night's tints.
-  const { lighting } = avatars
-  assert.deepEqual(lighting.lightDirection.value.toArray(), [moon.x, moon.y, moon.z])
-  assert.equal(lighting.lightIntensity.value, 1)
-  assertColour(lighting.fogColor, skyColour(3, 2), 'the avatars\' fog')
-  assert.ok(lighting.fogDensity.value > 0)
-  assertColour(lighting.litTint, colormapTints(colormap)[3].lit, 'the avatars\' light at night')
-  assertColour(lighting.shadeTint, colormapTints(colormap)[3].shade, 'the avatars\' shade at night')
+  // The avatars are lit by the very same uniform objects.
+  for (const name of Object.keys(avatars.lighting)) assert.equal(uniforms[name], avatars.lighting[name], name)
 
   features.set('dayFraction', 0.375) // half way from noon (1) to dusk (2)
   frame()
@@ -241,16 +246,6 @@ test('a fixed day fraction sets the light, the keyframes and the sky colours of 
   features.set('dayFraction', 0.5) // sunset: the hand-over, no directional light
   frame()
   assert.ok(uniforms.lightIntensity.value < 1e-9)
-})
-
-test('the avatars\' tints: noon in full light is 1, shade is darker, and night is darker and bluer than noon', () => {
-  const tints = colormapTints(colormap)
-  assert.equal(tints.length, colormap.keyframes)
-  const [, noon, , night] = tints
-  noon.lit.forEach((value) => assert.ok(near(value, 1)))
-  for (const { shade, lit } of tints) shade.forEach((value, channel) => assert.ok(value < lit[channel], `shade ${shade} under lit ${lit}`))
-  night.lit.forEach((value, channel) => assert.ok(value < 0.8 * noon.lit[channel], `night ${night.lit}`))
-  assert.ok(night.lit[2] > night.lit[0], `night is bluer than it is red: ${night.lit}`)
 })
 
 test('the time of day follows the server clock once the welcome has said when the day began', async (t) => {

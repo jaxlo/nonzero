@@ -19,7 +19,8 @@
 // WHAT AN INSTANCE CARRIES
 //   instanceMatrix  where it stands and which way it faces (position and
 //                   yaw; Three.js's own per-instance attribute)
-//   instanceColor   the player's colour (also Three.js's own)
+//   playerEntry     the palette index of the player's colour (see COLOUR)
+//   instanceColor   that entry's colour, for the capsules (Three.js's own)
 //   poseRow         the row of the pose texture, i.e. clip and frame
 // They are rewritten for every player on every frame. That is what makes the
 // API so small: the caller keeps one `figure` per player (createFigure) and
@@ -55,11 +56,23 @@
 // every material, this one included, so the figures appear in their bind
 // pose: standing at the right place, facing the right way, not animated.
 //
-// SHADING is one small function in the vertex shader, light(), marked below,
-// fed with the world's light of the moment, plus the world's fog in the
-// fragment shader. It is a stand-in until the avatar shares the world's
-// shader: the figure's colours are not looked up in the colormap, and the
-// world's grain does not touch it.
+// COLOUR AND LIGHT (design.md D12, Q10)
+// A figure is lit exactly like the world: the shader includes the world's
+// own lighting code (FACE_LIGHT_GLSL and SURFACE_PIXEL_GLSL in
+// client/world-material.js) and reads the world's uniform objects
+// (`lighting`, which client/world.js hands to the world's materials). So a
+// face of a figure picks its colour from the colormap by palette entry and
+// light level, drains and turns blue at night with the world, is dithered by
+// the same grain and fades into the same fog; the world's lighting, grain
+// and fog modes switch it too (`litMaterial`). It gets no surface noise: a
+// figure moves, and noise anchored to the world would swim over it.
+//
+// That works because a player's colour is a palette entry too: one of the
+// sixteen player.* entries, which the bake lists in avatar.json
+// (playerEntries). The server sends a colour as '#rrggbb' (its list is the
+// same sixteen, shared/constants.js PLAYER_COLORS); createFigure() takes
+// whatever colour it is given and uses the NEAREST player entry, so an old
+// server, a fake player or a placeholder grey still gets a lit figure.
 
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -68,6 +81,7 @@ import {
 } from '../shared/constants.js'
 import { decodeMesh } from '../shared/mesh-format.js'
 import { orientationFromYawPitch } from '../shared/orientation.js'
+import { FACE_LIGHT_GLSL, SURFACE_PIXEL_GLSL, createLightUniforms } from './world-material.js'
 
 /** How many players can be drawn. More than the 1000 fake players of the profiler plus a few real ones. */
 export const AVATAR_CAPACITY = 1024
@@ -95,32 +109,16 @@ const FALL_AFTER = 0.25
 
 const VERTEX_SHADER = /* glsl */ `
   uniform sampler2D poseTexture;
-  attribute float bone;      // per vertex: which bone it moves with
-  attribute vec3 faceColor;  // per vertex: its triangle's palette colour
-  attribute float tint;      // per vertex: 1 where the player's colour replaces faceColor
-  attribute float poseRow;   // per instance: the row of poseTexture to pose with
-  varying vec3 vColor;
-
+  attribute float bone;        // per vertex: which bone it moves with
+  attribute float entry;       // per vertex: its triangle's palette index
+  attribute float tint;        // per vertex: 1 where the player's colour replaces entry
+  attribute float playerEntry; // per instance: the palette index of the player's colour
+  attribute float poseRow;     // per instance: the row of poseTexture to pose with
+  ${FACE_LIGHT_GLSL}
   // The vector v turned by the unit quaternion q (src/bake/quat.js).
   vec3 rotate(vec4 q, vec3 v) {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
   }
-
-  // ---- LIGHTING: the one function to replace -------------------------------
-  // A stand-in until the avatar shares the world's shader, but under the
-  // world's light: the one light of the moment (sun or moon, D22) and, from
-  // the colormap, what that time of day does to a colour in shade and in
-  // full light (shadeTint, litTint; see client/world.js). The world looks a
-  // face's colour up in the colormap; the figure multiplies its own colour.
-  // Before the world is loaded it is noon under a fixed light.
-  uniform vec3 lightDirection;  // towards the light
-  uniform float lightIntensity;
-  uniform vec3 shadeTint;
-  uniform vec3 litTint;
-  vec3 light(vec3 worldNormal) {
-    return mix(shadeTint, litTint, lightIntensity * max(dot(worldNormal, lightDirection), 0.0));
-  }
-  // ---------------------------------------------------------------------------
 
   void main() {
     // Two texels per bone: its rotation, then its translation (rig.js).
@@ -134,27 +132,41 @@ const VERTEX_SHADER = /* glsl */ `
     // The instance matrix only turns and moves, so it can turn the normal too.
     vec3 worldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * rotate(q, normal));
 
-    // All three corners of a triangle share normal and colour, so the
-    // triangle comes out in one flat colour.
-    vColor = mix(faceColor, instanceColor, tint) * light(worldNormal);
+    // All three corners of a triangle share normal and entry, so the
+    // triangle comes out flat, like a face of the world.
+    lightFace(int(mix(entry, playerEntry, tint) + 0.5), worldNormal, 0.0);
     gl_Position = projectionMatrix * viewMatrix * world;
   }
 `
 
-// The world's fog (client/world-material.js), applied the same way: after
-// the conversion to sRGB, because the world mixes its sRGB colours with an
-// sRGB fog colour.
 const FRAGMENT_SHADER = /* glsl */ `
-  uniform vec3 fogColor;
-  uniform float fogDensity;
-  varying vec3 vColor;
+  ${SURFACE_PIXEL_GLSL}
   void main() {
-    gl_FragColor = vec4(vColor, 1.0);
-    #include <colorspace_fragment>
-    float d = fogDensity / gl_FragCoord.w;
-    gl_FragColor.rgb = mix(fogColor, gl_FragColor.rgb, exp(-d * d));
+    gl_FragColor = vec4(surfaceColour(0.0, 1.0 / gl_FragCoord.w), 1.0);
   }
 `
+
+/**
+ * The player entry nearest to a colour, by distance in sRGB.
+ *
+ * @param {THREE.ColorRepresentation} color  anything THREE.Color takes: '#rrggbb', 'hsl(...)', a number
+ * @param {{ index: number, color: string }[]} entries  avatar.json's playerEntries
+ * @returns {{ index: number, color: string }} one of `entries`
+ */
+export function nearestPlayerEntry(color, entries) {
+  const rgb = (value) => {
+    const hex = new THREE.Color(value).getHex() // sRGB, 0xrrggbb
+    return [hex >> 16, (hex >> 8) & 0xff, hex & 0xff]
+  }
+  const target = rgb(color)
+  let best = entries[0]
+  let bestDistance = Infinity
+  for (const entry of entries) {
+    const distance = rgb(entry.color).reduce((sum, c, i) => sum + (c - target[i]) ** 2, 0)
+    if (distance < bestDistance) [best, bestDistance] = [entry, distance]
+  }
+  return best
+}
 
 /**
  * Download the baked avatar. Resolves to null, after logging why, when the
@@ -195,25 +207,22 @@ function figureGeometry({ info, mesh, bones }) {
   const { positions, materials } = mesh
   const corners = positions.length / 3
   const normals = new Float32Array(corners * 3)
-  const faceColors = new Float32Array(corners * 3)
+  const entries = new Float32Array(corners)
   const boneOfCorner = new Float32Array(corners)
   const tints = new Float32Array(corners)
 
   const a = new THREE.Vector3()
   const b = new THREE.Vector3()
   const c = new THREE.Vector3()
-  const color = new THREE.Color()
   for (let triangle = 0; triangle < materials.length; triangle++) {
     // The face normal: triangles are counter-clockwise seen from outside.
     a.fromArray(positions, triangle * 9)
     b.fromArray(positions, triangle * 9 + 3).sub(a)
     c.fromArray(positions, triangle * 9 + 6).sub(a)
     b.cross(c).normalize()
-    // Color.set turns the '#rrggbb' text into the linear values shaders work in.
-    color.set(info.colors[materials[triangle]])
     for (let corner = triangle * 3; corner < triangle * 3 + 3; corner++) {
       b.toArray(normals, corner * 3)
-      color.toArray(faceColors, corner * 3)
+      entries[corner] = materials[triangle]
       boneOfCorner[corner] = bones[triangle]
       tints[corner] = materials[triangle] === info.playerMaterial ? 1 : 0
     }
@@ -222,7 +231,7 @@ function figureGeometry({ info, mesh, bones }) {
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
-  geometry.setAttribute('faceColor', new THREE.BufferAttribute(faceColors, 3))
+  geometry.setAttribute('entry', new THREE.BufferAttribute(entries, 1))
   geometry.setAttribute('bone', new THREE.BufferAttribute(boneOfCorner, 1))
   geometry.setAttribute('tint', new THREE.BufferAttribute(tints, 1))
   return geometry
@@ -247,6 +256,7 @@ export function createAvatars(scene, data) {
     new THREE.InstancedBufferAttribute(new Float32Array(AVATAR_CAPACITY * itemSize), itemSize).setUsage(THREE.DynamicDrawUsage)
   const matrices = dynamic(16)
   const colors = dynamic(3)
+  const playerEntries = dynamic(1)
   const rows = dynamic(1)
 
   const meshes = []
@@ -266,16 +276,12 @@ export function createAvatars(scene, data) {
   // White wireframe, tinted per instance by instanceColor.
   const capsules = addMesh(capsuleGeometry(), new THREE.MeshBasicMaterial({ wireframe: true }))
 
-  // The world's light and fog, which client/world.js writes every frame.
-  // Tints are linear RGB factors, the fog colour is sRGB (as in the world).
-  const lighting = {
-    lightDirection: { value: new THREE.Vector3(1, 5, 3).normalize() },
-    lightIntensity: { value: 1 },
-    shadeTint: { value: new THREE.Vector3(0.25, 0.25, 0.25) },
-    litTint: { value: new THREE.Vector3(1, 1, 1) },
-    fogColor: { value: new THREE.Vector3() },
-    fogDensity: { value: 0 },
-  }
+  // The world's light (see COLOUR AND LIGHT): client/world.js builds the
+  // world's materials on these very uniform objects and writes them.
+  const lighting = createLightUniforms()
+  // The palette's player entries; without a baked avatar there is no
+  // colormap lookup, and a figure keeps the colour it was given.
+  const choices = data?.info.playerEntries ?? []
 
   let figures = null
   let clips = null // { idle, run, fall }: each { name, firstFrame, frameCount, duration }
@@ -298,7 +304,10 @@ export function createAvatars(scene, data) {
 
     const geometry = figureGeometry(data)
     geometry.setAttribute('poseRow', rows)
+    geometry.setAttribute('playerEntry', playerEntries)
     figures = addMesh(geometry, new THREE.ShaderMaterial({
+      // The world's modes (client/world.js keeps them in step).
+      defines: { LIGHTING: 0, GRAIN: 1, FOG: 1 },
       uniforms: { poseTexture: { value: poseTexture }, ...lighting },
       vertexShader: VERTEX_SHADER,
       fragmentShader: FRAGMENT_SHADER,
@@ -313,6 +322,13 @@ export function createAvatars(scene, data) {
   const matrix = new THREE.Matrix4()
   const position = new THREE.Vector3()
   const scale = new THREE.Vector3(1, 1, 1)
+
+  /** Set a figure's colour to the player entry nearest to `color`. */
+  function setColor(figure, color) {
+    const chosen = choices.length > 0 ? nearestPlayerEntry(color, choices) : { index: 0, color }
+    figure.entry = chosen.index
+    figure.color.set(chosen.color)
+  }
 
   /** Move a figure's animation along by one frame: choose its clip, advance its phase, set its row. */
   function animate(figure, x, z, falling) {
@@ -336,17 +352,21 @@ export function createAvatars(scene, data) {
   }
 
   return {
-    /** The figures' light and fog uniforms; client/world.js sets their values every frame. */
+    /** The light uniforms (createLightUniforms()); client/world.js lights the world with these same objects. */
     lighting,
+
+    /** The figures' material, whose LIGHTING, GRAIN and FOG defines follow the world's; null without a baked avatar. */
+    litMaterial: figures?.material ?? null,
 
     /**
      * The state of one player's figure. Keep it for as long as the player
      * exists and pass it to draw() every frame.
-     * @param {THREE.ColorRepresentation} color
+     * @param {THREE.ColorRepresentation} color  any colour; the nearest player entry is used
      */
     createFigure(color) {
-      return {
-        color: new THREE.Color(color), // change it with figure.color.set(...)
+      const figure = {
+        color: new THREE.Color(), // the player entry's colour; change it with setColor()
+        entry: 0,                 // its palette index
         clip: 'idle',
         // A random start, so a standing crowd does not breathe in step.
         phase: Math.random(),
@@ -355,7 +375,12 @@ export function createAvatars(scene, data) {
         x: null, // where it was drawn last, to measure how far it moved
         z: null,
       }
+      setColor(figure, color)
+      return figure
     },
+
+    /** Give a figure another colour (the welcome message assigns the local player's). */
+    setColor,
 
     /**
      * Start a frame: nobody is drawn until draw() says so.
@@ -385,10 +410,11 @@ export function createAvatars(scene, data) {
       position.set(x, y - FEET_BELOW_CENTRE, z)
       matrix.compose(position, orientationFromYawPitch(yaw, 0), scale).toArray(matrices.array, count * 16)
       figure.color.toArray(colors.array, count * 3)
+      playerEntries.array[count] = figure.entry
       rows.array[count] = figure.row
       count++
       for (const mesh of meshes) mesh.count = count
-      matrices.needsUpdate = colors.needsUpdate = rows.needsUpdate = true
+      matrices.needsUpdate = colors.needsUpdate = playerEntries.needsUpdate = rows.needsUpdate = true
     },
 
     /** Figures (true) or capsules (false). Without a baked avatar it is always capsules. */

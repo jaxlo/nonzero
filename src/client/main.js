@@ -95,7 +95,7 @@ network.onWelcome((msg) => {
   localPlayerId = msg.playerId
   spawn = msg.spawn
   dayStart = msg.dayStart
-  playerFigure.color.set(msg.color)
+  avatars.setColor(playerFigure, msg.color)
 
   // Prediction is only exact on the server's own geometry. On any other the
   // player would be corrected again and again, so say what is wrong instead.

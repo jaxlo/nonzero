@@ -1,6 +1,9 @@
 // The world shader and the sky shader (design.md section 2, D1, D2, D4, D16).
 // GLSL and the two materials only; loading, features and the clock that
-// feeds the uniforms are in client/world.js.
+// feeds the uniforms are in client/world.js. The lighting half of the world
+// shader is exported as two GLSL pieces (FACE_LIGHT_GLSL, SURFACE_PIXEL_GLSL)
+// with the uniforms they read (createLightUniforms()), because the avatars
+// (client/avatars.js) are lit by the same code on the same uniforms.
 //
 // The rule both follow (section 2): on an integrated GPU the cost of a frame
 // is pixels times work per pixel, and vertices are nearly free. So
@@ -232,23 +235,26 @@ float grainThreshold() {
 }
 `
 
-const WORLD_VERTEX = /* glsl */ `
+// The lighting of a face, shared by the world and the avatars
+// (client/avatars.js): everything above the line in the table at the top of
+// this file. A vertex shader that includes it calls
+//
+//   lightFace(entry, normal, variation)
+//
+// with the face's palette index, its world-space normal and a nudge to its
+// light (the world's facet variation; 0 for a figure), and the three flat
+// varyings carry the result to the pixels.
+export const FACE_LIGHT_GLSL = /* glsl */ `
 uniform highp sampler3D colormap;
 uniform vec3 lightDirection;  // unit vector toward the sun or the moon, world space
 uniform float lightIntensity; // 0..1
-uniform float skyFill;        // the share of light from the sky, skyFill() below
+uniform float skyFill;        // the share of light from the sky, skyFill() in world-material.js
 uniform ivec2 keyframes;      // the two colormap keyframes around now
 uniform float keyframeBlend;  // 0 = the first, 1 = the second
-uniform float noiseStrength;
-
-attribute vec2 face; // x: palette index 0..255, y: the facet's random byte 0..255
 
 flat varying vec3 vLow;   // the face's colour on the light band below its light
 flat varying vec3 vHigh;  // and on the band above
 flat varying float vFrac; // where between the two the light is, 0..1
-varying vec3 vNoisePos;   // world position in units of noise cells
-
-const float BANDS = ${glsl(LIGHT_BANDS)};
 
 vec4 colourAt(int entry, int row) {
   return mix(
@@ -257,25 +263,15 @@ vec4 colourAt(int entry, int row) {
     keyframeBlend);
 }
 
-void main() {
-  vec4 world = modelMatrix * vec4(position, 1.0);
-  gl_Position = projectionMatrix * viewMatrix * world;
-
-  // A little behind the surface, so that the wall decides which cell a
-  // pixel falls in, not rounding (see NOISE_INSET).
-  vNoisePos = world.xyz / ${glsl(NOISE_CELL)} - normal * ${glsl(NOISE_INSET)};
-
+void lightFace(int entry, vec3 normal, float variation) {
+  const float BANDS = ${glsl(LIGHT_BANDS)};
   float light = lightIntensity * max(dot(normal, lightDirection), 0.0);
-  light = mix(light, 0.5 + 0.5 * normal.y, skyFill);
-#if NOISE == 1
-  light += (face.y / 255.0 - 0.5) * ${glsl(FACET_VARIATION)} * noiseStrength;
-#endif
+  light = mix(light, 0.5 + 0.5 * normal.y, skyFill) + variation;
 
   float band = clamp(light, 0.0, 1.0) * BANDS;
   float low = min(floor(band), BANDS - 1.0);
   vFrac = band - low;
 
-  int entry = int(face.x + 0.5);
   int top = textureSize(colormap, 0).y - 1; // the brightest row
 #if LIGHTING == 1
   vec4 full = colourAt(entry, top);
@@ -289,15 +285,54 @@ void main() {
 }
 `
 
-const WORLD_FRAGMENT = /* glsl */ `
-uniform float noiseStrength;
+// The pixel's half of the same, shared like FACE_LIGHT_GLSL: one of the two
+// band colours by the dither (shifted by the noise), then the fog.
+export const SURFACE_PIXEL_GLSL = /* glsl */ `
 uniform vec3 fogColor;
 
 flat varying vec3 vLow;
 flat varying vec3 vHigh;
 flat varying float vFrac;
-varying vec3 vNoisePos;
 ${GRAIN_GLSL}
+vec3 surfaceColour(float noise, float depth) {
+  vec3 colour = vFrac + noise > grainThreshold() ? vHigh : vLow;
+#if FOG == 1
+  float d = depth * ${glsl(FOG_DENSITY)};
+  colour = mix(fogColor, colour, exp(-d * d));
+#endif
+  return colour;
+}
+`
+
+const WORLD_VERTEX = /* glsl */ `
+uniform float noiseStrength;
+
+attribute vec2 face; // x: palette index 0..255, y: the facet's random byte 0..255
+
+varying vec3 vNoisePos; // world position in units of noise cells
+${FACE_LIGHT_GLSL}
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * world;
+
+  // A little behind the surface, so that the wall decides which cell a
+  // pixel falls in, not rounding (see NOISE_INSET).
+  vNoisePos = world.xyz / ${glsl(NOISE_CELL)} - normal * ${glsl(NOISE_INSET)};
+
+#if NOISE == 1
+  float variation = (face.y / 255.0 - 0.5) * ${glsl(FACET_VARIATION)} * noiseStrength;
+#else
+  float variation = 0.0;
+#endif
+  lightFace(int(face.x + 0.5), normal, variation);
+}
+`
+
+const WORLD_FRAGMENT = /* glsl */ `
+uniform float noiseStrength;
+
+varying vec3 vNoisePos;
+${SURFACE_PIXEL_GLSL}
 void main() {
   // The distance in front of the camera, in metres, for free.
   float depth = 1.0 / gl_FragCoord.w;
@@ -309,13 +344,7 @@ void main() {
 #else
   float noise = 0.0;
 #endif
-  vec3 colour = vFrac + noise > grainThreshold() ? vHigh : vLow;
-
-#if FOG == 1
-  float d = depth * ${glsl(FOG_DENSITY)};
-  colour = mix(fogColor, colour, exp(-d * d));
-#endif
-  gl_FragColor = vec4(colour, 1.0);
+  gl_FragColor = vec4(surfaceColour(noise, depth), 1.0);
 }
 `
 
@@ -364,33 +393,49 @@ void main() {
 `
 
 /**
- * The two materials. They share the `grainShift` and `fogColor` uniforms, so
- * one assignment moves the dither of both, and the sky at the horizon is
- * exactly the colour the world fades into.
+ * The uniforms of the light of the moment, as one object of Three.js uniform
+ * objects: everything FACE_LIGHT_GLSL and SURFACE_PIXEL_GLSL read. A
+ * material built with these very objects (not copies) follows every value
+ * the world writes, so the world, the sky and the avatars are under one
+ * light with one assignment per frame.
  *
- * Uniforms a caller sets: on `world`, colormap (a Data3DTexture),
- * lightDirection, lightIntensity, keyframes, keyframeBlend, noiseStrength,
- * fogColor; on `sky`, skyZenith and skyHorizon; on either, grainShift. Colours are THREE.Vector3 holding sRGB 0..1, not THREE.Color,
- * which would convert them. To change a mode, use setDefine().
+ * Colours are THREE.Vector3 holding sRGB 0..1, not THREE.Color, which would
+ * convert them. Before the world has loaded it is noon under a light from
+ * straight above, and `colormap` is null (anything lit by it is black).
+ */
+export function createLightUniforms() {
+  return {
+    colormap: { value: null },
+    lightDirection: { value: new THREE.Vector3(0, 1, 0) },
+    lightIntensity: { value: 1 },
+    skyFill: { value: SKY_FILL },
+    keyframes: { value: new THREE.Vector2(1, 2) },
+    keyframeBlend: { value: 0 },
+    fogColor: { value: new THREE.Vector3() },
+    grainShift: { value: new THREE.Vector2() }, // ordered: offset of the matrix in pixels; white: x is the frame number
+  }
+}
+
+/**
+ * The two materials, both on the uniforms of `light`: one assignment moves
+ * the dither of both, and the sky at the horizon is exactly the colour the
+ * world fades into.
+ *
+ * Uniforms a caller sets: those of createLightUniforms(), noiseStrength on
+ * `world`, and skyZenith and skyHorizon on `sky`. To change a mode, use
+ * setDefine().
  *
  * @param {THREE.Camera} camera  the sky follows its projection and rotation
+ * @param {ReturnType<typeof createLightUniforms>} [light]  shared with whatever else is lit (the avatars)
  * @returns {{world: THREE.ShaderMaterial, sky: THREE.ShaderMaterial}}
  */
-export function createWorldMaterials(camera) {
-  const grainShift = { value: new THREE.Vector2() }
-  const fogColor = { value: new THREE.Vector3() }
+export function createWorldMaterials(camera, light = createLightUniforms()) {
+  const { fogColor, grainShift } = light
   const world = new THREE.ShaderMaterial({
     defines: { LIGHTING: 0, GRAIN: 1, NOISE: 1, FOG: 1 },
     uniforms: {
-      colormap: { value: null },
-      lightDirection: { value: new THREE.Vector3(0, 1, 0) },
-      lightIntensity: { value: 1 },
-      skyFill: { value: SKY_FILL },
-      keyframes: { value: new THREE.Vector2(1, 2) },
-      keyframeBlend: { value: 0 },
+      ...light,
       noiseStrength: { value: 0 },
-      fogColor,
-      grainShift,
     },
     vertexShader: WORLD_VERTEX,
     fragmentShader: WORLD_FRAGMENT,
