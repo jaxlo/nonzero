@@ -2,9 +2,11 @@
 // one collision mesh, and the checks that run on the result. No files are
 // involved; the script around it (the cache, the output) is covered by
 // test/bake.test.js. The assets here are a few boxes, so every expected
-// number can be worked out by hand.
+// number can be worked out by hand; the last tests run the real test yard.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readdirSync } from 'node:fs'
+import path from 'node:path'
 import { meshBounds } from '../src/bake/asset.js'
 import {
   buildScene,
@@ -20,6 +22,7 @@ import {
 } from '../src/bake/scene.js'
 import { box, custom, halfSpace, intersect, sphere, translate } from '../src/bake/sdf.js'
 import { tube } from '../src/bake/thin.js'
+import testyard from '../scenes/testyard.js'
 
 // Every asset stands on y = 0 unless it says otherwise.
 const assets = {
@@ -319,4 +322,55 @@ test('checkBudget warns above the stated budgets, and meshScene passes the warni
   assert.match(over[0], /300001 triangles to draw is over the budget of 300000/)
   assert.match(over[1], /100001 collision triangles is over the budget of 100000/)
   assert.deepEqual(bake(yard).warnings, [])
+})
+
+// --- The real test yard ----------------------------------------------------------
+
+// The asset modules as the bake script loads them: every .js file in assets/.
+async function loadAssets() {
+  const dir = new URL('../assets/', import.meta.url)
+  const loaded = {}
+  for (const file of readdirSync(dir).filter((name) => name.endsWith('.js'))) {
+    loaded[path.basename(file, '.js')] = (await import(new URL(file, dir).href)).default
+  }
+  return loaded
+}
+
+test('the test yard passes its checks and has every feature where the scene says it is', async () => {
+  const built = buildScene(testyard, await loadAssets())
+  assert.equal(built.cacheable, true)
+  const baked = meshScene(built)
+  assert.deepEqual(checkScene(testyard, baked), [])
+  assert.deepEqual(checkBudget(baked.info), [])
+  assert.ok(baked.info.triangles > 10_000, 'it is more than a floor')
+
+  const { info, collision } = baked
+  assert.equal(info.name, 'testyard')
+  assert.equal(info.spawns.length, 6)
+  assert.ok(info.cameraViews.length >= 6)
+  // About 40 m square; the tallest thing is a 10 m block.
+  close(info.bounds.min[0], -20, 'west edge'); close(info.bounds.max[0], 20, 'east edge')
+  close(info.bounds.min[2], -20, 'south edge'); close(info.bounds.max[2], 20, 'north edge')
+  close(info.bounds.max[1], 10, 'the top of the blocks')
+
+  // A named point is a place to stand, so the spawn check must accept it:
+  // that proves the kerb's top is at 0.3 m, the platform's at 3 m, and that
+  // the doorway and the alley are open to a player.
+  const standing = Object.values(testyard.points)
+  assert.deepEqual(checkSpawns({ spawns: standing }, collision), [])
+  const { points } = testyard
+  assert.equal(points.kerb.y, 0.3)
+  assert.equal(points.platform.y, 3)
+
+  // And it rejects the places that must be solid.
+  const blocked = (x, y, z) => checkSpawns({ spawns: [{ x, y, z }] }, collision).length === 1
+  assert.ok(blocked(3, 0, 12), 'inside the wall beside the doorway')
+  assert.ok(blocked(12, 0, 5), 'inside a block')
+  assert.ok(blocked(points.kerb.x, 0, points.kerb.z), 'inside the kerb')
+  assert.ok(blocked(-12, 0, 5), 'inside the ramp')
+  assert.ok(blocked(-4, 0, -15), 'inside a lamp post')
+  // A railing has only thin geometry to draw, and a low wall to collide with.
+  assert.ok(blocked(-12, 3, points.platform.z + 2.8), 'at the railing on the platform')
+  // The cable is drawn and not collided with: standing under its middle is fine.
+  assert.ok(!blocked(0, 0, -15), 'under the cable')
 })

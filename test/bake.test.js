@@ -428,3 +428,26 @@ test('the output of a deleted scene is removed, and a file that is not a scene m
 
   assert.deepEqual(await bakeScenes({ scenesDir: path.join(scenesDir, 'missing'), assetsDir, outDir }), [], 'no scenes directory is no scenes')
 })
+
+test('the repository\'s scenes bake, the same bytes every time, and the test yard is one of them', async () => {
+  const first = tempDir()
+  const second = tempDir()
+  const results = await bakeScenes({ outDir: first })
+  await bakeScenes({ outDir: second })
+  const yard = results.find((result) => result.name === 'testyard')
+  assert.ok(yard, 'scenes/testyard.js is baked; scenes/sump.blockout.js is not a scene')
+  assert.ok(results.every((result) => !result.name.includes('.')))
+  assert.ok(yard.triangles > 10_000 && yard.collisionTriangles > 10_000)
+
+  const files = readdirSync(first).sort()
+  assert.deepEqual(readdirSync(second).sort(), files)
+  for (const kind of ['mesh.bin', 'col.bin', 'json', 'png', 'col.png']) assert.ok(files.includes(`testyard.${kind}`), `testyard.${kind}`)
+  for (const file of files) {
+    assert.ok(readFileSync(path.join(first, file)).equals(readFileSync(path.join(second, file))), `${file} differs between two bakes`)
+  }
+  // What the game reads (the contract between the bake and the level loaders).
+  const info = JSON.parse(readFileSync(path.join(first, 'testyard.json'), 'utf8'))
+  for (const field of ['name', 'bounds', 'spawns', 'points', 'cameraViews']) assert.ok(field in info, `testyard.json has ${field}`)
+  assert.deepEqual(Object.keys(info.spawns[0]), ['x', 'y', 'z', 'yaw'])
+  assert.deepEqual(Object.keys(info.cameraViews[0]), ['name', 'position', 'target'])
+})
