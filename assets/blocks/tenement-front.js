@@ -9,7 +9,8 @@
 //     terrace, so 7 m clears the 6 m roof rule), and cornices.
 //   right (+X, placed facing east into the pocket yard)
 //     a fire escape from 7 m to the top floor that no door opens on, its
-//     drop ladder pulled up, and vines from the ground.
+//     drop ladder pulled up, a caged bulb over each landing, and vines from
+//     the ground.
 //   left (-X, placed facing west into the alley's north leg, with the
 //     catwalk against it at 6 m)
 //     kept flat: vines to above the catwalk, a pipe riser, a neon sign at
@@ -80,6 +81,9 @@ export default {
       ...cornices(D),
       fireEscape(0, 2 * STOREY, 4 * STOREY, { width: 4.5 }),
       vines(-3.5, 3.5, 6, rng, { proud: 0.25 }),
+      // A caged bulb over each landing, between its two windows: the only
+      // light in the yard at night besides the shrine.
+      ...[2, 3, 4].map((floor) => bulb(0, floor * STOREY + 2.6)),
     ]
 
     const left = [
@@ -126,5 +130,14 @@ function sign(x, y, w, h, glow) {
     tbox([x, y, 0.05], [w + 0.15, h + 0.15, 0.1], 'metal.black'),
     tbox([x, y, 0.12], [w, h, 0.04], glow),
     tbox([x, y, 0.15], [w * 0.6, 0.08, 0.02], 'neon.white'),
+  ])
+}
+
+// A bare bulb under a small shade on a bracket, at (x, y) on the wall.
+function bulb(x, y) {
+  return mergeMeshes([
+    tbox([x, y + 0.3, 0.2], [0.06, 0.06, 0.4], 'metal.dark'),
+    tbox([x, y + 0.24, 0.35], [0.5, 0.06, 0.45], 'metal.dark'),
+    tbox([x, y, 0.35], [0.3, 0.42, 0.3], 'lamp.warm'),
   ])
 }
