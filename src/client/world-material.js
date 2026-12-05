@@ -91,7 +91,21 @@ const SKY_FILL = 0.3
 // Edge of a cell of surface noise, in metres: about the size of a brick's
 // short side. Larger reads as camouflage, smaller turns to shimmer a few
 // metres away.
-const NOISE_CELL = 0.08
+export const NOISE_CELL = 0.08
+
+// The noise is sampled this far BEHIND the surface, in cells. Sampled on the
+// surface itself, a wall that lies exactly between two cells (and walls are
+// built on round numbers, as cells are) would have its cell decided by the
+// last bit of the rasteriser's arithmetic, pixel by pixel: the noise tears
+// into streaks and crawls. Half a cell would be the obvious inset and is the
+// wrong one: it only moves the problem from walls at multiples of 8 cm to
+// walls at 4 cm plus a multiple of 8 cm, which is every odd number of
+// metres. At 0.5 a platform 3 m high was torn on a software rasteriser
+// (Intel's GPUs happen to interpolate a constant exactly, so it looked fine
+// there). With 0.47 a wall at any multiple of 5 mm is at least 0.03 of a
+// cell away from a boundary. That holds for a cell of 8 cm; check again if
+// NOISE_CELL changes (test/world-material.test.js does).
+export const NOISE_INSET = 0.47
 
 // The noise fades out between these two distances from the camera, in
 // metres. Further away a cell is smaller than a pixel (at 30 m a pixel of a
@@ -190,10 +204,9 @@ void main() {
   vec4 world = modelMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * viewMatrix * world;
 
-  // Half a cell behind the surface. A wall often lies exactly on a multiple
-  // of the cell size, where the cell a pixel falls in would be decided by
-  // rounding noise; half a cell inside, it is decided by the wall.
-  vNoisePos = world.xyz / ${glsl(NOISE_CELL)} - normal * 0.5;
+  // A little behind the surface, so that the wall decides which cell a
+  // pixel falls in, not rounding (see NOISE_INSET).
+  vNoisePos = world.xyz / ${glsl(NOISE_CELL)} - normal * ${glsl(NOISE_INSET)};
 
   float light = lightIntensity * max(dot(normal, lightDirection), 0.0);
   light = mix(light, 0.5 + 0.5 * normal.y, ${glsl(SKY_FILL)});
