@@ -153,6 +153,7 @@ test('the figures are lit by the world\'s uniforms and modes', () => {
     assert.equal(figures.material.uniforms[name], avatars.lighting[name], name)
   }
   assert.deepEqual(figures.material.defines, { LIGHTING: 0, GRAIN: 1, FOG: 1 })
+  assert.match(figures.material.vertexShader, /fogBehind\(world\.xyz\)/, 'and fade into the same sky')
   assert.equal(setup(null).avatars.litMaterial, null)
 })
 

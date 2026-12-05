@@ -89,3 +89,11 @@ test('the hand-over is lit by the sky: the ground at dawn and dusk is dim, not d
     assert.ok(brightness(fraction) < brightness(0.25), `and darker than at noon (${brightness(0.25)})`)
   }
 })
+
+test('a surface fades into the sky behind it, not into one flat fog colour', () => {
+  // Looking down from a height, distant geometry is in front of the dark
+  // depth below the horizon; a single fog colour made it glow pale there.
+  assert.match(world.vertexShader, /fogBehind\(world\.xyz\)/)
+  assert.match(world.fragmentShader, /mix\(vFogColour, colour/)
+  assert.doesNotMatch(world.fragmentShader, /mix\(fogColor, colour/)
+})

@@ -20,6 +20,7 @@
 //   bands around that light, each             one of the two colours
 //   blended between two times of day        fog by depth
 //   (four colormap fetches)
+//   the fog colour behind it
 //
 // The colormap lookup
 // -------------------
@@ -81,6 +82,11 @@
 //   Above the horizon it runs from the fog colour through the horizon colour
 //   to the zenith, below it from the fog colour into a darker depth (HAZE,
 //   DEPTH_AT, GROUND_DEPTH).
+// - A surface fades into the colour of the sky BEHIND it, not into one fog
+//   colour: per vertex, the fog colour darkened by the same depth the sky
+//   below the horizon shows in that direction (fogBehind()). From eye level
+//   that is the fog colour itself; looking down from a height, far geometry
+//   sinks into the dark depth around it instead of glowing pale against it.
 
 import * as THREE from 'three'
 
@@ -244,7 +250,11 @@ float grainThreshold() {
 //
 // with the face's palette index, its world-space normal and a nudge to its
 // light (the world's facet variation; 0 for a figure), and the three flat
-// varyings carry the result to the pixels.
+// varyings carry the result to the pixels. It also calls
+//
+//   fogBehind(worldPosition)
+//
+// for the colour the pixel fades into (see the sky's notes at the top).
 export const FACE_LIGHT_GLSL = /* glsl */ `
 uniform highp sampler3D colormap;
 uniform vec3 lightDirection;  // unit vector toward the sun or the moon, world space
@@ -252,10 +262,20 @@ uniform float lightIntensity; // 0..1
 uniform float skyFill;        // the share of light from the sky, skyFill() in world-material.js
 uniform ivec2 keyframes;      // the two colormap keyframes around now
 uniform float keyframeBlend;  // 0 = the first, 1 = the second
+uniform vec3 fogColor;
 
 flat varying vec3 vLow;   // the face's colour on the light band below its light
 flat varying vec3 vHigh;  // and on the band above
 flat varying float vFrac; // where between the two the light is, 0..1
+varying vec3 vFogColour;  // what this point fades into: the sky behind it
+
+// The sky's colour below the horizon (SKY_FRAGMENT) in the direction of this
+// world position, without its dither. Above the horizon the sky behind
+// distant geometry is the haze band, which starts at the fog colour.
+void fogBehind(vec3 world) {
+  float down = clamp(-normalize(world - cameraPosition).y * ${glsl(1 / DEPTH_AT)}, 0.0, 1.0);
+  vFogColour = fogColor * mix(1.0, ${glsl(GROUND_DEPTH)}, down);
+}
 
 vec4 colourAt(int entry, int row) {
   return mix(
@@ -289,17 +309,16 @@ void lightFace(int entry, vec3 normal, float variation) {
 // The pixel's half of the same, shared like FACE_LIGHT_GLSL: one of the two
 // band colours by the dither (shifted by the noise), then the fog.
 export const SURFACE_PIXEL_GLSL = /* glsl */ `
-uniform vec3 fogColor;
-
 flat varying vec3 vLow;
 flat varying vec3 vHigh;
 flat varying float vFrac;
+varying vec3 vFogColour;
 ${GRAIN_GLSL}
 vec3 surfaceColour(float noise, float depth) {
   vec3 colour = vFrac + noise > grainThreshold() ? vHigh : vLow;
 #if FOG == 1
   float d = depth * ${glsl(FOG_DENSITY)};
-  colour = mix(fogColor, colour, exp(-d * d));
+  colour = mix(vFogColour, colour, exp(-d * d));
 #endif
   return colour;
 }
@@ -326,6 +345,7 @@ void main() {
   float variation = 0.0;
 #endif
   lightFace(int(face.x + 0.5), normal, variation);
+  fogBehind(world.xyz);
 }
 `
 

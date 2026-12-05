@@ -151,6 +151,7 @@ const VERTEX_SHADER = /* glsl */ `
     // All three corners of a triangle share normal and entry, so the
     // triangle comes out flat, like a face of the world.
     lightFace(int(mix(entry, playerEntry, tint) + 0.5), worldNormal, 0.0);
+    fogBehind(world.xyz);
     gl_Position = projectionMatrix * viewMatrix * world;
   }
 `
