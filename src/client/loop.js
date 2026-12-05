@@ -19,7 +19,7 @@ const MAX_STEPS_PER_FRAME = 5
 
 export function startClientLoop({
   world, playerBody, playerMesh, camera, renderer, scene,
-  network, reconciler, remotePlayers, getPlayerId, onTick,
+  network, reconciler, remotePlayers, getPlayerId, onTick, onFrame,
 }) {
   const acc = new FixedTimestepAccumulator()
 
@@ -87,6 +87,7 @@ export function startClientLoop({
 
     remotePlayers.update()
     renderer.render(scene, camera)
+    if (onFrame) onFrame() // once per rendered frame, unlike onTick (once per physics step)
     requestAnimationFrame(renderLoop)
   }
 

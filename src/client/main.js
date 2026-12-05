@@ -81,5 +81,5 @@ startClientLoop({
   world, playerBody, playerMesh: player, camera, renderer, scene,
   network, reconciler, remotePlayers,
   getPlayerId: () => localPlayerId,
-  onTick: () => updateFpsCounter(fpsCounter, 1 + remotePlayers.count()),
+  onFrame: () => updateFpsCounter(fpsCounter, 1 + remotePlayers.count()),
 })
