@@ -58,6 +58,7 @@ const PROP_FILL = {
   'ac-unit': '#7f8c8d',
   crate: '#a0522d',
 }
+const UNKNOWN_PROP = { size: [1, 1, 1] } // stands in for a kind missing from scene.propKinds
 
 /**
  * Parse the command line. Exported, and free of side effects, for the tests.
@@ -172,9 +173,14 @@ export function renderPlan(scene, level = null) {
   }
 
   // --- Props --------------------------------------------------------------
+  // A prop without a colour in PROP_FILL is drawn black. A prop whose kind the
+  // scene itself does not define has no size either: it is drawn as a black
+  // 1 m box where it stands, so the plan can still be looked at while the
+  // checker's "names" rule reports the kind.
   for (const p of scene.props) {
     const visible = on(nearestLevel(scene, p.position[1]))
-    shapes.push(shape(propOutline(p, scene.propKinds), `fill="${PROP_FILL[p.kind] ?? '#000'}" stroke="#222" stroke-width="0.5"` + fade(visible)))
+    const outline = propOutline(p, { [p.kind]: UNKNOWN_PROP, ...scene.propKinds })
+    shapes.push(shape(outline, `fill="${PROP_FILL[p.kind] ?? '#000'}" stroke="#222" stroke-width="0.5"` + fade(visible)))
   }
 
   // --- Points -------------------------------------------------------------
