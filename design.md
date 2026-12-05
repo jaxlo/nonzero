@@ -502,6 +502,25 @@ Design rules that follow:
 - **Revisit when:** the plaza is walkable (phase 5). If it feels too fast,
   try 7 m/s, or add a walk/sprint split.
 
+### D22. Night light: a dim, cool moon opposite the sun `DECIDED`
+
+- **Problem found while building the daylight module:** with one sun (D1),
+  faces get no directional light once the sun is below the horizon, so at
+  night every surface sits on the same colormap row and shapes read flat.
+- **Alternatives:** neon only (emissive entries and halos, no directional
+  term); a general multi-light function.
+- **Decision:** `shared/daytime.js` returns one directional light at all
+  times. By day it is the sun; when the sun sets it hands over to a moon on
+  the opposite side of the sky, much dimmer and tinted cool by the night
+  keyframes of the colormap. The shader still evaluates exactly one
+  directional light per face, so the cost of D1 is unchanged.
+- **Trade-off accepted:** the hand-over at dusk and dawn must cross-fade
+  through a moment of low directional light, or the lit side of every
+  building would flip in one frame.
+- **Revisit when:** night scenes are too readable for the mood (dim the
+  moon further), or neon should visibly light nearby faces (that needs
+  baked or per-face local lights, a larger change).
+
 ---
 
 ## 4. Pipeline architecture
@@ -696,6 +715,10 @@ utility carts and kei trucks, which are parked props in this version.
 - **T and F, service trench.** A dry drainage channel 6 m wide and 3 m
   deep running east to west, with pipes, moss and low light. Ramps at both
   ends; a footbridge and the catwalk cross above it.
+  The footbridge is an open span, so the trench is a through-route from one
+  end ramp to the other, passing under the bridge (confirmed 2026-12-05;
+  the first blockout had made the bridge a solid causeway that cut the
+  trench into two dead ends).
 - **K, catwalk loop.** Steel grating at +6 m with open railings. It gives
   the plaza a second circuit and views down into every other zone.
 - **G, roof garden.** Terraced planters, a solar canopy and a small
@@ -835,3 +858,6 @@ lookups built behind a toggle, D4).
     HUD. Dynamic resolution and the forced scale are one control.
   - Previews are written next to the meshes in `public/baked/`, so they
     are also copied into `dist/`.
+- 2026-12-05: maintainer chose a cool moon opposite the sun for night
+  lighting (D22) and confirmed the footbridge is an open span with the
+  trench running through beneath it (section 6).
