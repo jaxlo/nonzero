@@ -173,7 +173,8 @@ test('a running bake stamps its output with the bake code it loaded, so a later 
   // A private copy of the tool, because the test has to edit the bake code.
   const root = tempDir()
   const repo = fileURLToPath(new URL('..', import.meta.url))
-  for (const part of ['scripts/bake.mjs', 'scripts/is-main.mjs', 'src/bake', 'src/shared/mesh-format.js']) {
+  // Whole directories, so a module the bake starts to import needs no edit here.
+  for (const part of ['scripts', 'src/bake', 'src/shared']) {
     cpSync(path.join(repo, part), path.join(root, part), { recursive: true })
   }
   mkdirSync(path.join(root, 'assets'))
