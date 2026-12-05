@@ -6,6 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
+import { createAvatars } from '../src/client/avatars.js'
 import { createFeatures } from '../src/client/features.js'
 import { registerFakePlayers } from '../src/client/fake-players.js'
 import { createRemotePlayers } from '../src/client/remote-players.js'
@@ -84,7 +85,7 @@ test('wireframe: the feature switches the scene\'s override material on and off'
 
 test('fakePlayers: the feature sets how many fakes the remote players hold', (t) => {
   const clock = { serverNow: () => 100, isSynced: () => true }
-  const remotePlayers = createRemotePlayers(new THREE.Scene(), clock)
+  const remotePlayers = createRemotePlayers(createAvatars(new THREE.Scene(), null), clock)
   const { context } = contextWith({ remotePlayers, clock })
   registerFakePlayers(context)
   t.after(() => context.features.set('fakePlayers', 0)) // stops the timer, or the test run would never end

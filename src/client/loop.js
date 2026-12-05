@@ -12,7 +12,9 @@
 //
 // Each rendered frame then draws the local player interpolated between the
 // previous and current physics states (so 30 Hz physics looks smooth at any
-// frame rate), positions the camera, and updates the remote players.
+// frame rate), positions the camera, and updates the remote players. The
+// loop does not know what a player looks like: it hands the drawn position
+// and yaw to `drawPlayer`.
 //
 // Reconciliation happens outside this file, when a state message arrives
 // (client/main.js). If it moves the body, applyCorrection() is told by how
@@ -31,7 +33,7 @@
 // cleared after its frame was drawn would be shown blank.
 
 import { FixedTimestepAccumulator } from '../shared/timestep.js'
-import { orientationFromYawPitch, getCameraBasisFromYaw } from '../shared/orientation.js'
+import { getCameraBasisFromYaw } from '../shared/orientation.js'
 import { buildInputMessage } from '../shared/protocol.js'
 import { createCorrectionSmoother } from './smoothing.js'
 
@@ -46,8 +48,9 @@ const CAMERA_DISTANCE = 8
 const CAMERA_HEIGHT = 3
 
 export function startClientLoop({
-  playerBody, playerMesh, camera, renderer, scene,
+  playerBody, camera, renderer, scene,
   input, network, predictor, remotePlayers, isReady, onFrame,
+  drawPlayer, // (position: { x, y, z }, yaw) => void, once per frame, see client/avatars.js
   fixedCamera = null, // debug only: { position: [x,y,z], target: [x,y,z] }, see client/debug.js
   gpuTimer = null,    // from client/gpu-timer.js; null where the browser cannot time the GPU
 }) {
@@ -94,21 +97,20 @@ export function startClientLoop({
       z: prevPos.z + (cur.z - prevPos.z) * alpha + visual.z,
     }
 
-    // The mesh and camera use the LIVE yaw/pitch so mouse look is smooth at
+    // The figure and camera use the LIVE yaw/pitch so mouse look is smooth at
     // frame rate; the body only needs the per-tick yaw.
     const yaw = input.getYaw()
     const pitch = input.getPitch()
-    playerMesh.position.set(pos.x, pos.y, pos.z)
-    playerMesh.quaternion.copy(orientationFromYawPitch(yaw, 0))
+    drawPlayer(pos, yaw)
 
     if (fixedCamera) {
       camera.position.set(...fixedCamera.position)
       camera.lookAt(...fixedCamera.target)
     } else {
       const { forward } = getCameraBasisFromYaw(yaw, pitch)
-      camera.position.copy(playerMesh.position).addScaledVector(forward, -CAMERA_DISTANCE)
+      camera.position.set(pos.x, pos.y, pos.z).addScaledVector(forward, -CAMERA_DISTANCE)
       camera.position.y += CAMERA_HEIGHT
-      camera.lookAt(playerMesh.position)
+      camera.lookAt(pos.x, pos.y, pos.z)
     }
 
     remotePlayers.update()

@@ -21,7 +21,6 @@
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import * as THREE from 'three'
 import { createGame } from '../src/server/game.js'
 import { attachGameNetwork } from '../src/server/network.js'
 import { initRapier, createPhysicsWorld, createCharacter, setCharacterState, FLAT_FLOOR } from '../src/shared/physics.js'
@@ -90,10 +89,12 @@ function createSimClient(name, { time, link, serverSocket, scriptFor, level }) {
   const predictor = createPredictor({ world, character })
   const smoother = createCorrectionSmoother()
   const clock = createClock({ now: () => time.t })
-  const scene = new THREE.Scene()
-  const remotes = createRemotePlayers(scene, clock)
+  // Nothing is drawn here: remote players only need something to hand their
+  // figures to (client/avatars.js in the browser), and report where they
+  // drew through drawnPositions().
+  const remotes = createRemotePlayers({ createFigure: () => ({}), draw() {} }, clock)
   const c = {
-    name, id: null, body, predictor, clock, remotes, scene,
+    name, id: null, body, predictor, clock, remotes,
     acc: 0, tick: 0, prevPos: { x: 0, y: SPAWN_HEIGHT, z: 0 }, lastFrame: null, drawn: null, newestServerTime: -Infinity, lastSpeed: 0,
     metrics: { maxDrawnJump: 0, maxPending: 0, frames: 0 },
   }
@@ -290,17 +291,17 @@ function remoteWatcher() {
     onFrame(c) {
       if (c.name !== 'A' || !c.clock.isSynced()) return
       const renderTime = c.clock.serverNow() - INTERPOLATION_DELAY
-      const group = c.scene.children.find((o) => o.isGroup)
-      if (!group || !group.visible) return
+      const [drawn] = Object.values(c.remotes.drawnPositions()) // A's only remote is B
+      if (!drawn) return
       if (!windows.some(([a, b]) => renderTime >= a && renderTime <= b)) { m.prev = null; return }
       if (renderTime > c.newestServerTime) m.starved++ // nothing newer to interpolate toward
       if (m.prev) {
-        const step = group.position.distanceTo(m.prev)
+        const step = Math.hypot(drawn.x - m.prev.x, drawn.y - m.prev.y, drawn.z - m.prev.z)
         m.samples++
         m.minStep = Math.min(m.minStep, step)
         m.maxStep = Math.max(m.maxStep, step)
       }
-      m.prev = group.position.clone()
+      m.prev = drawn
     },
   }
 }

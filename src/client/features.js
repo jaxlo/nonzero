@@ -67,6 +67,7 @@
 //   scene, camera, renderer   the Three.js objects (client/renderer.js)
 //   clock           the server-time estimate (client/clock.js)
 //   remotePlayers   the other players (client/remote-players.js)
+//   avatars         what draws every player (client/avatars.js)
 //   onFrame(fn)     have fn({ frameMs, simMs, sceneMs, renderMs }) called at
 //                   the start of every frame, before anything is drawn, with
 //                   the timings of the frame that just ended. For work that
@@ -78,7 +79,8 @@
 // the same lines. If a module needs something that is not in the context, add
 // the field in main.js and to this list. The existing ones to copy from:
 // registerResolution (client/resolution.js, uses onFrame), registerWireframe
-// (client/renderer.js), registerFakePlayers (client/fake-players.js).
+// (client/renderer.js), registerFakePlayers (client/fake-players.js),
+// registerAvatars (client/avatars.js).
 
 const BOOLEAN_WORDS = { 1: true, true: true, 0: false, false: false }
 

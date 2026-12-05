@@ -3,8 +3,10 @@
 //
 // Local player:   predicted locally for responsiveness (client/prediction.js),
 //                 corrected against server states by exact replay.
-// Remote players: wireframes interpolated between server snapshots
+// Remote players: interpolated between server snapshots
 //                 (client/remote-players.js).
+// Both are drawn as animated figures by client/avatars.js, all of them in
+// one draw call.
 //
 // With `?debug` in the URL, the hooks in client/debug.js apply: a fixed
 // camera, scripted input, and window.debugState() for scripts/shot.mjs.
@@ -29,13 +31,13 @@ import { createFeatures } from './features.js'
 import { createProfiler } from './profiler.js'
 import { registerResolution } from './resolution.js'
 import { registerFakePlayers } from './fake-players.js'
+import { createAvatars, loadAvatar, registerAvatars } from './avatars.js'
 import { createGpuTimer } from './gpu-timer.js'
 import { parseDebugParams, createScriptedInput } from './debug.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
 import { setCharacterState } from '../shared/physics.js'
 import { isGrounded } from '../shared/movement.js'
 import { buildPingMessage } from '../shared/protocol.js'
-import player from './player.js'
 
 // --- Bootstrap ---------------------------------------------------------------
 
@@ -52,11 +54,16 @@ const features = createFeatures(location.search)
 const { world, character } = await initClientPhysics()
 const playerBody = character.body // the loop only reads its position
 assertValidBasis(getBasis(0), 'init yaw=0') // dev-only sanity check of the orientation convention
-scene.add(player)
+
+// Everyone on screen is drawn by `avatars`: the local player through
+// `playerFigure` (grey until the server assigns a colour), the others through
+// remotePlayers.
+const avatars = createAvatars(scene, await loadAvatar())
+const playerFigure = avatars.createFigure('#888888')
 
 const clock = createClock()
 const predictor = createPredictor({ world, character })
-const remotePlayers = createRemotePlayers(scene, clock)
+const remotePlayers = createRemotePlayers(avatars, clock)
 
 let localPlayerId = null
 let spawn = null // from the welcome message; only read by window.debugState
@@ -67,7 +74,7 @@ const network = createNetwork()
 network.onWelcome((msg) => {
   localPlayerId = msg.playerId
   spawn = msg.spawn
-  player.material.color.set(msg.color)
+  playerFigure.color.set(msg.color)
 
   // Start from the server's spawn with no velocity and no stale predictions:
   // the character has been sitting at the origin since page load.
@@ -120,7 +127,7 @@ const pingInterval = setInterval(() => {
 // module needs something else.
 const frameListeners = []
 const context = {
-  features, scene, camera, renderer, clock, remotePlayers,
+  features, scene, camera, renderer, clock, remotePlayers, avatars,
   onFrame: (listener) => { frameListeners.push(listener) },
 }
 
@@ -130,6 +137,7 @@ const context = {
 registerResolution(context)
 registerWireframe(context)
 registerFakePlayers(context)
+registerAvatars(context)
 
 // Every feature is registered above this line, so that the check for misspelt
 // names in `?set=` sees all of them.
@@ -152,7 +160,9 @@ const profiler = createProfiler({
 // --- Start the loop ----------------------------------------------------------
 
 const loop = startClientLoop({
-  playerBody, playerMesh: player, camera, renderer, scene,
+  playerBody, camera, renderer, scene,
+  // In the air means a vertical velocity that is not 0 (shared/movement.js).
+  drawPlayer: (position, yaw) => avatars.draw(playerFigure, position.x, position.y, position.z, yaw, !isGrounded(character)),
   input, network, predictor, remotePlayers,
   isReady: () => localPlayerId !== null,
   fixedCamera: debug?.camera,
@@ -198,6 +208,10 @@ if (debug) {
       hud: hudElement.textContent,
       features: Object.fromEntries(features.list().map((f) => [f.name, f.value])),
       profiler: profiler.stats(), // frameMs, simMs, sceneMs, renderMs (half-second averages), gpuMs, drawCalls, triangles
+      // figures: the baked figure is what is drawn (false: capsules); drawn:
+      // players drawn in the last frame, the local one included; clip: the
+      // local player's animation (idle, run or fall).
+      avatars: { ...avatars.stats(), clip: playerFigure.clip },
       drawCalls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
       // "llvmpipe" or "SwiftShader" here means software rendering, and frame

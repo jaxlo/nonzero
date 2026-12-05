@@ -1,10 +1,10 @@
-// Remote players: rendering and entity interpolation.
+// Remote players: entity interpolation.
 //
-// Every player except the local one is drawn as a wireframe capsule driven
-// purely by server snapshots. Remotes have NO physics body on the client: the
-// server already simulated them, and a second simulation here would only
-// disagree with it. Instead each remote keeps a short buffer of received
-// snapshots (stamped with the server's time) and is drawn at
+// Every player except the local one is drawn purely from server snapshots,
+// as one more figure in client/avatars.js. Remotes have NO physics body on
+// the client: the server already simulated them, and a second simulation here
+// would only disagree with it. Instead each remote keeps a short buffer of
+// received snapshots (stamped with the server's time) and is drawn at
 //
 //     renderTime = estimated server time now - INTERPOLATION_DELAY
 //
@@ -18,19 +18,16 @@
 // Who is a remote, and what color they are, comes from the roster messages
 // (welcome, playerJoined, playerLeft), not from state, so the state message
 // stays small.
+//
+// Nothing here touches Three.js. A remote owns a `figure` (its colour and
+// animation state, see client/avatars.js) and update() draws it once per
+// frame at the interpolated place; a remote that has no snapshot yet, or
+// that was removed, is simply not drawn. Whether the figure plays the fall
+// comes from the snapshot's vertical velocity, which is exactly 0 for a
+// player on the ground (shared/movement.js); running or standing the avatars
+// work out from how the drawn position moves.
 
-import * as THREE from 'three'
-import { INTERPOLATION_DELAY, PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT } from '../shared/constants.js'
-import { orientationFromYawPitch } from '../shared/orientation.js'
-
-// Geometry is shared by all remotes (dispose only materials, never these).
-// Same constants as the physics collider; CapsuleGeometry's second argument
-// is the length of the straight section, i.e. twice Rapier's half-height.
-const CAPSULE_GEOMETRY = new THREE.CapsuleGeometry(PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT * 2, 4, 8)
-const FORWARD_LINE_GEOMETRY = new THREE.BufferGeometry().setFromPoints([
-  new THREE.Vector3(0, 0, PLAYER_CAPSULE_RADIUS),
-  new THREE.Vector3(0, 0, PLAYER_CAPSULE_RADIUS + 10),
-])
+import { INTERPOLATION_DELAY } from '../shared/constants.js'
 
 const SNAPSHOT_MAX = 20 // ~2 s of 10 Hz snapshots; older ones can never be rendered
 
@@ -40,39 +37,22 @@ function wrapAngle(a) {
 }
 
 /**
- * @param {THREE.Scene} scene
+ * @param {ReturnType<import('./avatars.js').createAvatars>} avatars  what draws the players
  * @param {{ serverNow: () => number, isSynced: () => boolean }} clock  see client/clock.js
  */
-export function createRemotePlayers(scene, clock) {
-  // id -> { group, material, lineMaterial, snapshots: [{ t, x, y, z, yaw }] }
+export function createRemotePlayers(avatars, clock) {
+  // id -> { figure, snapshots: [{ t, x, y, z, yaw, falling }], drawn: { x, y, z } | null }
   const remotes = new Map()
 
   function createRemote(id, color) {
-    const material = new THREE.MeshBasicMaterial({ color, wireframe: true })
-    const lineMaterial = new THREE.LineBasicMaterial({ color: 'white' })
-    const group = new THREE.Group()
-    group.add(new THREE.Mesh(CAPSULE_GEOMETRY, material))
-    group.add(new THREE.Line(FORWARD_LINE_GEOMETRY, lineMaterial))
-    group.visible = false // until the first snapshot places it
-    scene.add(group)
-    const remote = { group, material, lineMaterial, snapshots: [] }
+    const remote = { figure: avatars.createFigure(color), snapshots: [], drawn: null }
     remotes.set(id, remote)
     return remote
   }
 
-  function place(remote, x, y, z, yaw) {
-    remote.group.position.set(x, y, z)
-    remote.group.quaternion.copy(orientationFromYawPitch(yaw, 0))
-    remote.group.visible = true
-  }
-
-  function removePlayer(id) {
-    const remote = remotes.get(id)
-    if (!remote) return
-    scene.remove(remote.group)
-    remote.material.dispose()
-    remote.lineMaterial.dispose()
-    remotes.delete(id)
+  function place(remote, x, y, z, yaw, falling) {
+    avatars.draw(remote.figure, x, y, z, yaw, falling)
+    remote.drawn = { x, y, z }
   }
 
   return {
@@ -81,12 +61,14 @@ export function createRemotePlayers(scene, clock) {
       if (!remotes.has(id)) createRemote(id, color)
     },
 
-    /** A player left: remove the mesh and free its materials. */
-    removePlayer,
+    /** A player left. It is not drawn again; there is nothing else to free. */
+    removePlayer(id) {
+      remotes.delete(id)
+    },
 
     /** Remove everyone (on reconnect, when a new roster is about to arrive). */
     clear() {
-      for (const id of [...remotes.keys()]) removePlayer(id)
+      remotes.clear()
     },
 
     /** Ingest a state message: append a snapshot for every known remote. */
@@ -100,12 +82,14 @@ export function createRemotePlayers(scene, clock) {
           console.warn(`[client] state mentions unknown player ${id}; using a placeholder color`)
           remote = createRemote(id, '#888888')
         }
-        remote.snapshots.push({ t: state.serverTime, x: p.x, y: p.y, z: p.z, yaw: p.yaw })
+        // In the air means a vertical velocity that is not 0. Fake players
+        // (client/fake-players.js) send none and are always on the ground.
+        remote.snapshots.push({ t: state.serverTime, x: p.x, y: p.y, z: p.z, yaw: p.yaw, falling: Boolean(p.vy) })
         if (remote.snapshots.length > SNAPSHOT_MAX) remote.snapshots.shift()
       }
     },
 
-    /** Interpolate every remote to the delayed render time. Call once per frame. */
+    /** Interpolate every remote to the delayed render time and draw it. Call once per frame. */
     update() {
       if (!clock.isSynced()) return
       const renderTime = clock.serverNow() - INTERPOLATION_DELAY
@@ -118,13 +102,13 @@ export function createRemotePlayers(scene, clock) {
         // Too few snapshots, or renderTime is beyond the newest one: hold the
         // newest rather than extrapolate.
         if (snaps.length < 2 || renderTime >= newest.t) {
-          place(remote, newest.x, newest.y, newest.z, newest.yaw)
+          place(remote, newest.x, newest.y, newest.z, newest.yaw, newest.falling)
           continue
         }
         // Before the oldest (we are too far behind): hold the oldest.
         if (renderTime <= snaps[0].t) {
           const s = snaps[0]
-          place(remote, s.x, s.y, s.z, s.yaw)
+          place(remote, s.x, s.y, s.z, s.yaw, s.falling)
           continue
         }
 
@@ -140,7 +124,8 @@ export function createRemotePlayers(scene, clock) {
           a.x + (b.x - a.x) * alpha,
           a.y + (b.y - a.y) * alpha,
           a.z + (b.z - a.z) * alpha,
-          a.yaw + wrapAngle(b.yaw - a.yaw) * alpha
+          a.yaw + wrapAngle(b.yaw - a.yaw) * alpha,
+          a.falling
         )
 
         // Snapshots older than `a` can never be needed again.
@@ -150,12 +135,11 @@ export function createRemotePlayers(scene, clock) {
 
     count() { return remotes.size },
 
-    /** Where each remote that has been placed is drawn right now (for window.debugState). */
+    /** Where each remote was last drawn; one that has never been drawn is left out (for window.debugState). */
     drawnPositions() {
       const out = {}
       for (const [id, remote] of remotes) {
-        const { x, y, z } = remote.group.position
-        if (remote.group.visible) out[id] = { x, y, z }
+        if (remote.drawn) out[id] = { ...remote.drawn }
       }
       return out
     },
