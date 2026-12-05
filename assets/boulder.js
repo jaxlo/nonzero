@@ -15,10 +15,18 @@
 //
 // All variation comes from `rng`, so the same seed always gives the same
 // rock and a different seed gives a different one.
+//
+// `soft: true` asks the mesher for rounded edges and no merging of flat
+// areas (src/bake/mesher.js, "Soft meshes"). Without it the mesher keeps
+// every crease it finds, which is right for a building and wrong here: the
+// rim where the rock meets the ground would come out as a knife edge, and
+// the even facets, which are the look of a rock in this game, would not.
 
 import { displace, halfSpace, smoothUnion, sphere, subtract, translate } from '../src/bake/sdf.js'
 
 export default {
+  soft: true,
+
   build({ size = 1.6 } = {}, rng) {
     const lumps = []
     for (let i = 0; i < 4; i++) {

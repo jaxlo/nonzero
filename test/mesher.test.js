@@ -11,6 +11,7 @@
 // better, shows up here.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { bakeAsset } from '../src/bake/asset.js'
 import { DEFAULT_CELL_SIZE, meshTree } from '../src/bake/mesher.js'
 import { materialIndex } from '../src/bake/palette.js'
 import { analyseMesh } from '../src/bake/report.js'
@@ -18,6 +19,9 @@ import {
   box, capsule, custom, cylinder, distanceAt, halfSpace, rotateX, rotateY, rotateZ, smoothUnion, sphere, subtract,
   translate, union,
 } from '../src/bake/sdf.js'
+import boulder from '../assets/boulder.js'
+import kiosk from '../assets/kiosk.js'
+import lampPost from '../assets/lamp-post.js'
 import { countOpenEdges, signedVolume } from './helpers/mesh-topology.js'
 
 // Positions are 32-bit floats, so "exactly at" means "within this of".
@@ -526,4 +530,32 @@ test('simplification never merges across a change of material', () => {
       assert.ok(materials[t] === red ? y >= 1 - MILLIMETRE : y <= 1 + MILLIMETRE, `triangle ${t} crosses the line between the materials`)
     }
   }
+})
+
+test('the three demo assets are closed, face outward and are in one piece', () => {
+  const baked = { boulder: bakeAsset(boulder), kiosk: bakeAsset(kiosk), 'lamp-post': bakeAsset(lampPost) }
+  for (const [name, { mesh }] of Object.entries(baked)) {
+    const report = analyseMesh(mesh)
+    assert.equal(report.closed, true, name)
+    assert.equal(report.pinchedEdges, 0, name)
+    assert.equal(report.degenerateTriangles, 0, name)
+    assert.equal(report.components, 1, name)
+    assert.ok(report.signedVolume > 0, name)
+    assert.equal(report.touchesGround, true, name)
+  }
+
+  // The kiosk is machined: every vertex on a face, corners where the code
+  // put them, and a few hundred triangles where the grid makes 7120.
+  const { mesh, tree } = baked.kiosk
+  assert.ok(farthestVertexFromSurface(tree, mesh) < MICROMETRE)
+  for (const corner of [[3, 4, 2.5], [-3, 4, -2.5], [2.5, 3.5, 2], [0.625, 2.4, 2.5], [-2.25, 1.125, 2], [3.25, 0.5, 2.75]]) {
+    assert.ok(distanceToNearestVertex(mesh, corner) < CENTIMETRE, `kiosk: no vertex within 1 cm of ${corner}`)
+  }
+  assert.ok(mesh.materials.length < 400, `kiosk: ${mesh.materials.length} triangles`)
+
+  // The boulder asks for a soft mesh and so keeps one facet per grid step;
+  // the lamp post is sharp, so its box-shaped hood has its corners.
+  assert.equal(baked.boulder.soft, true)
+  assert.equal(baked.boulder.mesh.materials.length, soft(baked.boulder.tree).materials.length)
+  assert.ok(distanceToNearestVertex(baked['lamp-post'].mesh, [1.05, 4.16, 0.13]) < 0.001)
 })

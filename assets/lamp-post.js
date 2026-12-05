@@ -7,9 +7,11 @@
 //
 // - It asks for a finer grid with `cellSize: 0.05`. That is the per-asset
 //   override, and it is what lets the pole (2.8 cells thick) and the arm
-//   (2 cells) come out whole. The price is triangles: surface area costs 25
-//   times as many as at 0.25 m, which is fine for one lamp and ruinous for a
-//   building.
+//   (2 cells) come out whole. The price is bake time (125 times the samples
+//   of the default grid for the same volume) and triangles wherever the
+//   shape is round: flat faces are merged into a few triangles whatever the
+//   cell size, but a round surface costs 25 times as many as at 0.25 m. That
+//   is fine for one lamp and ruinous for anything large.
 //
 // - It includes a stay wire only 2.4 cm thick, which is too thin even for
 //   this grid. Baking prints a warning for it, and in the result the wire is

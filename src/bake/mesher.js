@@ -25,7 +25,7 @@
 //
 // 5. SIMPLIFY. A flat wall is now thousands of small triangles that all lie
 //    in one plane. src/bake/simplify-planar.js merges them: a box ends up as
-//    12 triangles, the demo kiosk as 284 instead of 7096.
+//    12 triangles, the demo kiosk as 264 instead of 7120.
 //
 // The result is closed wherever the field is, because every crossed edge gets
 // exactly one quad and neighbouring quads share the cell vertices between
