@@ -170,7 +170,7 @@ export const CHARACTER_GROUND_MIN_NORMAL_Y = 0.1
 // `<LEVEL_NAME>.json` (spawn points) and `<LEVEL_NAME>.mesh.bin` (what is
 // drawn). The server reads the first two from disk (server/load-level.js) and
 // the page fetches them (client/load-level.js).
-export const LEVEL_NAME = 'testyard'
+export const LEVEL_NAME = 'sump'
 
 // The flat floor: what both sides fall back to when the baked level cannot be
 // loaded, and what most tests run on. It is a box of half-extent FLOOR_SIZE

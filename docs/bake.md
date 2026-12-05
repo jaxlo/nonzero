@@ -50,21 +50,21 @@ Tests: `sdf`, `mesher` (sharp corners, simplified triangle counts and the measur
 
 `scenes/sump.js` is the plaza of design.md section 6. It is composed, not written: `src/bake/greybox.js` turns every solid volume and ramp of `scenes/sump.blockout.js` into a placement of a generic asset (`grey/block`, `grey/slab`, `grey/deck` are one box-or-cylinder on 0.5, 0.25 and 0.125 m grids, `grey/ramp` a wedge), the blockout's spawns into spawns, its landmarks into points and its cameras into camera views; then each of the twelve fragments in `scenes/sump/<key>.js` takes out the greybox placements it `replaces` and adds its own placements, points and views. A fragment may replace only placements of its own zones (`ZONES_OF` in `scenes/sump.js`), a name nobody placed or two fragments replacing one name stop the bake, and an empty fragment leaves its zone as greybox. The fragment `props` places a stub from `assets/props/` (the nominal size, a yellow plate on the front) for every prop of the blockout. docs/authoring.md is the guide for fragment authors. Baked as greybox (2026-12-05): 28 000 triangles to draw and to collide with, 3 s, every scene check passing; walked in the game (served under the test yard's name, as below): spawns stand on the court floor at y = -1, the steps climb to the plaza, 0 corrections.
 
-The game still loads `testyard` (`LEVEL_NAME` in `src/shared/constants.js`). To try the Sump in the game without changing that, serve a copy of `dist/` with the Sump's files under the test yard's name:
+The game loads the Sump (`LEVEL_NAME` in `src/shared/constants.js` is `'sump'` since 2026-12-05). To try another scene in the game without changing that, the test yard for instance, serve a copy of `dist/` with its files under the Sump's name:
 
 ```bash
 OUT=$(mktemp -d)
 npm run build
 cp -r dist "$OUT/dist"
-for ext in mesh.bin col.bin json; do cp "public/baked/scenes/sump.$ext" "$OUT/dist/baked/scenes/testyard.$ext"; done
+for ext in mesh.bin col.bin json; do cp "public/baked/scenes/testyard.$ext" "$OUT/dist/baked/scenes/sump.$ext"; done
 NONZERO_DIST_DIR="$OUT/dist" PORT=9500 node src/prod.js > "$OUT/server.log" 2>&1 &
 SERVER=$!
 sleep 1
-node scripts/shot.mjs --url 'http://127.0.0.1:9500/?debug&cam=0,3,-16,0,-0.47,3.7' --out "$OUT/spawn-view.png"
+node scripts/shot.mjs --url 'http://127.0.0.1:9500/?debug&cam=0,25,-25,0,0,0' --out "$OUT/yard.png"
 kill "$SERVER"
 ```
 
-(The camera views of the Sump, with their positions and targets for `cam=`, are in `public/baked/scenes/sump.json`.) Spawn yaw is not used yet, so every player starts facing +Z whatever the spawn says.
+(The camera views of a scene, with their positions and targets for `cam=`, are in `public/baked/scenes/<name>.json`.) Spawn yaw is not used yet, so every player starts facing +Z whatever the spawn says.
 
 ## The avatar
 

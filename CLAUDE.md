@@ -90,7 +90,7 @@ A player is a **character** (`createCharacter` in `shared/physics.js`): a capsul
 
 ### The level
 
-The level is a baked scene, named by `LEVEL_NAME` in `shared/constants.js` (`'testyard'`). The scene bake writes it to `public/baked/scenes/` (copied into `dist/baked/scenes/` by the build): `<name>.col.bin` is the collision mesh in the mesh file format, `<name>.json` holds `spawns: [{ x, y, z, yaw }]` (y is the height of the ground, the feet) among other things, and `<name>.mesh.bin` is what is drawn.
+The level is a baked scene, named by `LEVEL_NAME` in `shared/constants.js` (`'sump'`, the plaza; `testyard` is still baked, for trying things). The scene bake writes it to `public/baked/scenes/` (copied into `dist/baked/scenes/` by the build): `<name>.col.bin` is the collision mesh in the mesh file format, `<name>.json` holds `spawns: [{ x, y, z, yaw }]` (y is the height of the ground, the feet) among other things, and `<name>.mesh.bin` is what is drawn.
 
 - **Server:** `server/load-level.js` reads the json and the `.col.bin` from `public/baked/scenes/` (dev entry) or `<dist>/baked/scenes/` (prod entry) and logs one line with the hash and the triangle count.
 - **Client:** `client/load-level.js` fetches the same two files from `/baked/scenes/` before `main.js` creates the physics world.
