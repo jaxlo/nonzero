@@ -143,8 +143,9 @@ function transport(u, from, to) {
  * radius * sqrt(2) wide, two of them horizontal.
  *
  * Triangles: 2 * sides per segment and per bevelled bend, plus
- * 2 * (sides - 2) when the ends are closed. A cable reads fine with 4 sides;
- * a fat pipe wants 6 to 8.
+ * 2 * (sides - 2) when the ends are closed. A bevelled bend can come out up
+ * to 4 short, because its two rings share the corners that lie on the bend's
+ * axis. A cable reads fine with 4 sides; a fat pipe wants 6 to 8.
  *
  * @param {number[][]} path  at least two distinct [x, y, z] points
  * @param {number} radius    metres, to the corners of the cross-section
@@ -213,7 +214,12 @@ export function tube(path, radius, { material = 0, sides = 6, closedEnds = true 
       if (bendSquared > 1e-12) {
         offset = add(offset, mul(bend, stretch * dot(offset, bend) / bendSquared))
       }
-      ring.push(add(points[i], offset))
+      const corner = add(points[i], offset)
+      // The two rings of a bevel are hinged on the bend's axis, so a corner
+      // lying on that axis is in the same place in both, give or take
+      // rounding. Make it the very same point, for the test further down.
+      const twin = i > 0 && points[i] === points[i - 1] ? rings[i - 1][k] : null
+      ring.push(twin && length(sub(corner, twin)) <= SAME_POINT ? twin : corner)
     }
     rings.push(ring)
 
@@ -228,7 +234,12 @@ export function tube(path, radius, { material = 0, sides = 6, closedEnds = true 
     const b = rings[i + 1]
     for (let k = 0; k < sides; k++) {
       const next = (k + 1) % sides
-      quad(out, a[k], a[next], b[next], b[k])
+      // The quad a[k], a[next], b[next], b[k] as two triangles, leaving out
+      // one that has collapsed to a line because the rings share its corner.
+      // It would draw nothing, but to whatever reads the mesh next it is a
+      // normal of NaN and an edge that looks open.
+      if (a[next] !== b[next]) tri(out, a[k], a[next], b[next])
+      if (a[k] !== b[k]) tri(out, a[k], b[next], b[k])
     }
   }
   if (closedEnds) {

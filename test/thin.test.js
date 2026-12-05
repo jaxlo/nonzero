@@ -518,3 +518,27 @@ test('transformMesh rejects a translate without three numbers and an infinite sc
   assert.throws(() => transformMesh(mesh, { scale: Infinity }), RangeError)
   assert.throws(() => transformMesh(mesh, { scale: NaN }), RangeError)
 })
+
+test('a bevelled bend emits no zero-area triangles where its two rings share a corner', () => {
+  // The two rings of a bevel are hinged on the bend's axis, so a corner of
+  // the cross-section that lies on that axis belongs to both. A six-sided
+  // tube bending in a vertical plane (any neon letter on a wall) has two
+  // such corners, an odd-sided one bending on the level has one. The quads
+  // there must shrink to single triangles, not carry a collapsed one along.
+  const letterN = [[0, 0, 0], [0, 2, 0], [1.2, 0, 0], [1.2, 2, 0]]
+  const levelZigzag = [[0, 0, 0], [3, 0, 0.2], [0, 0, 0.9], [3, 0, 1.3]]
+  const upAndBack = [[0, 0, 0], [0, 0, -2], [0, 2, -2], [0, 0, -2]] // a right angle, then a reversal
+  // Each case: path, sides, number of bevelled bends.
+  for (const [path, sides, bevels] of [[letterN, 6, 2], [levelZigzag, 3, 2], [levelZigzag, 5, 2], [levelZigzag, 7, 2], [upAndBack, 6, 1]]) {
+    const mesh = tube(path, 0.07, { sides })
+    assertSolid(mesh, `${sides}-sided tube`) // counts a collapsed edge as open
+    // Nor may a sliver survive whose corners differ only by rounding.
+    const v = vertices(mesh)
+    for (let t = 0; t < v.length; t += 3) {
+      for (let e = 0; e < 3; e++) assert.ok(len(sub(v[t + e], v[t + (e + 1) % 3])) > 1e-3, 'triangle with a collapsed edge')
+    }
+    const full = (path.length - 1 + bevels) * 2 * sides + 2 * (sides - 2)
+    const count = triangleCount(mesh)
+    assert.ok(count < full && count >= full - 4 * bevels, `${sides}-sided tube: ${count} triangles, ${full} before dropping`)
+  }
+})
