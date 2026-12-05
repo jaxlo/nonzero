@@ -90,6 +90,26 @@ test('pressing R requests a reset on exactly one sample; auto-repeat does not re
   input.destroy()
 })
 
+test('key combinations with Ctrl, Alt or Meta are left to the browser', () => {
+  const b = fakeBrowser()
+  const input = createInput(b)
+  const combo = (code, mods) => b.win.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { code, ...mods }))
+  combo('KeyR', { ctrlKey: true })  // reload, not respawn
+  combo('KeyR', { metaKey: true })  // Cmd+R on macOS
+  combo('KeyW', { ctrlKey: true })  // close tab, not walk
+  combo('KeyD', { altKey: true })
+  const s = input.sample(0)
+  assert.equal(s.reset, false)
+  assert.equal(s.forward, false)
+  assert.equal(s.right, false)
+  // A key pressed bare and released while a modifier is held is still released.
+  b.key('keydown', 'KeyW')
+  assert.equal(input.sample(1).forward, true)
+  b.win.dispatchEvent(Object.assign(new Event('keyup'), { code: 'KeyW', ctrlKey: true }))
+  assert.equal(input.sample(2).forward, false, 'W must not stick')
+  input.destroy()
+})
+
 test('destroy() removes the listeners', () => {
   const b = fakeBrowser()
   const input = createInput(b)

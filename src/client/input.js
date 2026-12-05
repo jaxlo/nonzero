@@ -66,6 +66,12 @@ export function createInput({ canvas, win = globalThis.window, doc = globalThis.
   }
 
   function onKeyDown(e) {
+    // Key combinations belong to the browser and the OS: Ctrl+R must reload
+    // the page, Ctrl+S must save, Cmd+W must close the tab. Only bare keys are
+    // game input. (onKeyUp deliberately has no such filter: a key pressed
+    // bare and released while a modifier happens to be held must still be
+    // released, or it would stick.)
+    if (e.ctrlKey || e.metaKey || e.altKey) return
     if (e.code === RESET_KEY) {
       // e.repeat is true for the auto-repeat events of a key that is held
       // down; a held R must respawn once, not thirty times a second.
