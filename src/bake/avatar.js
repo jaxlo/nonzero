@@ -75,7 +75,11 @@ export function bakeAvatar({ rig, parts, cellSize, clips, framesPerClip }) {
   const warnings = []
   rig.names.forEach((name, bone) => {
     if (!parts[name]) return
-    const baked = bakeAsset({ cellSize, build: () => parts[name] })
+    // Soft on purpose: the rounding of every edge by about half a cell IS the
+    // figure's bevel (assets/avatar/parts.js, "The look"). A soft mesh is not
+    // simplified by the mesher, so the flat faces are merged here. Meshed
+    // sharp, the figure is plain boxes: 180 triangles instead of 1364.
+    const baked = bakeAsset({ cellSize, soft: true, build: () => parts[name] })
     const mesh = simplifyPlanar(baked.mesh)
     meshes.push(mesh)
     for (let i = 0; i < mesh.materials.length; i++) boneOfTriangle.push(bone)
