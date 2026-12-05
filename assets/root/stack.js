@@ -21,7 +21,7 @@
 //     face a sealed steel service door; on the north face a ladder from the
 //     balcony to the rim; a pair of old pipes on the north-east face;
 //   - painted stencil numerals, stains at the foot, rust streaks under the
-//     bands, red aircraft lamps on the rim, and a teal neon line under the
+//     bands, red aircraft lamps under the rim, and a teal neon line under the
 //     ledge with a few dead segments, the Root's mark at night (all thin
 //     geometry).
 //
@@ -185,10 +185,12 @@ export default {
       for (let y = 1.5; y < 11.5; y += 2.5) thin.push(tube([onFace(NE, y, dx, 0.02), onFace(NE, y, dx, 0.25 + radius)], 0.04, { material: 'metal.dark', sides: 4 }))
     }
 
-    // Red aircraft lamps on the rim.
-    for (const bearing of [135 * DEG, -135 * DEG, -45 * DEG, 20 * DEG]) {
-      const p = [3.5 * Math.sin(bearing), TOP, 3.5 * Math.cos(bearing)]
-      const lamp = panel([[-0.12, 0, 0], [0.12, 0, 0], [0.12, 0.25, 0], [-0.12, 0.25, 0]], { material: 'led.red', thickness: 0.24 })
+    // Red aircraft lamps on the red band's face, just under the rim: on top
+    // of the rim and a quarter of a metre wide they could not be seen from
+    // the plaza at all.
+    for (const bearing of [135 * DEG, -135 * DEG, -45 * DEG, 20 * DEG, 165 * DEG, -100 * DEG]) {
+      const p = [4.2 * Math.sin(bearing), TOP - 0.9, 4.2 * Math.cos(bearing)]
+      const lamp = panel([[-0.25, 0, 0], [0.25, 0, 0], [0.25, 0.4, 0], [-0.25, 0.4, 0]], { material: 'led.red', thickness: 0.4 })
       thin.push(transformMesh(lamp, { translate: p, yaw: bearing }))
     }
 
@@ -198,10 +200,10 @@ export default {
       if (rng.next() < 0.25) continue
       const corner = (k) => {
         const a = ((k - 0.5) * 2 * Math.PI) / SIDES
-        const r = (STACK.radius + 0.06) / Math.cos(Math.PI / SIDES)
+        const r = (STACK.radius + 0.08) / Math.cos(Math.PI / SIDES)
         return [r * Math.sin(a), STACK.step - 0.62, r * Math.cos(a)]
       }
-      thin.push(tube([corner(i), corner(i + 1)], 0.035, { material: 'neon.teal', sides: 4 }))
+      thin.push(tube([corner(i), corner(i + 1)], 0.07, { material: 'neon.teal', sides: 4 }))
     }
 
     const collisionTree = prism(SIDES, STACK.radius, -0.5, TOP, WALL)

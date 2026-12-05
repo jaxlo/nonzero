@@ -14,7 +14,7 @@
 //
 // Aerial roots (thin tubes) hang from the pads that are not over the balcony
 // or the catwalk spur, and end at least 3.5 m above the court floor, so they
-// never brush a player's head. Lanterns (lamp.warm) hang under four pads.
+// never brush a player's head. Lanterns (lamp.warm) hang under the low pads.
 // Leaves and roots collide with nothing (`collision: false`).
 //
 // One-metre cells: the pads are several metres across and a soft mesh keeps
@@ -70,17 +70,21 @@ export default {
         thin.push(tube([[x, pad.y + 0.25, z], [x + sway, (pad.y + bottom) / 2, z - sway], [x + sway * 0.5, bottom, z]], rng.range(0.03, 0.06), { material: rng.pick(['root', 'bark.dark', 'root']), sides: 4 }))
       }
     }
-    // Paper lanterns: a cord and a glowing box under four pads.
-    let lanterns = 0
+    // Paper lanterns: a cord and a glowing box, two under each low pad that
+    // is clear of the balcony and the spur. They are the tree's light at
+    // night, 10 to 15 m up, so they are big (0.6 x 0.9 m): smaller ones were
+    // specks from the plaza.
     for (const pad of PADS) {
-      if (lanterns >= 4 || pad.y > 20 || !clearOf(pad.x, pad.z)) continue
-      lanterns++
-      const x = pad.x * 0.9
-      const z = pad.z * 0.9
-      const y = pad.y - rng.range(2, 3.5)
-      thin.push(tube([[x, pad.y + 0.25, z], [x, y + 0.5, z]], 0.015, { material: 'rubber', sides: 3 }))
-      const box = panel([[-0.2, 0, 0], [0.2, 0, 0], [0.2, 0.5, 0], [-0.2, 0.5, 0]], { material: 'lamp.warm', thickness: 0.4 })
-      thin.push(transformMesh(box, { translate: [x, y, z], yaw: rng.range(0, 1) }))
+      if (pad.y > 20 || !clearOf(pad.x, pad.z)) continue
+      for (const k of [0.85, 1.15]) {
+        const x = pad.x * k
+        const z = pad.z * k
+        if (!clearOf(x, z)) continue
+        const y = pad.y - rng.range(2, 3.5)
+        thin.push(tube([[x, pad.y + 0.25, z], [x, y + 0.9, z]], 0.02, { material: 'rubber', sides: 3 }))
+        const box = panel([[-0.3, 0, 0], [0.3, 0, 0], [0.3, 0.9, 0], [-0.3, 0.9, 0]], { material: 'lamp.warm', thickness: 0.6 })
+        thin.push(transformMesh(box, { translate: [x, y, z], yaw: rng.range(0, 1) }))
+      }
     }
 
     return { tree, thin: mergeMeshes(thin) }
