@@ -136,6 +136,14 @@ export default {
     const bw = rng.range(1.4, 2.4)
     thin.push(front(-bw / 2, ROOF, bw / 2, H, OPENING - 0.1, 'metal.black', 0.06))
     thin.push(front(-bw / 2 + 0.06, ROOF + 0.04, bw / 2 - 0.06, H - 0.04, OPENING - 0.065, glow))
+    // Dark "letters" on the glow: blocks of seeded widths with gaps, so the
+    // board reads as a name from the lane instead of a blank light.
+    for (let x = -bw / 2 + 0.16; ; ) {
+      const w = rng.range(0.06, 0.2)
+      if (x + w > bw / 2 - 0.16) break
+      thin.push(front(x, ROOF + 0.09, x + w, H - 0.09, OPENING - 0.06, 'metal.black'))
+      x += w + rng.range(0.05, 0.1)
+    }
 
     // The back faces the wall or the court: ribs on the sheet and a poster
     // or two, so it is not blank.
