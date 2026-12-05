@@ -5,6 +5,7 @@
 // (fixed-timestep accumulation + interpolation) lives in client/loop.js.
 
 import * as THREE from 'three'
+import { FLOOR_SIZE } from '../shared/constants.js'
 
 /**
  * Create and configure the Three.js renderer, scene, and camera.
@@ -47,7 +48,9 @@ export function createRenderer(canvas) {
  * @param {THREE.Scene} scene
  */
 export function createFloor(scene) {
-  const floorSize = 20
+  // Four panes of FLOOR_SIZE in a 2x2 grid cover the same 2*FLOOR_SIZE square
+  // as the physics floor, whose half-extent is FLOOR_SIZE.
+  const floorSize = FLOOR_SIZE
   const floorMaterial = new THREE.MeshBasicMaterial({ color: 'grey', wireframe: true })
 
   // 4 panes in a 2x2 grid for better horizon visibility

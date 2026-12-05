@@ -9,10 +9,12 @@
 // latency for smooth motion despite 10Hz broadcasts and network jitter.
 
 import * as THREE from 'three'
-import { INTERPOLATION_DELAY } from '../shared/constants.js'
+import { INTERPOLATION_DELAY, PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT } from '../shared/constants.js'
 
 // Shared geometry for all remote capsules (dispose only materials, not these).
-const CAPSULE_GEOMETRY = new THREE.CapsuleGeometry(0.5, 1, 4, 8)
+// Same constants as the physics collider; CapsuleGeometry's second argument
+// is the length of the straight section, i.e. twice Rapier's half-height.
+const CAPSULE_GEOMETRY = new THREE.CapsuleGeometry(PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT * 2, 4, 8)
 const FORWARD_LINE_GEOMETRY = new THREE.BufferGeometry().setFromPoints([
   new THREE.Vector3(0, 0, 0.5),
   new THREE.Vector3(0, 0, 10.5),

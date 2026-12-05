@@ -1,8 +1,12 @@
 import * as THREE from 'three'
+import { PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT } from '../shared/constants.js'
 
-// Player character (capsule oriented along Y axis)
+// Player character: an upright capsule sized from the same constants as the
+// physics collider (shared/physics.js). Three's CapsuleGeometry takes the
+// radius and the LENGTH of the straight middle section, which is twice
+// Rapier's half-height, so the mesh and the collider are the same shape.
 const player = new THREE.Mesh(
-  new THREE.CapsuleGeometry(0.5, 1, 4, 8),
+  new THREE.CapsuleGeometry(PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT * 2, 4, 8),
   new THREE.MeshBasicMaterial({ color: 'blue', wireframe: true })
 )
 player.position.set(0, 1, 0) // Raise off the ground
