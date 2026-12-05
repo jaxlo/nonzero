@@ -20,7 +20,7 @@
 //                 lettered on both faces, so it reads from along the lane;
 //                 beside it either an AC unit on brackets or a shuttered
 //                 door onto a narrow ledge with a window box, seeded;
-//   9 to 12.4 m   sometimes a billboard, and on the wall top a gutter
+//   10 to 12.4 m  in most bays a lit billboard, and on the wall top a gutter
 //                 planter with vines hanging down the face.
 //
 // Params: `width` [4]; `glow`, the blade's neon (seeded from a list if not
@@ -118,14 +118,18 @@ export default {
 
     // --- High up: a billboard (seeded unless asked for), a drain pipe and a
     // gutter planter with vines on the wall top.
-    if (billboard ?? rng.next() < 0.5) {
+    // The billboard is a screen (it glows), so the top third of the wall still
+    // reads at night. It sits from 10.25 to 11.75 m, above the 9.5 to 9.9 m
+    // band where the wall's own pipe run is expected (the SO fragment's
+    // kit/pipe-run on the basin wall), with two uplighters on arms below it.
+    if (billboard ?? rng.next() < 0.6) {
       const bw = Math.min(width - 0.5, 3)
-      const screen = rng.pick(['screen.pink', 'screen.blue', 'screen.amber', 'paint.white'])
-      parts.push(cuboid([0, 10, 0.1], [bw, 1.75, 0.15], 'metal.black'))
-      parts.push(cuboid([0, 10, 0.18], [bw - 0.2, 1.55, 0.02], screen))
-      parts.push(...glyphs({ u: [-bw / 2 + 0.3, bw / 2 - 0.3], v: [10.05, 10.65], at: 0.19 }, rng, { material: screen === 'paint.white' ? 'neon.red' : 'neon.white' }))
-      for (const dx of [-bw / 3, bw / 3]) parts.push(cuboid([dx, 11.15, 0.35], [0.1, 0.1, 0.5], 'metal.dark'))
-      for (const dx of [-bw / 3, bw / 3]) parts.push(cuboid([dx, 11.1, 0.6], [0.2, 0.1, 0.12], 'lamp.white'))
+      const screen = rng.pick(['screen.pink', 'screen.blue', 'screen.amber', 'screen.green'])
+      parts.push(cuboid([0, 11, 0.1], [bw, 1.5, 0.15], 'metal.black'))
+      parts.push(cuboid([0, 11, 0.18], [bw - 0.2, 1.3, 0.02], screen))
+      parts.push(...glyphs({ u: [-bw / 2 + 0.3, bw / 2 - 0.3], v: [10.95, 11.55], at: 0.19 }, rng, { material: 'neon.white' }))
+      for (const dx of [-bw / 3, bw / 3]) parts.push(cuboid([dx, 10.1, 0.35], [0.1, 0.1, 0.5], 'metal.dark'))
+      for (const dx of [-bw / 3, bw / 3]) parts.push(cuboid([dx, 10.15, 0.6], [0.2, 0.1, 0.12], 'lamp.white'))
     }
     const px = side * (half - 0.2)
     parts.push(tube([[px, 0, 0.12], [px, WALL_TOP - 0.2, 0.12]], 0.07, { material: rng.pick(['rust', 'metal', 'copper.patina']), sides: 6 }))
