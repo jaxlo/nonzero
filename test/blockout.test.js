@@ -100,6 +100,14 @@ test('names: duplicates and dangling references are reported', () => {
   assert.match(checkNames(broken((s) => { s.props[0].kind = 'hovercraft' })).join('\n'), /kind "hovercraft"/)
   assert.match(checkNames(broken((s) => { s.cameras[0].sees = ['the-moon'] })).join('\n'), /sees "the-moon"/)
   assert.match(checkNames(broken((s) => { volume(s, 'b1').zone = 'B9' })).join('\n'), /zone "B9"/)
+  assert.match(checkNames(broken((s) => { s.ramps[0].to = 'mezzanine' })).join('\n'), /r1: level "mezzanine" is not in levels/)
+})
+
+test('names: a size that makes a solid vanish from every other rule is reported', () => {
+  // A box with a negative side contains no point: the alley loses a wall,
+  // the drawing still shows it, and no other rule has anything to object to.
+  assert.deepEqual(checkNames(broken((s) => { volume(s, 'b2-front').size[0] = -12 })), ['b2-front: every component of size must be positive'])
+  assert.deepEqual(checkNames(broken((s) => { s.ramps[0].width = 0 })), ['r1: width must be positive'])
 })
 
 test('inside the site: a volume, a prop and a landmark that stick out are reported', () => {

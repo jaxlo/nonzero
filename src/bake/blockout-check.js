@@ -252,7 +252,11 @@ const round2 = (n) => Math.round(n * 100) / 100
 // The rules
 // ---------------------------------------------------------------------------
 
-/** Names are unique and every reference by name resolves. */
+/**
+ * The records are well formed: names are unique, every reference by name
+ * resolves, and sizes are positive. (A box with a negative side contains no
+ * point, so every other rule would treat it as air.)
+ */
 export function checkNames(scene) {
   const problems = []
   const solidNames = new Set()
@@ -270,6 +274,13 @@ export function checkNames(scene) {
       if (!volumeNames.has(hole)) problems.push(`${v.name}: hole "${hole}" is not a volume`)
     }
     if (!(v.level in scene.levels)) problems.push(`${v.name}: level "${v.level}" is not in levels`)
+    if (!v.size.every((side) => side > 0)) problems.push(`${v.name}: every component of size must be positive`)
+  }
+  for (const r of scene.ramps) {
+    for (const level of [r.from, r.to]) {
+      if (!(level in scene.levels)) problems.push(`${r.name}: level "${level}" is not in levels`)
+    }
+    if (!(r.width > 0)) problems.push(`${r.name}: width must be positive`)
   }
   for (const item of [...scene.volumes, ...scene.ramps, ...scene.landmarks]) {
     if (!(item.zone in scene.zones)) problems.push(`${item.name}: zone "${item.zone}" is not in zones`)
