@@ -160,6 +160,15 @@ Design rules that follow:
   grain coarsens as the scale drops. That is arguably on-style.
 - **Revisit when:** scale oscillation is visible, or a fixed chunky
   resolution turns out to be the preferred look anyway.
+- **As implemented (2026-12-05, `src/client/resolution.js`).** Steps and
+  hysteresis as above (down over 36 ms, up under 22 ms, judged by the
+  median frame of a one-second window). One addition after review: under
+  vsync the controller sees frame times rounded up to the display's refresh
+  interval, and on 48 and 50 Hz displays that made a step up and the step
+  back down alternate every second for about one cost model in seven. A
+  step up that is undone by the very next decision is now not retried for
+  30 windows. Open: on a display of 45 Hz or less a perfect frame is longer
+  than 22 ms, so the scale never steps back up there (Q7).
 
 ### D4. Colour: one byte per face into a 256-entry palette `DECIDED`
 
@@ -475,6 +484,24 @@ Design rules that follow:
     the floor never grazes it.
   - Not done: a slope between 45 and about 60 degrees cannot be climbed,
     but a player who lands on one stands there instead of sliding down.
+- **After review (2026-12-05).** Four corrections, each with a test in
+  `test/character.test.js` and the measurements in its commit message:
+  - The collider is turned together with the body at the start of a tick.
+    Before, the controller swept a capsule that still had the previous
+    input's yaw: hidden motion state that a rewind did not restore, so a
+    correction replayed from the right state still missed the server.
+  - Standing still is a fixed point. A standing player's height is only
+    corrected when it is off by more than 1 mm; before, it cycled through
+    two or three values forever.
+  - Only a hit whose surface faces upward counts as ground. A capsule
+    overlapping the side of a slab used to "stand" on it.
+  - The snap raises the capsule only when there is one skin of room above
+    it. Before, a player could push through a ramp from underneath, where
+    its underside meets the floor.
+  - Still open: wedged under a steep ceiling, Rapier's controller itself
+    sometimes pushes the capsule up to 4 cm into the floor, and it can
+    leave it a few centimetres inside an edge. Neither traps the player.
+    The cheap remedy is a level rule (Q8).
 
 ### D20. Players do not collide with each other `DEFAULT`
 
@@ -827,6 +854,19 @@ To be filled in during phase 8, on the reference machine at 1080p.
 
 - **Q6.** Confirm D20: players pass through each other. This was decided
   by the assistant as a consequence of D19 and has not been confirmed.
+- **Q7.** Dynamic resolution on displays of 45 Hz or less: the scale can
+  go down and never comes back up, because "fast" is a fixed 22 ms. Should
+  "fast" be relative to the display (the shortest frame seen), or is a
+  30 Hz display out of scope?
+- **Q8.** Level rule for the controller's weak spot: no walkable floor
+  under a ceiling lower than the capsule (close the wedge under every ramp
+  with a wall), enforced by a check on the scene (A5)? The alternative is
+  to keep hardening the controller against Rapier's corner cases.
+- **Q9.** Should the capsule be rotated at all? Its yaw has no physical
+  meaning for an upright capsule, and keeping the yaw as a plain number
+  beside the body would remove the extra collider update per player per
+  tick. It would also end "the body's quaternion is the source of truth"
+  (CLAUDE.md, Orientation).
 
 Closed on 2026-12-04: Q1 (kinematic controller, D19), Q2 (speed kept,
 D21), Q3 (layout accepted), Q4 (amendments accepted), Q5 (both lighting
@@ -861,3 +901,11 @@ lookups built behind a toggle, D4).
 - 2026-12-05: maintainer chose a cool moon opposite the sun for night
   lighting (D22) and confirmed the footbridge is an open span with the
   trench running through beneath it (section 6).
+- 2026-12-05: review of the first wave applied. Controller: the four
+  corrections listed under D19. Bake: the mesh report counts edges by
+  direction (`closed` now means watertight and consistently wound,
+  `pinchedEdges` is new); the cache hash of the bake code is taken once
+  per process, so watch mode no longer stamps old output as current; an
+  asset with a `custom()` node is never cached. Client: dynamic resolution
+  waits 30 s after an undone step up (D3); `debugState` reports
+  `glError`. Open questions Q7 to Q9 added.

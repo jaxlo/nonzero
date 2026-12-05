@@ -116,6 +116,10 @@ the only module allowed to turn an angle into a direction.
   bodies it does not have today.
 - There is no jump, and the only level in the game is a flat floor; ramps
   and steps exist in the tests so far.
+- In a tight wedge between the floor and a steep surface above it (under a
+  ramp, where its underside meets the floor) the character controller can
+  press the capsule a few centimetres into the floor. The player is not
+  trapped, but levels should close such wedges with a wall.
 - The interpolation delay for remote players is fixed at 200 ms; a link with
   more than ~100 ms of jitter will occasionally make them pause briefly.
 - There is no authentication or per-client rate limiting beyond the bounded

@@ -61,7 +61,7 @@ The report (`<file>.json`):
 
 | Field | Meaning |
 |---|---|
-| `errors` | `console.error` calls and uncaught exceptions. A shader that fails to compile lands here with its GLSL log, as does a bad `cam`/`script` parameter. **Must be empty.** The script also prints them. |
+| `errors` | `console.error` calls and uncaught exceptions. A shader that fails to compile lands here with its GLSL log (Three.js logs it), as does a bad `cam`/`script` parameter. **Must be empty.** The script also prints them. Raw WebGL mistakes (a wrong attribute, buffer size or enum) do NOT arrive here: Firefox's "WebGL warning" lines never reach the script. Those show only as `state.glError`. |
 | `console` | every other console line, prefixed with its level |
 | `state` | the result of `window.debugState()`, or `null` if the page does not define it (the game defines it only with `?debug`) |
 | `tookMs`, `url`, `width`, `height`, `waitMs` | what was run |
@@ -78,9 +78,9 @@ Defined in `src/client/debug.js`. All of them are ignored unless the URL contain
 
 A script is a comma-separated list of `<letters>:<seconds>` steps, played in order from the moment the server's welcome arrives; afterwards the player stands still. Letters: `w a s d` are the movement keys, `q` / `e` turn left / right at 90 degrees per second (they stand in for the mouse), `r` presses R once at the start of the step, `-` holds nothing. Steps are counted in ticks, so a script always produces the same inputs.
 
-`state` holds: `connected`, `playerId`, `spawn`, `position`, `velocity`, `grounded`, `yaw`, `scriptDone`, `remotes` (id to drawn position of every other player, fake players included as `fake-N`), `corrections`, `largestMismatch`, `pending`, `hud` (the HUD text), `features` (name to current value of every registered feature), `profiler` (`frameMs`, `simMs`, `sceneMs`, `renderMs` averaged over half a second, plus `gpuMs`, `drawCalls`, `triangles`; null in the first half second), `drawCalls`, `triangles`, `gpu`. When a new feature has something worth checking, add a field there; keep the hooks themselves few.
+`state` holds: `connected`, `playerId`, `spawn`, `position`, `velocity`, `grounded`, `yaw`, `scriptDone`, `remotes` (id to drawn position of every other player, fake players included as `fake-N`), `corrections`, `largestMismatch`, `pending`, `hud` (the HUD text), `features` (name to current value of every registered feature), `profiler` (`frameMs`, `simMs`, `sceneMs`, `renderMs` averaged over half a second, plus `gpuMs`, `drawCalls`, `triangles`; null in the first half second), `drawCalls`, `triangles`, `gpu`, `glError` (`gl.getError()`: 0 when WebGL has no complaint, otherwise the FIRST error since the previous read, as a WebGL constant: 1280 INVALID_ENUM, 1281 INVALID_VALUE, 1282 INVALID_OPERATION, 1285 OUT_OF_MEMORY, 1286 INVALID_FRAMEBUFFER_OPERATION). When a new feature has something worth checking, add a field there; keep the hooks themselves few.
 
-Geometry to aim the camera with: +Y is up, yaw 0 faces +Z, the floor spans -20 to 20 on x and z with its top at y = 0, a standing player's centre is at y = 1.02 (the capsule hovers `CHARACTER_SKIN` above the ground), and players spawn at random within 4 units of the origin.
+Geometry to aim the camera with: +Y is up, yaw 0 faces +Z, the floor spans -20 to 20 on x and z with its top at y = 0, a standing player's centre is at y = 1.02 give or take a millimetre (the capsule hovers `CHARACTER_SKIN` above the ground, and a standing player's height is left alone within `CHARACTER_SNAP_TOLERANCE`), and players spawn at random within 4 units of the origin.
 
 ```bash
 # Overview of the whole floor from above and behind (-Z side)
@@ -103,7 +103,7 @@ node scripts/shot.mjs --url 'http://127.0.0.1:9100/?debug&cam=0,25,-25,0,0,0' --
 wait "$WALKER"                   # not a bare `wait`: that would also wait for the server
 ```
 
-What a healthy run looks like: `errors` is empty, `state.connected` is true, and `state.corrections` and `state.largestMismatch` are exactly 0 whatever the script does (walking, turning, R, falling off), with any number of other players moving around. A player at rest has `state.grounded` true and a velocity of exactly 0.
+What a healthy run looks like: `errors` is empty, `state.glError` is 0, `state.connected` is true, and `state.corrections` and `state.largestMismatch` are exactly 0 whatever the script does (walking, turning, R, falling off), with any number of other players moving around. A player at rest has `state.grounded` true and a velocity of exactly 0.
 
 Things that look like bugs and are not:
 
@@ -136,7 +136,7 @@ Features so far:
 
 | Name | Values | Effect |
 |---|---|---|
-| `resolution` | `auto` (default), `1`, `0.85`, `0.7`, `0.6`, `0.5` | drawing-buffer scale. `auto` is dynamic resolution (`client/resolution.js`): one step down when the median frame of the last second is over 36 ms, one step up when under 22 ms. A number pins it; pin it when comparing frame times. |
+| `resolution` | `auto` (default), `1`, `0.85`, `0.7`, `0.6`, `0.5` | drawing-buffer scale. `auto` is dynamic resolution (`client/resolution.js`): one step down when the median frame of the last second is over 36 ms, one step up when under 22 ms; a step up that is undone a second later is not tried again for 30 s (under vsync, 48 and 50 Hz displays would otherwise flip every second). On a display of 45 Hz or less the scale can go down but never back up (a perfect frame there is longer than 22 ms). A number pins it; pin it when comparing frame times. |
 | `wireframe` | `0` (default), `1` | wireframe-only view through `scene.overrideMaterial`. Lines (forward markers) are not drawn in it, and custom vertex shaders are bypassed. |
 | `fakePlayers` | `0` (default) to `1000` | client-side crowd fed into `client/remote-players.js` like real remotes (`client/fake-players.js`). Rendering only: no network, no physics. They count in the HUD's player number. |
 
@@ -175,7 +175,7 @@ Open the PNG with the Read tool. How to read the sheet:
 - **Magenta** is a face seen from behind: inside-out winding, or a hole you are looking into.
 - A dark line marks a step in depth, so a part in front of another of the same colour stays visible.
 
-What the report flags: `components > 1` (a floating part), `closed: false` with `openEdges` (holes), `signedVolume < 0` (inside-out), `touchesGround: false` (lowest point more than 5 cm from y = 0), `degenerateTriangles`, and `bounds` for size and centring.
+What the report flags: `components > 1` (a floating part), `closed: false` with `openEdges` (edges walked more often one way than the other: the rim of a hole, a fin, a flipped triangle), `signedVolume < 0` (inside-out), `touchesGround: false` (lowest point more than 5 cm from y = 0), `degenerateTriangles`, and `bounds` for size and centring. `pinchedEdges` is not an error: it counts edges where two sheets of a closed surface touch, which surface nets produces when two parts meet along an edge; look at the spot in the picture.
 
 Tests: `png`, `report` and `preview` (the last reads the sheet's pixels back; hand-built boxes come from `test/helpers/box-mesh.js`).
 
@@ -197,11 +197,14 @@ Both sides run, at `FIXED_DT` (30 Hz), per player: `applyPlayerInput(character, 
 A player is a **character** (`createCharacter` in `shared/physics.js`): a capsule on a kinematic body, a Rapier `KinematicCharacterController`, and a velocity that our code owns. Rapier's solver never moves it and applies no gravity to it. Each tick `shared/movement.js` turns the horizontal velocity toward `direction * MOVEMENT_SPEED` (limited by `MOVEMENT_ACCELERATION`), asks the controller how far the capsule can travel through the static level (it slides along walls, climbs slopes up to 45 degrees and steps onto kerbs up to 0.35 m), sweeps the capsule down once to find the ground, and hands the result to the body with `setNextKinematicTranslation`; `world.step()` puts it there. Rules that hold this together:
 
 - **The motion state is `{ x, y, z, vx, vy, vz }`**, read and written only through `getCharacterState` / `setCharacterState`. It is exactly what the wire carries, what prediction stores per input, compares and restores. There is no other per-player state: "on the ground" is `velocity.y === 0` (`isGrounded`), and gravity is integrated only while that is false. If you add state that affects motion (a jump timer, a grounded flag), it has to join this object and the wire format, or prediction stops being exact.
+- **A tick depends on the motion state and that tick's input, and on nothing else.** The one thing that used to break this was the capsule's yaw: Rapier passes a body's rotation to its collider only inside `step()`, so the controller swept a capsule that still had the previous input's yaw, which a rewind does not restore. `applyMovementInput` therefore turns the collider right after the body (`propagateModifiedBodyPositionsToColliders`). Do not remove that line; `test/character.test.js` ("a correction is replayed exactly while the player is turning") fails without it.
+- **Standing still is a fixed point.** With no input not one bit of the state changes from tick to tick, because a standing player's height is only corrected when it is off by more than `CHARACTER_SNAP_TOLERANCE`. The server sometimes applies an input twice (a held input); for a standing player that must change nothing.
 - **Teleport only with `setCharacterState`.** It also moves the collider, which Rapier otherwise does only inside `step()`; the controller sweeps the collider, not the body.
 - **A character collides with the static level and nothing else** (`QueryFilterFlags.ONLY_FIXED`), so players pass through each other (design.md D20) and a client needs no bodies for remote players.
 - **The level is ONE collider** (`createPhysicsWorld(level)` builds a compound of boxes; default `FLAT_FLOOR`). Rapier's shape queries walk a tree of all colliders, the other players' included, and with two or more level colliders the order of that walk decides ties, so a crowded server and a lone client drift apart (measured: 5 of 20 two-minute random walks). `test/character.test.js` has a seeded walk that fails if this is broken. A triangle mesh cannot go inside a compound, so a mesh level must be the single collider by itself.
 - **A new world is stepped once** inside `createPhysicsWorld`: queries see the world as of the last step, and before the first one they see nothing.
 - Rapier's own snap-to-ground is off and the controller's gap is smaller than `CHARACTER_SKIN` on purpose; the header of `shared/movement.js` records the measurements behind both. Read it before "simplifying" the ground sweep.
+- **The ground sweep trusts only an upward-facing hit, and raises the capsule only when there is room above it.** Without the first, a capsule overlapping the side of a slab "stood" on it; without the second, a player walked through a ramp from underneath, where its underside meets the floor. Known and not fixed: wedged under a steep ceiling, Rapier's controller itself sometimes pushes the capsule up to 4 cm into the floor, and it can leave it a few centimetres inside an edge. The player is not trapped and walks out. A level should not offer such wedges: close the space under a ramp with a wall.
 
 - The client sends **one input per tick** with a `seq` (its tick index). The server queue (`server/input-queue.js`) buffers `INPUT_BUFFER_TARGET` inputs before a player starts (until then the game applies nothing, so the character waits at its spawn), applies exactly one per tick, re-applies the previous one for up to `INPUT_HOLD_MAX_TICKS` when none arrived, then goes idle, and drops the oldest beyond `INPUT_QUEUE_MAX`. Held inputs have one-shot flags (`reset`) cleared.
 - Every state message carries a per-recipient `ack`: the seq of that player's last applied input. The client (`client/prediction.js`) compares its stored prediction for that seq with the server's result; beyond `RECONCILE_POSITION_EPSILON` it rewinds position **and velocity** and replays the stored inputs after `ack`.
@@ -247,7 +250,7 @@ npm run bake -- --watch   # the same, then re-bake when a file in assets/ is sav
 - `src/bake/random.js`: the seeded PRNG and noise that asset code uses instead of `Math.random`.
 - `src/bake/mesher.js`: surface nets, 0.25 m cells unless the asset sets `cellSize`. Output is `{ positions, materials }`: nine floats and one palette index per triangle, counter-clockwise from outside.
 - `src/shared/mesh-format.js`: `encodeMesh` / `decodeMesh` for the `.mesh.bin` files (shared, because the client will read them).
-- `scripts/bake.mjs`: the command above. Per asset it writes `<name>.mesh.bin`, the preview sheet `<name>.png` and `<name>.json` (cache hash, warnings and the mesh `report`); see "Looking at a mesh" for how to read the last two. Its cache key covers the asset's tree, its cell size and the source of the bake code itself, so there is no version number to bump.
+- `scripts/bake.mjs`: the command above. Per asset it writes `<name>.mesh.bin`, the preview sheet `<name>.png` and `<name>.json` (cache hash, warnings and the mesh `report`); see "Looking at a mesh" for how to read the last two. Its cache key covers the asset's tree, its cell size and the source of the bake code itself (hashed once, when the process starts), so there is no version number to bump. An asset whose tree contains a `custom()` node is baked on every run: a function cannot be fingerprinted, since what it captures or calls can change without its source text changing.
 
 `npm run build` and the Containerfile run the bake first, so the files are served at `/baked/<name>.mesh.bin`. Nothing loads them yet: the client does not draw them and the physics world does not use them.
 
@@ -257,6 +260,7 @@ Things that are easy to get wrong:
 - Surface nets rounds every corner by a few centimetres and cannot hold anything thinner than about two cells; the bake prints a warning for thin primitives but cannot see a thin wall left between two cuts.
 - A union tests every child's bounding box at every sample, so cost grows with the number of parts times the volume. The three demo assets bake in under 0.1 s each; a 400-part union over 60 m x 60 m took 8 s.
 - `npm test` bakes into temporary directories only, never into `public/baked/`.
+- `--watch` does not pick up edits to the bake code itself (`src/bake/`, the mesher included): the running process keeps the modules it loaded. Restart it after such an edit. Its output is stamped with the code it really ran, so the next fresh `npm run bake` redoes everything.
 
 Tests: `sdf`, `mesher`, `mesh-format`, `palette`, `random`, and `bake` (the script, including the cache and the three demo assets).
 
