@@ -3,8 +3,12 @@
 //
 //   { asset: 'overlook/bollard', at: [18.25, 0, -7.5], seed: 4 }
 //
-// A square steel post 0.25 m across and 0.9 m tall, black with a yellow
-// reflective band and a pale cap, standing in a cast footing. 0.9 m is tall
+// A square steel post 0.25 m across and 0.9 m tall, black with an amber
+// light band under a pale cap, standing in a cast footing. The band emits:
+// by day it reads as the usual yellow-orange marker, and at night the
+// bollards draw the loop of the lane as a dotted line of small sharp lights,
+// which plain hazard paint could not (paint is lit like everything else and
+// goes dark with the sun). 0.9 m is tall
 // enough to read as a barrier rather than a step (docs/authoring.md,
 // section 9). About one in five, chosen by the seed, has been clipped by a
 // cart and leans a few degrees: the one rotated part, small enough on the
@@ -20,7 +24,7 @@ const SIZE = 0.25
 export default {
   cellSize: 0.0625,
 
-  build({ body = 'metal.black', band = 'hazard.yellow', cap = 'concrete.pale' } = {}, rng) {
+  build({ body = 'metal.black', band = 'neon.amber', cap = 'concrete.pale' } = {}, rng) {
     let post = union(
       translate([0, (HEIGHT - 0.125 - FOUNDATION) / 2, 0], box([SIZE, HEIGHT - 0.125 + FOUNDATION, SIZE], body)),
       translate([0, HEIGHT - 0.25, 0], box([SIZE + 0.0625, 0.125, SIZE + 0.0625], band)),
