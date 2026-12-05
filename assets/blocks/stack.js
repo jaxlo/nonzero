@@ -25,7 +25,8 @@
 //       17 m, so they hang well above the 4.5 m lane and the 6 m catwalk.
 //   roof (seen from the overlook and the roof garden only): the extension,
 //     two water tanks on steel frames, a lift housing, antennas and dishes,
-//     all under the blockout's 40 m.
+//     and a neon sign on a frame behind the south parapet, the one part of
+//     the roof the court sees; all under the blockout's 40 m.
 //   back and left (north and west): blind walls, the shell's windows filled
 //     in (blind in _parts.js), since nobody stands where they can be seen
 //     and their recesses would cost a few thousand triangles.
@@ -40,7 +41,7 @@
 
 import shell from '../kit/shell.js'
 import { box, cylinder, translate, union } from '../../src/bake/sdf.js'
-import { mergeMeshes, transformMesh } from '../../src/bake/thin.js'
+import { mergeMeshes, transformMesh, tube } from '../../src/bake/thin.js'
 import { acUnit, antenna, balcony, blind, dish, flat, laundry, onFace, pod, riser, shutter, tbox, vines, windowColumns } from './_parts.js'
 
 const W = 38
@@ -110,6 +111,8 @@ export default {
       dish([16, ROOF, 6], 0.8),
       transformMesh(dish([0, 0, 0], 1), { yaw: Math.PI / 2, translate: [-6, ROOF + 7, 1] }),
     ]
+    // Drawn last, so that the seeded draws above stay as they were.
+    thin.push(roofSign(rng))
     return { tree: union(...solids), thin, collisionTree: main.collisionTree }
   },
 }
@@ -196,6 +199,39 @@ function extraLights(columns, rng) {
     }
   }
   return parts
+}
+
+// A sign on the roof over the court: a dark board on a steel frame, 10 m
+// wide, standing 1.5 m behind the south parapet (32.5 m) with its top at
+// 38.5 m, its face a row of neon "glyphs" (seeded strokes) over an underline.
+// It is what B1's roofline shows from the court and the overlook, and a
+// light high in the night. In building coordinates.
+function roofSign(rng) {
+  const x = 6
+  const z = D / 2 - 1.5
+  const y0 = 34
+  const y1 = 38.5
+  const parts = [tbox([x, (y0 + y1) / 2, z], [10, y1 - y0, 0.2], 'metal.black')]
+  for (const lx of [x - 4.5, x - 1.5, x + 1.5, x + 4.5]) {
+    parts.push(tbox([lx, (ROOF + y0) / 2, z - 0.15], [0.15, y0 - ROOF, 0.15], 'metal.dark'))
+    parts.push(tube([[lx, y0 + 1, z - 0.2], [lx, ROOF, z - 2.5]], 0.04, { material: 'metal.dark', sides: 4 }))
+  }
+  // Six glyphs, 1.2 x 2.4 m, of two to four strokes each.
+  const glow = rng.pick(['neon.cyan', 'neon.pink', 'neon.lime'])
+  for (let i = 0; i < 6; i++) {
+    const gx = x - 3.75 + i * 1.5
+    const gy = y0 + 1.6
+    const strokes = [
+      [gx - 0.5, gy, gx - 0.3, gy + 2.4], // a stem on the left or the right
+      [gx - 0.6, gy + 2.2, gx + 0.6, gy + 2.4], // a top bar
+      [gx - 0.6, gy + 1.1, gx + 0.6, gy + 1.3], // a middle bar
+      [gx + 0.3, gy, gx + 0.5, gy + 2.4],
+      [gx - 0.6, gy, gx + 0.6, gy + 0.2], // a bottom bar
+    ].filter(() => rng.next() < 0.6)
+    for (const [a, b, c, d] of strokes) parts.push(flat(a, b, c, d, z + 0.11, glow))
+  }
+  parts.push(flat(x - 4.6, y0 + 0.5, x + 4.6, y0 + 0.75, z + 0.11, 'neon.magenta'))
+  return mergeMeshes(parts)
 }
 
 // A tall advertising screen on brackets: a steel frame, a pink screen, and
