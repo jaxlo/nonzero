@@ -101,6 +101,12 @@ test('createRig rejects a parent that is not declared earlier, and duplicate nam
   ]), /declared twice/)
 })
 
+test('createRig rejects an offset that is not three finite numbers', () => {
+  for (const offset of [undefined, [0, 1], [0, NaN, 0], [0, 1, 0, 0]]) {
+    assert.throws(() => createRig([{ name: 'arm', parent: null, offset }]), /joint "arm" needs an offset/)
+  }
+})
+
 /** In the bind pose every bone's transform is exactly (identity, zero). */
 function assertBindPoseIsIdentity(rig) {
   const { q, t, joints } = solvePose(rig)
@@ -187,6 +193,11 @@ test('a pose is normalised on the way in and may not name an unknown joint', () 
   assert.throws(() => solvePose(ARM, { rotations: { sholder: [0, 0, 0, 1] } }), /unknown joint "sholder"/)
 })
 
+test('a pose with a misspelt field is refused instead of baking as the bind pose', () => {
+  assert.throws(() => solvePose(ARM, { rotation: { elbow: [0, 0, 1, 0] } }), /unknown field "rotation"/)
+  assert.throws(() => solvePose(ARM, { rotations: {}, offset: [0, 1, 0] }), /unknown field "offset"/)
+})
+
 // ------------------------------------------------------------ pose texture --
 
 test('sampleAnimations lays the texture out as its header documents', () => {
@@ -245,11 +256,17 @@ test('a looping clip is sampled on [0, 1) and a one-shot clip on [0, 1]', () => 
   assert.deepEqual(seen.once, [0, 0.25, 0.5, 0.75, 1])
 })
 
-test('sampleAnimations refuses a pose that is not finite, and a bad frame count', () => {
+test('sampleAnimations refuses a pose that is missing or not finite, a bad duration, and a bad frame count', () => {
   const broken = { name: 'broken', loop: true, duration: 1, pose: () => ({ rotations: { elbow: [0, 0, 0, 0] } }) }
   assert.throws(() => sampleAnimations(ARM, [broken], 4), /clip "broken".*"elbow"/)
   const adrift = { name: 'adrift', loop: true, duration: 1, pose: () => ({ root: [0, NaN, 0] }) }
   assert.throws(() => sampleAnimations(ARM, [adrift], 4), /clip "adrift"/)
+  const silent = { name: 'silent', loop: true, duration: 1, pose: () => {} }
+  assert.throws(() => sampleAnimations(ARM, [silent], 4), /clip "silent" returned no pose/)
+  for (const duration of [undefined, 0, -1, NaN]) {
+    const timeless = { name: 'timeless', loop: true, duration, pose: () => ({}) }
+    assert.throws(() => sampleAnimations(ARM, [timeless], 4), /clip "timeless" needs a duration/)
+  }
   assert.throws(() => sampleAnimations(ARM, [], 0), /framesPerClip/)
   assert.throws(() => sampleAnimations(ARM, [], 2.5), /framesPerClip/)
 })

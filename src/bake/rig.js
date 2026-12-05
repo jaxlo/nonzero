@@ -33,6 +33,7 @@
 // `rotations` are LOCAL: each one turns its joint, and everything below it,
 // relative to the parent. Joints left out keep the identity. `root` is an
 // optional offset in metres added to every root joint (a run's bounce).
+// An unknown joint name, or any field other than these two, is an error.
 // An animation is a pure function (phase) => pose (see sampleAnimations).
 //
 // FORWARD KINEMATICS (solvePose)
@@ -114,6 +115,9 @@ export function createRig(joints) {
   const rig = { names: [], parents: [], offsets: [], bindPositions: [], index: new Map() }
   for (const { name, parent, offset } of joints) {
     if (rig.index.has(name)) throw new Error(`rig: joint "${name}" is declared twice`)
+    if (offset?.length !== 3 || !offset.every(Number.isFinite)) {
+      throw new Error(`rig: joint "${name}" needs an offset of three numbers`)
+    }
     let parentIndex = -1
     let position = offset
     if (parent != null) {
@@ -144,6 +148,11 @@ export function createRig(joints) {
  *   q * v + t, and the posed position of the joint itself.
  */
 export function solvePose(rig, pose = {}) {
+  // A misspelt field ("rotation", "offset") would otherwise be ignored, and
+  // the clip would bake as the bind pose without a word.
+  for (const field of Object.keys(pose)) {
+    if (field !== 'rotations' && field !== 'root') throw new Error(`rig: pose has unknown field "${field}"`)
+  }
   const count = rig.names.length
   const local = new Array(count).fill(null)
   for (const [name, rotation] of Object.entries(pose.rotations ?? {})) {
@@ -212,10 +221,15 @@ export function sampleAnimations(rig, clips, framesPerClip) {
   const data = new Float32Array(frames * width * FLOATS_PER_TEXEL)
 
   const records = clips.map((clip, clipIndex) => {
+    // The runtime divides by the duration to advance the phase.
+    if (!(clip.duration > 0)) throw new Error(`rig: clip "${clip.name}" needs a duration in seconds above 0`)
     const firstFrame = clipIndex * framesPerClip
     for (let frame = 0; frame < framesPerClip; frame++) {
       const phase = clip.loop ? frame / framesPerClip : frame / Math.max(1, framesPerClip - 1)
-      const { q, t } = solvePose(rig, clip.pose(phase))
+      const pose = clip.pose(phase)
+      // A pose function that forgets its `return` would bake as the bind pose.
+      if (pose == null) throw new Error(`rig: clip "${clip.name}" returned no pose at phase ${phase}`)
+      const { q, t } = solvePose(rig, pose)
       for (let bone = 0; bone < bones; bone++) {
         // q and -q are the same rotation; store the one with w >= 0 so that
         // each rotation has exactly one stored form.
