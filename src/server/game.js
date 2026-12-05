@@ -20,10 +20,15 @@ import { initRapier, createPhysicsWorld, getCharacterState, FLAT_FLOOR } from '.
 import { applyPlayerInput, settleAfterStep } from '../shared/rules.js'
 import { yawFromQuaternion } from '../shared/orientation.js'
 import { buildStateMessage } from '../shared/protocol.js'
-import { BROADCAST_EVERY_TICKS } from '../shared/constants.js'
+import { BROADCAST_EVERY_TICKS, DAY_LENGTH_SECONDS } from '../shared/constants.js'
 import { createPlayersRegistry } from './players.js'
 
 const OPEN = 1 // WebSocket.readyState for an open socket
+
+// How far into its first day a new server starts: 0.1 is early morning, two
+// minutes after dawn on a 20 minute day. The sun is at full strength from
+// about 0.04 on; before that it fades in from 0 at the dawn hand-over.
+export const OPENING_DAY_FRACTION = 0.1
 
 /**
  * @typedef {object} Game
@@ -62,11 +67,13 @@ export async function createGame({ now = () => performance.now() / 1000, log = c
   // The day/night cycle (design.md D14) needs no simulation: the time of day
   // is a pure function of the clock and of when a day began
   // (shared/daytime.js). So the game only remembers that moment, and the
-  // welcome message hands it to each client. A day begins when the game is
-  // created, which means a freshly started server opens at dawn. It is the
-  // start of the FIRST day and never changes; the day fraction wraps, so
-  // clients get the same answer as from the start of the current day.
-  const dayStart = now()
+  // welcome message hands it to each client. The first day is dated back by
+  // OPENING_DAY_FRACTION of a day, so a freshly started server opens in
+  // morning light rather than at the dawn hand-over, where the light is 0
+  // (shared/daytime.js). It is the start of the FIRST day and never changes;
+  // the day fraction wraps, so clients get the same answer as from the start
+  // of the current day.
+  const dayStart = now() - OPENING_DAY_FRACTION * DAY_LENGTH_SECONDS
 
   /** Read every player's character into the plain object the state message carries. */
   function snapshotPlayers() {

@@ -7,6 +7,7 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { WebSocketServer } from 'ws'
 import { createGame } from '../src/server/game.js'
+import { dayFraction, directionalLight } from '../src/shared/daytime.js'
 import { attachGameNetwork } from '../src/server/network.js'
 import { startGameLoop } from '../src/server/loop.js'
 import { WS_PATH, MAX_CLIENT_MESSAGE_BYTES, MOVEMENT_SPEED, SPAWN_HEIGHT } from '../src/shared/constants.js'
@@ -77,6 +78,13 @@ test('each client is welcomed with a unique id, a unique color, a spawn point, t
   } finally {
     await leave(a, b)
   }
+})
+
+test('a new server opens in morning light, not at the dawn hand-over where the light is 0', async () => {
+  const fresh = await createGame({ now: () => 500, log: () => {} })
+  const fraction = dayFraction(500, fresh.dayStart)
+  assert.ok(Math.abs(fraction - 0.1) < 1e-9, `day fraction ${fraction}`)
+  assert.equal(directionalLight(fraction).intensity, 1)
 })
 
 test('existing players are told about a newcomer with playerJoined', async () => {

@@ -24,10 +24,11 @@
 //   0.50  dusk      the sun sets in the west (+X)
 //   0.75  midnight  the sun is at its lowest, under the ground
 //
-// A day starts at dawn, not at midnight, for two reasons: a freshly started
-// server (day fraction 0) then opens in daylight, and the four lighting
-// keyframes fall on the four quarter points, which makes everything below a
-// single multiplication.
+// A day starts at dawn, not at midnight, because the four lighting keyframes
+// then fall on the four quarter points, which makes everything below a
+// single multiplication. Dawn itself is the hand-over from moon to sun, where
+// the light's intensity is 0, so a freshly started server does not open
+// there: server/game.js dates its first day back to fraction 0.1, morning.
 //
 // Compass: +Y is up and north is +Z (design.md section 6). Seen from above
 // with north at the top of the page, east is then on the right, which in this
