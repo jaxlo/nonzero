@@ -69,6 +69,16 @@
 //           capsule's centre is 1 m higher. Landmarks are places a player can
 //           stand, one or more per zone, and the checker proves each can be
 //           walked to from the spawn ring.
+// zones     The brief for whoever builds each zone of design.md section 6.
+//           `summary` is the zone in a line. `intent` is two or three
+//           sentences: what it is, what the player should feel there, and
+//           what must be visible from it (for a building nobody enters, what
+//           must be visible OF it). `assets` lists the kinds of asset to
+//           build for it, each with a rough `size` [width, height, depth] in
+//           metres, the box it should fit in, as in propKinds. `from` names
+//           the volume, ramp or prop kind that size was read off, and a test
+//           holds the size to it; an asset without `from` has no counterpart
+//           in the blockout and its size is a first guess.
 // routes    A walk that must exist from one landmark to another without
 //           leaving the surfaces of one zone. The trench is one: it is a way
 //           through, not two ways in.
@@ -118,24 +128,224 @@ export const sump = {
   // the plaza level.
   levels: { trench: -3, plaza: 0, catwalk: 6, roof: 9 },
 
+  // The brief for whoever builds each zone (see WHAT THE RECORDS MEAN).
   zones: {
-    C: 'the Root and its sunken court; players spawn here',
-    M: 'market lane',
-    A1: 'the alley: trench-side terrace, then a dog-leg north and east',
-    P: 'pocket yard, a dead end with a vending-machine shrine',
-    T: 'service trench, 3 m deep, a through-route from one end ramp to the other',
-    F: 'footbridge across the trench, an open span',
-    K: 'catwalk loop at +6 m',
-    G: 'roof garden at +9 m',
-    D: 'cart depot',
-    S: 'service lane, a loop around the court',
-    O: 'overlook: the south edge, a drop into fog',
-    B1: 'stack housing, the backdrop',
-    B2: 'tenement, in two blocks with the alley between them',
-    B3: 'hab block: a podium with the roof garden and a tower behind it',
-    R1: 'ramp from the overlook up to the catwalk',
-    R2: 'ramp from the terrace up to the roof garden',
-    site: 'the basin itself: ground slabs and the two side walls',
+    C: {
+      summary: 'the Root and its sunken court; players spawn here',
+      intent:
+        'A dead cooling stack 25 m tall with a very large tree grown through and around it, standing in a round court sunk 1 m below the plaza. ' +
+        'Every player arrives here and it is the one thing seen from every other zone, so it should feel like the centre of the place: huge, old and calm, green against concrete. ' +
+        'From the court floor the player must see the stack and the balcony ring overhead, and on walking round it a way on in each direction: the gaps to the market and the depot on the east-west axis, the footbridge and the alley mouth to the north, the overlook to the south.',
+      assets: [
+        { kind: 'cooling-stack', size: [8, 25, 8], from: 'root-stack', note: 'cracked concrete shell standing on the court floor at -1 m, top at +24 m' },
+        { kind: 'root-tree', size: [26, 18, 26], from: 'root-canopy', note: 'this is the crown, which starts 12 m up, 6 m above the balcony. Roots and trunk climb the stack below it and stay within 0.5 m of its wall where the balcony passes at +6 m' },
+        { kind: 'court-steps', size: [28, 1, 28], from: 'court-step-1', note: 'the edge of the court: three ring treads 1 m deep and four 0.25 m risers, from 28 m across at the plaza down to 22 m across at -1 m' },
+        { kind: 'planting-bed', size: [4, 1, 9], from: 'grove-bed-north', note: 'two, between the court and the market. The 1 m wall is what stops them being walked over; small trees stand inside the outline and break the view from the market' },
+        { kind: 'planter', size: [2, 1, 2], from: 'planter', note: 'four, in the corners between the round court and the square lane' },
+      ],
+    },
+    M: {
+      summary: 'market lane',
+      intent:
+        'A lane 4 m wide and 30 m long against the west wall, with a row of stalls down each side and the catwalk running above the east row. ' +
+        'It is the busiest and brightest place in the plaza, with the densest neon, signs and cables overhead; it should feel crowded without anything ever standing in the lane. ' +
+        'Looking along the lane the player must see open plaza at both ends, and through the 5 m gap in the east row at z = 0, the Root under the catwalk spur.',
+      assets: [
+        { kind: 'stall', size: [3, 3, 2.5], from: 'stall', note: 'twelve, six a side, some shuttered and some open. An awning stays over the stall or starts above 4.5 m' },
+        { kind: 'kei-truck', size: [1.5, 1.8, 3.4], from: 'kei-truck', note: 'one, converted to a stall and parked in the west row; the depot has a plain one' },
+        { kind: 'vending-machine', size: [1, 1.9, 0.8], from: 'vending-machine', note: 'one at the north end of the west row' },
+        { kind: 'hanging-sign', size: [0.2, 1.5, 1], note: 'neon signs on stall fronts and under the edge of the catwalk, above the 4.5 m the lane keeps clear' },
+        { kind: 'cable-bundle', size: [7.5, 1, 0.3], note: 'sagging cables (cablePath in src/bake/thin.js) from the west wall to the catwalk railing, 7.5 m apart, strung 7 m up or higher' },
+        { kind: 'lamp-post', size: [0.3, 5, 0.3], from: 'lamp-post', note: 'one at each end of the lane' },
+      ],
+    },
+    A1: {
+      summary: 'the alley: trench-side terrace, then a dog-leg north and east',
+      intent:
+        'A dog-leg alley: a 4 m terrace along the trench, then 11 m north between B1 and B2 on the Root\'s axis, then 15.5 m east behind B2 into the pocket yard. ' +
+        'After the open court it should feel tight, tall and a little secret, with walls of 20 to 40 m on both sides and the catwalk overhead, but never cramped: the 3.5 m lane stays empty and open to the sky. ' +
+        'Looking south out of the north leg the player must see the Root framed by the alley mouth; looking in from the court, the bend must hide where the alley goes.',
+      assets: [
+        { kind: 'ac-unit', size: [1, 0.9, 0.5], from: 'ac-unit', note: 'on the ground in the 0.5 m strip beside the lane, and hung 7 m up the walls' },
+        { kind: 'pipe-run', size: [0.5, 8, 11], note: 'pipes and conduit on B1\'s wall in the 0.5 m strip along the north leg, and the same on the north wall of the east leg' },
+        { kind: 'vine-curtain', size: [0.4, 12, 6], note: 'vines down the walls from above. They stop 4.5 m above the ground, where the lane begins, except in the 0.5 m strip, where they may reach it' },
+        { kind: 'ladder', size: [0.6, 8, 0.3], note: 'the ladder that goes nowhere: on the wall that closes the north leg (the south face of b2-rear), from 1 m up to a blank wall at 9 m. At x = 1, clear of the catwalk deck, which ends at x = 0.5' },
+      ],
+    },
+    P: {
+      summary: 'pocket yard, a dead end with a vending-machine shrine',
+      intent:
+        'A yard 10 m square at the end of the alley, walled on every side but the one it is entered from, with a shrine made of three vending machines against the podium wall. ' +
+        'It is a dead end on purpose, so it should feel like a find: quiet, enclosed, lit mostly by the machines, a place to stop. ' +
+        'On entering, the player must see the shrine ahead and the catwalk stairs climbing to the roof garden overhead; of the plaza, only the top of the Root\'s crown shows over the south wall.',
+      assets: [
+        { kind: 'vending-shrine', size: [4, 3, 1.2], from: 'pocket-yard', note: 'what is built around the three machines: a step, offerings, candles, a small canopy. Against the podium wall, facing west' },
+        { kind: 'vending-machine', size: [1, 1.9, 0.8], from: 'vending-machine', note: 'three, side by side, lit' },
+        { kind: 'yard-wall', size: [11, 8, 1], from: 'yard-wall-south', note: 'two pieces, 11 m and 2 m long, 8 m tall and 1 m thick; the other sides are the walls of B2 and B3. No taller, or the crown of the Root is lost from the yard' },
+        { kind: 'planter', size: [2, 1, 2], from: 'planter', note: 'one' },
+        { kind: 'lamp-post', size: [0.3, 5, 0.3], from: 'lamp-post', note: 'one, dim' },
+      ],
+    },
+    T: {
+      summary: 'service trench, 3 m deep, a through-route from one end ramp to the other',
+      intent:
+        'A dry drainage channel 6 m wide and 3 m deep across the whole site: 64 m of floor with a 10 m ramp up to the plaza at each end. ' +
+        'It is the low, quiet way across, a through-route and not a pit: pipes along the walls, moss, pools of low light, the plaza heard overhead. ' +
+        'From the floor the player must see along the channel to daylight on the far ramp, the footbridge and the catwalk crossing above, and the crown of the Root over the south rim.',
+      assets: [
+        { kind: 'trench-channel', size: [64, 1, 6], from: 'trench-floor', note: 'the floor, with a shallow drain down the middle. The two sides are the 3 m faces of the ground slabs' },
+        { kind: 'trench-ramp', size: [6, 3, 10], from: 'trench-ramp-west', note: 'two, mirror images, as wide as the trench: 16.7 degrees' },
+        { kind: 'trench-landing', size: [3, 4, 6], from: 'trench-landing-west', note: 'two: the plaza-level ground at the head of each ramp, against the side wall' },
+        { kind: 'pipe-run', size: [0.6, 0.6, 64], from: 'trench-floor', note: 'along the foot of both walls. The middle 4 m of the floor stays clear from ramp to ramp, and nothing stands under the footbridge' },
+        { kind: 'moss-patch', size: [3, 0.2, 2], from: 'trench-floor', note: 'moss and damp at the foot of the walls; flat, no collision' },
+        { kind: 'wall-light', size: [0.3, 0.3, 0.2], note: 'caged lamps on the walls 2 m above the floor, one about every 8 m' },
+      ],
+    },
+    F: {
+      summary: 'footbridge across the trench, an open span',
+      intent:
+        'A footbridge across the trench on the Root\'s north-south axis, joining the court side to the alley mouth: an open span 3 m wide and 6 m long with railings. ' +
+        'It is a threshold: for a few steps the player is out over the drop, with the trench running away on both sides. ' +
+        'From the deck the player must see along the trench both ways, the alley mouth ahead and the Root behind; from the trench floor, daylight on both sides of the deck.',
+      assets: [
+        { kind: 'footbridge-deck', size: [3, 0.25, 6], from: 'footbridge', note: 'one span with no piers. It must not be thicker or wider: 3 m long with 2.75 m under it is what the underpass exemption allows' },
+        { kind: 'footbridge-railing', size: [0.1, 1.1, 6], note: 'an open railing down each side (railing in src/bake/thin.js), not a wall, so the camera can hang outside it' },
+      ],
+    },
+    K: {
+      summary: 'catwalk loop at +6 m',
+      intent:
+        'Steel grating 2.5 m wide at +6 m with open railings: from the top of R1 north above the market\'s east stalls, over the trench, east along the face of B1, through the alley and over the yard to stairs up to the roof garden, with a spur to a balcony ringing the Root. ' +
+        'It is the plaza\'s second circuit and its gallery, so it should feel airy and exposed, with the ground showing through the deck. ' +
+        'From it the player must be able to look down into every zone it passes, and see the Root from the whole of the market run and the spur.',
+      assets: [
+        { kind: 'catwalk-deck', size: [2.5, 0.25, 44.5], from: 'k-market', note: 'grating (grating in src/bake/thin.js) in straight runs 2.5 m wide and 0.25 m thick: 44.5, 31, 24, 18.5 and 11 m long, and a 3.5 by 3 m landing at the top of R1' },
+        { kind: 'balcony-ring', size: [13, 0.25, 13], from: 'root-balcony', note: 'a ring round the stack, 13 m across outside and 8 m inside: the rim is 2.5 m wide' },
+        { kind: 'catwalk-railing', size: [0.1, 1.1, 44.5], note: 'an open railing along every free edge, with gaps where runs join and at R1, the spur and the stairs' },
+        { kind: 'catwalk-support', size: [0.4, 5.75, 0.4], note: 'posts under the deck, or brackets off the wall along B1 and in the alley. No post stands in a lane or in the trench' },
+        { kind: 'roof-stairs', size: [2.5, 3, 6], from: 'k-roof-stairs', note: 'drawn as steps, collides as a ramp of 26.6 degrees. Its underside stays 6 m above the yard' },
+      ],
+    },
+    G: {
+      summary: 'roof garden at +9 m',
+      intent:
+        'The roof of the B3 podium at +9 m, 25 m by 10 m: terraced planters, a solar canopy and a small greenhouse. ' +
+        'It is the one clearly solarpunk space and the reward for climbing, so it should feel bright, tended and open, the opposite of the trench. ' +
+        'From the walk between the planters the player must see the Root and the court across the plaza below, with the tower of B3 closing the view behind.',
+      assets: [
+        { kind: 'planter', size: [2, 1, 2], from: 'planter', note: 'seven, in two rows either side of the walk' },
+        { kind: 'terrace-planter', size: [12, 1.5, 2], from: 'garden-terrace-south', note: 'two stepped strips of planting, 12 m and 11 m long' },
+        { kind: 'solar-canopy', size: [10, 0.5, 5], from: 'solar-canopy', note: 'panels on slim posts. The underside is at +15 m, 6 m above the garden' },
+        { kind: 'greenhouse', size: [5, 3.5, 4], from: 'greenhouse', note: 'glazed, with its door in the south face' },
+        { kind: 'roof-railing', size: [25, 1.1, 0.1], note: 'an open railing along the free edges of the podium roof' },
+      ],
+    },
+    D: {
+      summary: 'cart depot',
+      intent:
+        'A cart depot against the east wall: a long shed with a roller door on the Root\'s east-west axis and a 15 m apron in front of it, with charging bays, two golf carts, a kei truck and crates. ' +
+        'It is low clutter to weave through at speed, so it should feel like a working yard: practical, a little untidy, nothing but the shed taller than the player. ' +
+        'From the apron the player must see the roller door, and through the 4 m gate between the two planting beds, the Root.',
+      assets: [
+        { kind: 'depot-shed', size: [8, 7, 28], from: 'depot-shed', note: 'a facade, not entered. The roller door is in the middle of the west face, about 4 m wide and 3.5 m tall' },
+        { kind: 'golf-cart', size: [1.2, 1.8, 2.4], from: 'golf-cart', note: 'two, in the charging bays against the shed, facing out' },
+        { kind: 'kei-truck', size: [1.5, 1.8, 3.4], from: 'kei-truck', note: 'one, parked' },
+        { kind: 'crate', size: [1, 1, 1], from: 'crate', note: 'seven, in loose groups with room to run between them' },
+        { kind: 'charging-post', size: [0.4, 1.5, 0.4], note: 'one beside each golf cart, against the shed' },
+        { kind: 'planting-bed', size: [3, 1, 12], from: 'depot-bed-north', note: 'two, screening the apron from the court, with the 4 m gate between them' },
+        { kind: 'lamp-post', size: [0.3, 5, 0.3], from: 'lamp-post', note: 'one' },
+      ],
+    },
+    S: {
+      summary: 'service lane, a loop around the court',
+      intent:
+        'A lane 4 m wide in a square loop around the court, 36 m a side: the only vehicle route in the plaza, though the carts and trucks that use it are parked props. ' +
+        'It is the open floor that everything else is seen across, so it should feel wide and easy to run, and it is kept clear of everything. ' +
+        'From any point on it the player must see the Root on one hand and, on the other, the zone that side of the plaza belongs to: the market to the west, the depot to the east, the trench and the housing to the north, the overlook to the south.',
+      assets: [
+        { kind: 'lane-marking', size: [4, 0.05, 36], from: 'service-lane-west', note: 'paint on the plaza floor: worn edge lines and arrows; flat, no collision' },
+        { kind: 'bollard', size: [0.3, 0.9, 0.3], note: 'along the outer edge of the lane and never inside it. None is placed in the blockout yet' },
+        { kind: 'lamp-post', size: [0.3, 5, 0.3], from: 'lamp-post', note: 'four, outside the corners of the loop' },
+      ],
+    },
+    O: {
+      summary: 'overlook: the south edge, a drop into fog',
+      intent:
+        'The south edge of the plaza: a promenade 4 m deep with a railing over a drop into fog, and a skyline in silhouette far beyond it. ' +
+        'It is the long view and the edge of the world, so it should feel open and a little dizzying after the walled-in plaza. ' +
+        'From the railing the player must see nothing but fog and skyline to the south and, on turning round, the whole plaza with the Root in the middle of it.',
+      assets: [
+        { kind: 'overlook-railing', size: [62, 1.1, 0.1], from: 'overlook-promenade', note: 'an open railing along the south edge from the east wall to the foot of R1. Whether it stops the player is not decided: design.md lets a fall here end in a respawn' },
+        { kind: 'skyline', size: [300, 80, 1], note: 'a silhouette beyond the fog, south of the site and outside its box, so the size is a guess and not from a volume: a few hundred triangles, no collision' },
+        { kind: 'planter', size: [2, 1, 2], from: 'planter', note: 'three along the promenade; the stretch around x = 0 stays clear' },
+        { kind: 'lamp-post', size: [0.3, 5, 0.3], from: 'lamp-post', note: 'three at the railing' },
+      ],
+    },
+    B1: {
+      summary: 'stack housing, the backdrop',
+      intent:
+        'A wall of stacked housing 38 m wide and 40 m tall that closes the north-west of the basin; a facade, nothing is entered. ' +
+        'It is the backdrop that makes the basin feel deep and lived in: balconies, lit windows, washing, AC units, with the catwalk along its foot at +6 m. ' +
+        'From the court and the overlook it must read as one huge inhabited face behind the trench, and its east wall is the west side of the alley.',
+      assets: [
+        { kind: 'housing-facade', size: [38, 40, 20], from: 'b1', note: 'two faces are seen: the south one over the terrace and the east one in the alley. The roof is seen from nowhere a player can stand' },
+        { kind: 'balcony-module', size: [3, 1.2, 1], note: 'a repeating balcony with a railing and clutter, on the south face from +8 m up, clear of the catwalk and its railing' },
+      ],
+    },
+    B2: {
+      summary: 'tenement, in two blocks with the alley between them',
+      intent:
+        'A tenement in two blocks: a 20 m front block on the terrace and a 28 m rear block behind it, with the east leg of the alley between them. ' +
+        'Its walls are what the player squeezes between, so they carry the close-up detail of the alley: pipes, AC units, vines, the ladder. ' +
+        'From the court it must read as lower and older than B1, with the alley mouth a dark slot between the two buildings.',
+      assets: [
+        { kind: 'tenement-front', size: [12, 20, 7], from: 'b2-front', note: 'all four faces are seen: south over the terrace, west and north in the alley, east in the pocket yard' },
+        { kind: 'tenement-rear', size: [26, 28, 9], from: 'b2-rear', note: 'only the south face is seen, from the alley and the yard' },
+      ],
+    },
+    B3: {
+      summary: 'hab block: a podium with the roof garden and a tower behind it',
+      intent:
+        'A hab block: a 9 m podium whose roof is the garden, a small wing of the same height where ramp R2 lands, and a 32 m tower closing the north side behind them. ' +
+        'It is the newest and cleanest of the three buildings, the one with something growing on it. ' +
+        'From the plaza the player must see green spilling over the edge of the podium, which is what says there is something up there to climb to.',
+      assets: [
+        { kind: 'hab-podium', size: [25, 9, 10], from: 'b3-podium', note: 'the south face is seen from the terrace and the west face is the east wall of the pocket yard. The roof is the garden floor: flat and walked on' },
+        { kind: 'hab-landing', size: [4, 9, 3], from: 'b3-landing', note: 'the wing at the top of R2, level with the garden' },
+        { kind: 'hab-tower', size: [25, 32, 7], from: 'b3-tower', note: 'only the south face is seen, rising 23 m above the garden' },
+      ],
+    },
+    R1: {
+      summary: 'ramp from the overlook up to the catwalk',
+      intent:
+        'A straight ramp 3 m wide along the overlook edge, from the south-west of the plaza up to the catwalk: 6 m in 15 m. ' +
+        'It is the obvious way up and should feel like an invitation: open at the sides, the void on one hand and the plaza on the other. ' +
+        'From it the player must see the Root all the way up, and the catwalk landing at the top.',
+      assets: [
+        { kind: 'ramp-r1', size: [3, 6, 15], from: 'r1', note: '21.8 degrees, solid underneath so that nobody walks under it, with an open railing on each side' },
+      ],
+    },
+    R2: {
+      summary: 'ramp from the terrace up to the roof garden',
+      intent:
+        'A straight ramp 3 m wide along the south face of the B3 podium, from the east end of the terrace up to the roof garden: 9 m in 18 m. ' +
+        'It is the second way up and the quieter one, tucked against the building. ' +
+        'From its foot the player must see where it leads, the green edge of the roof garden; from its top, the trench and the court behind.',
+      assets: [
+        { kind: 'ramp-r2', size: [3, 9, 18], from: 'r2', note: '26.6 degrees, solid underneath, with an open railing on the south side' },
+      ],
+    },
+    site: {
+      summary: 'the basin itself: ground slabs and the two side walls',
+      intent:
+        'The basin: two ground slabs with the trench between them, and a 12 m wall down the west and east sides. ' +
+        'It is the container, so it should be plain enough for everything standing on it to read against it: stained concrete, drains, expansion joints, moss in the cracks. ' +
+        'With the buildings, the side walls must close every view out of the plaza except the one to the south.',
+      assets: [
+        { kind: 'ground-slab', size: [90, 4, 40], from: 'plaza-floor', note: 'two: 90 by 40 m south of the trench, with the round court cut out of it, and 90 by 24 m north of it. Only the tops and the trench faces are seen' },
+        { kind: 'basin-wall', size: [1, 12, 70], from: 'wall-east', note: 'two: 70 m long on the east side and 50 m on the west. Only the inner face is seen' },
+      ],
+    },
   },
 
   volumes: [

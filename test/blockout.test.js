@@ -127,6 +127,41 @@ test('every zone of design.md section 6 is present', () => {
   }
 })
 
+test('every zone has a brief: a summary, an intent, and a list of assets sized from the blockout', () => {
+  // What an asset's `from` stands for, as a box [width, height, depth].
+  const boxOf = (name) => {
+    const r = sump.ramps.find((r) => r.name === name)
+    if (r) return [r.width, Math.abs(r.end[1] - r.start[1]), Math.hypot(r.end[0] - r.start[0], r.end[2] - r.start[2])]
+    return volume(sump, name)?.size ?? sump.propKinds[name]?.size
+  }
+  // An asset fits a box if it is no taller and, turned either way on the plan, no wider or deeper.
+  const plan = ([x, , z]) => [Math.min(x, z), Math.max(x, z)]
+  const fitsIn = (size, box) => size[1] <= box[1] && plan(size)[0] <= plan(box)[0] && plan(size)[1] <= plan(box)[1]
+  assert.ok(fitsIn([6, 0.25, 3], [3, 0.25, 6]) && !fitsIn([4, 0.25, 6], [3, 0.25, 6]) && !fitsIn([3, 0.5, 6], [3, 0.25, 6]))
+
+  for (const [key, zone] of Object.entries(sump.zones)) {
+    assert.ok(zone.summary.length > 0, `zone ${key} has no summary`)
+    // Two or three sentences. A full stop inside a number ("4.5 m") ends nothing.
+    const sentences = zone.intent.split(/[.?!](?:\s|$)/).filter((s) => s.length > 0)
+    assert.ok(sentences.length === 2 || sentences.length === 3, `zone ${key}: the intent is ${sentences.length} sentences`)
+    assert.ok(zone.assets.length > 0, `zone ${key} lists no assets`)
+    for (const asset of zone.assets) {
+      const where = `zone ${key}, asset ${asset.kind}`
+      assert.ok(asset.kind.length > 0 && asset.note.length > 0, `${where}: needs a kind and a note`)
+      assert.ok(asset.size.length === 3 && asset.size.every((side) => side > 0), `${where}: size must be three positive numbers`)
+      // A prop kind is listed at the size the props are placed at.
+      if (asset.kind in sump.propKinds) assert.deepEqual([asset.from, asset.size], [asset.kind, sump.propKinds[asset.kind].size], where)
+      if (asset.from === undefined) continue
+      const box = boxOf(asset.from)
+      assert.ok(box, `${where}: "${asset.from}" is not a volume, ramp or prop kind`)
+      assert.ok(fitsIn(asset.size, box), `${where}: ${asset.size} does not fit in ${asset.from}, which is ${box}`)
+    }
+  }
+  // Every kind of prop that is placed is on some zone's list.
+  const listed = new Set(Object.values(sump.zones).flatMap((zone) => zone.assets.map((asset) => asset.kind)))
+  for (const kind of new Set(sump.props.map((p) => p.kind))) assert.ok(listed.has(kind), `no zone lists the prop kind ${kind}`)
+})
+
 test('the props design.md names are placed', () => {
   const count = (kind) => sump.props.filter((p) => p.kind === kind).length
   assert.ok(count('kei-truck') >= 1)
