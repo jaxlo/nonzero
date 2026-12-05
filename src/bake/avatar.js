@@ -32,6 +32,10 @@
 //                               so the few colours it needs travel with it.
 //               playerMaterial  the palette index that the avatar shader
 //                               replaces with the player's own colour
+//               playerEntries   [{ index, color: '#rrggbb' }] for every
+//                               player.* entry of the palette: the colours a
+//                               player can have, and where the colormap
+//                               holds their light (client/avatars.js)
 //   warnings  thin-feature warnings from the parts, prefixed with the bone
 //
 // Parts overlap at the joints on purpose (see parts.js), so the figure is
@@ -99,6 +103,9 @@ export function bakeAvatar({ rig, parts, cellSize, clips, framesPerClip }) {
     clips: pose.clips,
     colors,
     playerMaterial: materialIndex('player'),
+    playerEntries: PALETTE.flatMap(({ name, color }, index) => (
+      name.startsWith('player.') ? [{ index, color: `#${color.toString(16).padStart(6, '0')}` }] : []
+    )),
   }
   return { mesh, bones: Uint8Array.from(boneOfTriangle), pose, info, warnings }
 }

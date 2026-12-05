@@ -192,11 +192,17 @@ export const SPAWN_SPREAD = 4
 // shared/rules.js by both sides, so the client predicts it without a jolt.
 export const FALL_RESET_Y = -20
 
-// --- Player colors (distinct bright colors for visibility) -------------------
+// --- Player colors ----------------------------------------------------------
+// The colours the server hands out, one per player present. They are the
+// sixteen player.* entries of the palette (src/bake/palette.js), in its
+// order, because a figure is lit through the colormap like the world and the
+// colormap only knows palette entries (design.md D12, Q10). The wire still
+// carries the colour as '#rrggbb'; the client maps it to the nearest player
+// entry (client/avatars.js), so a server with other colours still works.
+// test/palette.test.js checks that this list and the palette agree.
 export const PLAYER_COLORS = [
-  '#FF0000', '#FFFFFF', '#00FFFF', '#C0C0C0',
-  '#0000FF', '#808080', '#00008B', '#ADD8E6',
-  '#FFA500', '#800080', '#A52A2A', '#FFFF00',
-  '#008000', '#800000', '#00FF00', '#808000',
-  '#FF00FF', '#7FFFD4', '#FFC0CB',
+  '#e8352e', '#f5891f', '#f6d32b', '#9fdc2e',
+  '#2fb456', '#1fb5a0', '#35d4f0', '#6aa8ff',
+  '#2f55e0', '#5b3fc8', '#a64ae0', '#e03ec8',
+  '#ff8fbf', '#f4f4f0', '#8c9096', '#2a2b30',
 ]

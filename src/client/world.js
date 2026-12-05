@@ -25,9 +25,10 @@
 // and shared/daytime.js turns the two into a day fraction, the one light and
 // the colormap keyframes. Every client computes the same, so everyone sees
 // the same sky. Every frame this module writes the result into the shader's
-// uniforms; that is all a day/night cycle costs. It also writes the light,
-// the fog and the colormap's tints of the moment into the avatars' uniforms
-// (client/avatars.js), so the players stand in the same time of day.
+// uniforms; that is all a day/night cycle costs. The avatars (client/
+// avatars.js) are lit by the same shader code on the same uniform objects,
+// and take the world's lighting, grain and fog modes, so the players stand
+// in the same time of day as the walls around them.
 //
 // Features (client/features.js), all measured by switching them:
 //
@@ -36,16 +37,18 @@
 //   worldNoiseStrength  0..2                     how strongly, in light bands
 //   grain               off | bayer | white | pulse   the screen-space dither (D2)
 //   fog                 on/off
+//   halos               on/off                   the glow around emissive faces (client/halos.js, D17)
 //   timeOfDay           server | fixed           follow the server, or hold
 //   dayFraction         0..1                     the held time: 0 dawn, 0.25
 //                                                noon, 0.5 dusk, 0.75 midnight
 
 import * as THREE from 'three'
 import { decodeColormap } from '../shared/colormap-format.js'
-import { colormapKeyframes, dayFraction, directionalLight } from '../shared/daytime.js'
+import { KEYFRAME_NAMES, colormapKeyframes, dayFraction, directionalLight } from '../shared/daytime.js'
 import { decodeMesh } from '../shared/mesh-format.js'
+import { createHalos, findHaloSources, haloStrength } from './halos.js'
 import { buildWorldAttributes } from './world-geometry.js'
-import { FOG_DENSITY, createWorldMaterials, setDefine } from './world-material.js'
+import { createWorldMaterials, setDefine, skyFill } from './world-material.js'
 
 // Where the bake's output is served (public/baked/ in the repository).
 const BAKED_URL = '/baked/'
@@ -97,42 +100,6 @@ function createSky(material) {
   return sky
 }
 
-// sRGB 0..1 to linear: the avatars' colours are linear (Three.js converts
-// them when it reads '#rrggbb'), the colormap's are sRGB.
-const linear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
-
-/**
- * What each keyframe of the colormap does to a colour, as two linear RGB
- * factors: `shade` for a face that gets no light (level 0) and `lit` for one
- * facing the light (the top level), both relative to noon in full light.
- * Averaged over the palette's entries that are not emissive. The avatars
- * multiply their own colours by these (client/avatars.js), which puts them
- * under the same time of day as the world without a colormap of their own.
- *
- * @param {{ data: Uint8Array, entries: number, lightLevels: number, keyframes: number }} colormap
- * @returns {{ shade: number[], lit: number[] }[]}  one per keyframe
- */
-export function colormapTints({ data, entries, lightLevels, keyframes }) {
-  const noon = colormapKeyframes(0.25).from
-  const at = (entry, level, keyframe) => ((keyframe * lightLevels + level) * entries + entry) * 4
-  const sum = (level, keyframe) => {
-    const total = [0, 0, 0]
-    for (let entry = 0; entry < entries; entry++) {
-      const reference = at(entry, lightLevels - 1, noon)
-      // Emissive entries keep their colour all day; entries past the palette are black.
-      if (data[reference + 3] !== 0 || data[reference] + data[reference + 1] + data[reference + 2] === 0) continue
-      for (let channel = 0; channel < 3; channel++) total[channel] += linear(data[at(entry, level, keyframe) + channel] / 255)
-    }
-    return total
-  }
-  const reference = sum(lightLevels - 1, noon)
-  const relative = (total) => total.map((value, channel) => value / reference[channel])
-  return Array.from({ length: keyframes }, (_, keyframe) => ({
-    shade: relative(sum(0, keyframe)),
-    lit: relative(sum(lightLevels - 1, keyframe)),
-  }))
-}
-
 /**
  * Register the world's features and start loading it.
  *
@@ -145,42 +112,51 @@ export function colormapTints({ data, entries, lightLevels, keyframes }) {
  * @param {THREE.Object3D} context.floor      the wireframe floor, hidden once a level is drawn
  * @param {() => number | null} context.dayStart  server time at which a day began; null before the welcome
  * @param {string} context.levelName           which scene under /baked/scenes/ is the level
- * @param {ReturnType<import('./avatars.js').createAvatars>} context.avatars  lit and fogged like the world
+ * @param {ReturnType<import('./avatars.js').createAvatars>} context.avatars  lit like the world: its `lighting` uniforms become the world's, its `litMaterial` follows the modes
  * @returns {{loaded: Promise<void>, debugState: () => object}}
  *   `loaded` settles when loading has ended, whether it worked or not (a
  *   failure is a console.error); `debugState` is for window.debugState and
  *   is empty until something is drawn.
  */
 export function registerWorld({ features, scene, camera, clock, onFrame, floor, dayStart, levelName, avatars }) {
-  const materials = createWorldMaterials(camera)
+  // The avatars' light uniforms ARE the world's (createLightUniforms() in
+  // world-material.js), so a figure stands in exactly this light.
+  const materials = createWorldMaterials(camera, avatars.lighting)
   const uniforms = { ...materials.world.uniforms, ...materials.sky.uniforms }
   const sky = createSky(materials.sky)
+  // The materials lit like the world, whose modes follow the world's.
+  const lit = [materials.world, avatars.litMaterial].filter(Boolean)
   let skyColours = null // from the colormap file: nine bytes per keyframe
-  let tints = null      // colormapTints() of the colormap, for the avatars
-  let drawn = null      // what is on screen, for debugState: { level, triangles }
+  let drawn = null      // what is on screen, for debugState: { level, triangles, halos }
+  let halos = null      // the level's halos (client/halos.js), once loaded
+  // Everything whose LIGHTING, GRAIN and FOG follow the world's modes.
+  const followers = () => (halos ? [...lit, halos.material] : lit)
   let fraction = 0.25   // the day fraction on screen; noon until the server's time is known
 
   // --- Features --------------------------------------------------------------
 
   features.choice('lighting', ['colormap', 'multiply'], 'colormap', (mode) => {
-    setDefine(materials.world, 'LIGHTING', mode === 'multiply' ? 1 : 0)
+    for (const material of followers()) setDefine(material, 'LIGHTING', mode === 'multiply' ? 1 : 0)
   })
 
-  let noiseOn = true
-  let noiseStrength = 0.8
-  const applyNoise = () => { uniforms.noiseStrength.value = noiseOn ? noiseStrength : 0 }
-  features.boolean('worldNoise', noiseOn, (on) => { noiseOn = on; applyNoise() })
-  features.range('worldNoiseStrength', { min: 0, max: 2, step: 0.05 }, noiseStrength, (strength) => { noiseStrength = strength; applyNoise() })
+  // Both are #defines (world-material.js): off means the code is not there.
+  features.boolean('worldNoise', true, (on) => setDefine(materials.world, 'NOISE', on ? 1 : 0))
+  features.range('worldNoiseStrength', { min: 0, max: 2, step: 0.05 }, 0.8, (strength) => { uniforms.noiseStrength.value = strength })
 
   let grain = 'bayer'
   features.choice('grain', Object.keys(GRAIN_DEFINE), grain, (mode) => {
     grain = mode
-    setDefine(materials.world, 'GRAIN', GRAIN_DEFINE[mode])
-    setDefine(materials.sky, 'GRAIN', GRAIN_DEFINE[mode])
+    for (const material of [...followers(), materials.sky]) setDefine(material, 'GRAIN', GRAIN_DEFINE[mode])
     uniforms.grainShift.value.set(0, 0)
   })
 
-  features.boolean('fog', true, (on) => { uniforms.fogDensity.value = on ? FOG_DENSITY : 0 })
+  features.boolean('fog', true, (on) => {
+    for (const material of followers()) setDefine(material, 'FOG', on ? 1 : 0)
+  })
+
+  // Off: the halos' mesh is not drawn at all, so the difference is their cost.
+  let halosOn = true
+  features.boolean('halos', halosOn, (on) => { halosOn = on })
 
   let followServer = true
   let fixedFraction = fraction
@@ -198,6 +174,7 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
     const light = directionalLight(fraction)
     uniforms.lightDirection.value.set(light.x, light.y, light.z)
     uniforms.lightIntensity.value = light.intensity
+    uniforms.skyFill.value = skyFill(light.intensity)
     const { from, to, blend } = colormapKeyframes(fraction)
     uniforms.keyframes.value.set(from, to)
     uniforms.keyframeBlend.value = blend
@@ -210,20 +187,6 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
       })
     }
 
-    // The avatars: the same light and fog, and the colormap's tints of the moment.
-    const { lighting } = avatars
-    lighting.lightDirection.value.copy(uniforms.lightDirection.value)
-    lighting.lightIntensity.value = light.intensity
-    lighting.fogColor.value.copy(uniforms.fogColor.value)
-    lighting.fogDensity.value = uniforms.fogDensity.value
-    if (tints) {
-      for (const which of ['shade', 'lit']) {
-        const a = tints[from][which]
-        const b = tints[to][which]
-        lighting[`${which}Tint`].value.set(...[0, 1, 2].map((channel) => a[channel] + (b[channel] - a[channel]) * blend))
-      }
-    }
-
     if (grain === 'white') uniforms.grainShift.value.x = frame % 4096
     if (grain === 'pulse') {
       // A new offset of the 4 x 4 matrix, 0..3 each way, PULSE_HZ times a second.
@@ -232,8 +195,13 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
     }
 
     // The wireframe view replaces every material, and would draw the sky's
-    // triangle as three lines somewhere in the world.
+    // triangle as three lines somewhere in the world (and the halos' squares
+    // as wire squares).
     sky.visible = scene.overrideMaterial === null
+    if (halos) {
+      halos.visible = halosOn && sky.visible
+      halos.material.uniforms.strength.value = haloStrength(fraction)
+    }
   })
 
   // --- Loading ---------------------------------------------------------------
@@ -246,13 +214,27 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
     texture.needsUpdate = true
     uniforms.colormap.value = texture
     skyColours = colormap.sky
-    tints = colormapTints(colormap)
 
     const level = await fetchMesh(`${BAKED_URL}scenes/${levelName}.mesh.bin`)
     if (level) {
       scene.add(createWorldMesh(level, materials.world))
       floor.visible = false
-      drawn = { level: levelName, triangles: level.materials.length }
+      // A halo around every cluster of emissive faces, in the colour the
+      // colormap gives the entry at night, when neon is its own colour.
+      const night = KEYFRAME_NAMES.indexOf('night')
+      const lightOf = (entry) => {
+        const at = ((night * colormap.lightLevels + colormap.lightLevels - 1) * colormap.entries + entry) * 4
+        return colormap.data[at + 3] === 255 ? [0, 1, 2].map((channel) => colormap.data[at + channel] / 255) : null
+      }
+      const sources = findHaloSources(level, lightOf)
+      if (sources.length > 0) {
+        halos = createHalos(sources, uniforms)
+        // The modes as they are now; later changes reach it through followers().
+        setDefine(halos.material, 'GRAIN', GRAIN_DEFINE[grain])
+        setDefine(halos.material, 'FOG', features.get('fog') ? 1 : 0)
+        scene.add(halos)
+      }
+      drawn = { level: levelName, triangles: level.materials.length, halos: sources.length }
     } else {
       drawn = { level: null, triangles: 0 }
       for (const [name, x, z] of DEMO_ASSETS) {

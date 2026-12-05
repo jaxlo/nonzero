@@ -9,8 +9,9 @@ import * as THREE from 'three'
 import { buildColormap } from '../src/bake/colormap.js'
 import { createFeatures } from '../src/client/features.js'
 import { registerWireframe } from '../src/client/renderer.js'
-import { colormapTints, registerWorld } from '../src/client/world.js'
+import { registerWorld } from '../src/client/world.js'
 import { createAvatars } from '../src/client/avatars.js'
+import { createLightUniforms } from '../src/client/world-material.js'
 import { encodeColormap } from '../src/shared/colormap-format.js'
 import { DAY_LENGTH_SECONDS } from '../src/shared/constants.js'
 import { directionalLight } from '../src/shared/daytime.js'
@@ -45,7 +46,9 @@ async function setup(t, files, { search = '', synced = true } = {}) {
     floor: new THREE.Group(),
     dayStart: () => state.dayStart,
     levelName: 'testyard',
-    avatars: createAvatars(new THREE.Scene(), null),
+    // What registerWorld uses of the avatars: their light uniforms and the
+    // material that takes the world's modes (client/avatars.js).
+    avatars: { lighting: createLightUniforms(), litMaterial: new THREE.ShaderMaterial({ defines: { LIGHTING: 0, GRAIN: 1, FOG: 1 } }) },
   }
   const world = registerWorld(context)
   await world.loaded
@@ -134,16 +137,24 @@ test('without the colormap nothing is drawn and the reason is logged once', asyn
 })
 
 test('each feature reaches the shader: defines for the modes, uniforms for the rest', async (t) => {
-  const { features, drawn, sky, frame } = await setup(t, WITH_LEVEL)
+  const { features, drawn, sky, frame, avatars } = await setup(t, WITH_LEVEL)
   const world = drawn[0].material
-  assert.deepEqual(features.list().map((f) => f.name), ['lighting', 'worldNoise', 'worldNoiseStrength', 'grain', 'fog', 'timeOfDay', 'dayFraction'])
-  assert.deepEqual(world.defines, { LIGHTING: 0, GRAIN: 1 })
+  assert.deepEqual(features.list().map((f) => f.name), ['lighting', 'worldNoise', 'worldNoiseStrength', 'grain', 'fog', 'halos', 'timeOfDay', 'dayFraction'])
+  assert.deepEqual(world.defines, { LIGHTING: 0, GRAIN: 1, NOISE: 1, FOG: 1 })
   assert.deepEqual(sky.material.defines, { GRAIN: 1 })
 
   features.set('lighting', 'multiply')
   assert.equal(world.defines.LIGHTING, 1)
   features.set('lighting', 'colormap')
   assert.equal(world.defines.LIGHTING, 0)
+  // The figures follow the world's lighting, grain and fog modes.
+  const figures = avatars.litMaterial
+  features.set('lighting', 'multiply')
+  features.set('grain', 'white')
+  features.set('fog', false)
+  assert.deepEqual(figures.defines, { LIGHTING: 1, GRAIN: 2, FOG: 0 })
+  features.set('lighting', 'colormap')
+  features.set('fog', true)
 
   const versionBefore = world.version
   for (const [mode, define] of [['off', 0], ['white', 2], ['pulse', 1], ['bayer', 1]]) {
@@ -152,21 +163,23 @@ test('each feature reaches the shader: defines for the modes, uniforms for the r
   }
   assert.ok(world.version > versionBefore, 'a changed define asks Three.js for another program')
   assert.equal(world.uniforms.grainShift, sky.material.uniforms.grainShift, 'world and sky share one dither')
+  assert.equal(world.uniforms.fogColor, sky.material.uniforms.fogColor, 'the horizon is the colour the world fades into')
 
+  // Noise and fog are #defines too, so that switching them off removes
+  // their cost instead of multiplying it by 0. The strength is a number.
   const strength = world.uniforms.noiseStrength
   assert.ok(strength.value > 0)
   features.set('worldNoiseStrength', 0.4)
   assert.equal(strength.value, 0.4)
   features.set('worldNoise', false)
-  assert.equal(strength.value, 0)
-  features.set('worldNoiseStrength', 1.5)
-  assert.equal(strength.value, 0, 'the strength waits while the noise is off')
+  assert.equal(world.defines.NOISE, 0)
   features.set('worldNoise', true)
-  assert.equal(strength.value, 1.5)
-
-  assert.ok(world.uniforms.fogDensity.value > 0)
+  assert.equal(world.defines.NOISE, 1)
   features.set('fog', false)
-  assert.equal(world.uniforms.fogDensity.value, 0)
+  assert.equal(world.defines.FOG, 0)
+  assert.equal(world.uniforms.fogDensity, undefined, 'no fog switch left among the uniforms')
+  features.set('fog', true)
+  assert.equal(world.defines.FOG, 1)
 
   // Animated grain: a new seed every frame. Static dither: none.
   features.set('grain', 'white')
@@ -221,14 +234,8 @@ test('a fixed day fraction sets the light, the keyframes and the sky colours of 
   assertColour(sky.material.uniforms.skyHorizon, skyColour(3, 1), 'horizon')
   assertColour(uniforms.fogColor, skyColour(3, 2), 'fog')
   assert.equal(world.debugState().dayFraction, 0.75)
-  // The avatars get the same light and fog, and the night's tints.
-  const { lighting } = avatars
-  assert.deepEqual(lighting.lightDirection.value.toArray(), [moon.x, moon.y, moon.z])
-  assert.equal(lighting.lightIntensity.value, 1)
-  assertColour(lighting.fogColor, skyColour(3, 2), 'the avatars\' fog')
-  assert.equal(lighting.fogDensity.value, uniforms.fogDensity.value)
-  assertColour(lighting.litTint, colormapTints(colormap)[3].lit, 'the avatars\' light at night')
-  assertColour(lighting.shadeTint, colormapTints(colormap)[3].shade, 'the avatars\' shade at night')
+  // The avatars are lit by the very same uniform objects.
+  for (const name of Object.keys(avatars.lighting)) assert.equal(uniforms[name], avatars.lighting[name], name)
 
   features.set('dayFraction', 0.375) // half way from noon (1) to dusk (2)
   frame()
@@ -239,16 +246,6 @@ test('a fixed day fraction sets the light, the keyframes and the sky colours of 
   features.set('dayFraction', 0.5) // sunset: the hand-over, no directional light
   frame()
   assert.ok(uniforms.lightIntensity.value < 1e-9)
-})
-
-test('the avatars\' tints: noon in full light is 1, shade is darker, and night is darker and bluer than noon', () => {
-  const tints = colormapTints(colormap)
-  assert.equal(tints.length, colormap.keyframes)
-  const [, noon, , night] = tints
-  noon.lit.forEach((value) => assert.ok(near(value, 1)))
-  for (const { shade, lit } of tints) shade.forEach((value, channel) => assert.ok(value < lit[channel], `shade ${shade} under lit ${lit}`))
-  night.lit.forEach((value, channel) => assert.ok(value < 0.8 * noon.lit[channel], `night ${night.lit}`))
-  assert.ok(night.lit[2] > night.lit[0], `night is bluer than it is red: ${night.lit}`)
 })
 
 test('the time of day follows the server clock once the welcome has said when the day began', async (t) => {
@@ -285,9 +282,46 @@ test('the URL can fix the time of day and the modes', async (t) => {
   const { features, drawn, frame, world } = await setup(t, WITH_LEVEL, { search: '?set=timeOfDay:fixed,dayFraction:0.5,grain:off,lighting:multiply,fog:0' })
   frame()
   assert.equal(world.debugState().dayFraction, 0.5)
-  assert.deepEqual(drawn[0].material.defines, { LIGHTING: 1, GRAIN: 0 })
-  assert.equal(drawn[0].material.uniforms.fogDensity.value, 0)
+  assert.deepEqual(drawn[0].material.defines, { LIGHTING: 1, GRAIN: 0, NOISE: 1, FOG: 0 })
   assert.deepEqual(features.unknownOverrides(), [])
+})
+
+test('emissive faces of the level get halos, which follow the modes, the hour and the feature', async (t) => {
+  // A box whose every face is neon.magenta, inside one cluster: one light, one halo.
+  const neon = SAMPLE_PALETTE.findIndex((entry) => entry.name === 'neon.magenta')
+  const box = boxMesh([0.2, 0.2, 0.2], [1.8, 1.8, 1.8])
+  box.materials.fill(neon)
+  const { features, scene, frame, world } = await setup(t, { ...WITH_LEVEL, '/baked/scenes/testyard.mesh.bin': encodeMesh(box) })
+  const halos = scene.children.find((child) => child.geometry?.attributes.centre)
+  assert.ok(halos, 'a halo mesh in the scene')
+  assert.equal(halos.geometry.instanceCount, 1)
+  assert.equal(world.debugState().halos, 1)
+  // Its colour is the entry's own colour (the colormap's night keyframe).
+  const tone = [...halos.geometry.attributes.tone.array].map((value) => Math.round(value * 255))
+  assert.deepEqual(tone, SAMPLE_PALETTE[neon].rgb)
+
+  features.set('timeOfDay', 'fixed')
+  features.set('dayFraction', 0.25)
+  frame()
+  const noon = halos.material.uniforms.strength.value
+  features.set('dayFraction', 0.75)
+  frame()
+  assert.ok(halos.material.uniforms.strength.value > noon, 'stronger at night')
+
+  features.set('grain', 'off')
+  features.set('fog', false)
+  assert.deepEqual([halos.material.defines.GRAIN, halos.material.defines.FOG], [0, 0])
+
+  assert.equal(halos.visible, true)
+  features.set('halos', false)
+  frame()
+  assert.equal(halos.visible, false)
+})
+
+test('a level without emissive faces has no halos', async (t) => {
+  const { scene, world } = await setup(t, WITH_LEVEL)
+  assert.equal(scene.children.some((child) => child.geometry?.attributes.centre), false)
+  assert.equal(world.debugState().halos, 0)
 })
 
 test('the wireframe view hides the sky, whose triangle is not a place in the world', async (t) => {

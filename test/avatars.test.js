@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import * as THREE from 'three'
 import { bakeAvatarFiles } from '../scripts/bake-avatar.mjs'
-import { AVATAR_CAPACITY, createAvatars, loadAvatar, registerAvatars } from '../src/client/avatars.js'
+import { AVATAR_CAPACITY, createAvatars, loadAvatar, nearestPlayerEntry, registerAvatars } from '../src/client/avatars.js'
 import { createFeatures } from '../src/client/features.js'
 import { CHARACTER_SKIN, FIXED_DT, MOVEMENT_SPEED } from '../src/shared/constants.js'
 import { createEmptyInput } from '../src/shared/input.js'
@@ -79,18 +79,17 @@ test('a missing avatar is reported and gives null, not an exception', async (t) 
   assert.match(errors.mock.calls[0].arguments[0], /avatar\.json: HTTP 404.*npm run bake/)
 })
 
-test('every vertex carries its bone, its face normal, its colour and whether the player colour replaces it', () => {
+test('every vertex carries its bone, its face normal, its palette entry and whether the player colour replaces it', () => {
   const { figures } = setup()
-  const { position, normal, bone, tint, faceColor } = figures.geometry.attributes
+  const { position, normal, bone, tint, entry } = figures.geometry.attributes
   assert.equal(position.count, DATA.info.triangles * 3)
   for (let triangle = 0; triangle < DATA.info.triangles; triangle += 7) {
     const isPlayer = DATA.mesh.materials[triangle] === DATA.info.playerMaterial
-    const expected = new THREE.Color(DATA.info.colors[DATA.mesh.materials[triangle]])
     for (let corner = triangle * 3; corner < triangle * 3 + 3; corner++) {
       assert.equal(bone.getX(corner), DATA.bones[triangle])
       assert.equal(tint.getX(corner), isPlayer ? 1 : 0)
       assert.ok(Math.abs(Math.hypot(normal.getX(corner), normal.getY(corner), normal.getZ(corner)) - 1) < 1e-6)
-      assert.ok(Math.abs(faceColor.getX(corner) - expected.r) < 1e-6)
+      assert.equal(entry.getX(corner), DATA.mesh.materials[triangle])
     }
   }
   // The soles face down: a triangle of a foot at ground level has normal -Y.
@@ -100,8 +99,8 @@ test('every vertex carries its bone, its face normal, its colour and whether the
 
 test('each drawn player is one instance: feet on the ground under the capsule, turned by its yaw, in its colour', () => {
   const { avatars, figures, capsules } = setup()
-  const red = avatars.createFigure('#ff0000')
-  const blue = avatars.createFigure('#0000ff')
+  const red = avatars.createFigure('#e8352e') // player.red and player.blue, as the server sends them
+  const blue = avatars.createFigure('#2f55e0')
   avatars.beginFrame(FRAME)
   avatars.draw(red, 3, 1 + CHARACTER_SKIN, -2, 0, false)
   avatars.draw(blue, -5, 4, 7, Math.PI / 2, false)
@@ -122,10 +121,40 @@ test('each drawn player is one instance: feet on the ground under the capsule, t
 
   const color = new THREE.Color()
   figures.getColorAt(1, color)
-  assert.equal(color.getHexString(), '0000ff')
+  assert.equal(color.getHexString(), '2f55e0')
+  const entries = figures.geometry.attributes.playerEntry
+  assert.equal(entries.getX(0), DATA.info.playerEntries.find((entry) => entry.color === '#e8352e').index)
+  assert.equal(entries.getX(1), DATA.info.playerEntries.find((entry) => entry.color === '#2f55e0').index)
   // Both meshes read the same per-instance data.
   assert.equal(capsules.instanceMatrix, figures.instanceMatrix)
   assert.equal(capsules.instanceColor, figures.instanceColor)
+})
+
+test('any colour becomes the nearest player entry of the palette, which the colormap can light', () => {
+  const { avatars } = setup()
+  const entries = DATA.info.playerEntries
+  const named = (hex) => entries.find((entry) => entry.color === hex)
+  assert.equal(nearestPlayerEntry('#e8352e', entries), named('#e8352e'), 'an entry is itself')
+  assert.equal(nearestPlayerEntry('#ff0000', entries), named('#e8352e'), 'pure red is player.red')
+  assert.equal(nearestPlayerEntry('#888888', entries), named('#8c9096'), 'the placeholder grey is player.grey')
+  assert.equal(nearestPlayerEntry('hsl(200, 80%, 60%)', entries), named('#35d4f0'), 'a fake player\'s hue')
+
+  const figure = avatars.createFigure('#888888')
+  assert.equal(figure.entry, named('#8c9096').index)
+  avatars.setColor(figure, '#ff0000')
+  assert.equal(figure.entry, named('#e8352e').index)
+  assert.equal(figure.color.getHexString(), 'e8352e')
+})
+
+test('the figures are lit by the world\'s uniforms and modes', () => {
+  const { avatars, figures } = setup()
+  assert.equal(avatars.litMaterial, figures.material)
+  for (const name of ['colormap', 'lightDirection', 'lightIntensity', 'skyFill', 'keyframes', 'keyframeBlend', 'fogColor', 'grainShift']) {
+    assert.equal(figures.material.uniforms[name], avatars.lighting[name], name)
+  }
+  assert.deepEqual(figures.material.defines, { LIGHTING: 0, GRAIN: 1, FOG: 1 })
+  assert.match(figures.material.vertexShader, /fogBehind\(world\.xyz\)/, 'and fade into the same sky')
+  assert.equal(setup(null).avatars.litMaterial, null)
 })
 
 test('a frame starts empty: a player that is not drawn again is gone', () => {
@@ -243,6 +272,40 @@ test('on a kerb and on a ramp the figure keeps running; it falls only off a real
   const down = drive(RAMP_X, PLATFORM_HEIGHT + STANDING, PLATFORM_Z + 2, { backward: true }, 2)
   assert.ok(down.at(-1).z < 0, 'it came down')
   assert.deepEqual([...new Set(down.slice(UP_TO_SPEED).map((frame) => frame.clip))], ['run'])
+})
+
+test('a moving figure faces the way it moves and turns smoothly; a standing one faces the camera', () => {
+  const { avatars, figures } = setup()
+  const figure = avatars.createFigure('#ffffff')
+  /** The way the instance's forward (+Z of the figure) points, as a yaw. */
+  const drawnYaw = () => {
+    const matrix = new THREE.Matrix4()
+    figures.getMatrixAt(0, matrix)
+    const forward = new THREE.Vector3(0, 0, 1).transformDirection(matrix)
+    return Math.atan2(forward.x, forward.z)
+  }
+  const step = MOVEMENT_SPEED * FRAME
+  // Camera yaw 0 (+Z) throughout, as a player who strafes or backs up sends it.
+  const run = (frames, dx, dz) => {
+    for (let i = 0; i < frames; i++) {
+      avatars.beginFrame(FRAME)
+      avatars.draw(figure, (figure.x ?? 0) + dx, 1.02, (figure.z ?? 0) + dz, 0, false)
+    }
+  }
+  run(1, 0, 0)
+  assert.ok(Math.abs(drawnYaw()) < 1e-9, 'standing: the camera\'s yaw')
+
+  run(3, step, 0) // strafing toward +X: yaw +90 degrees
+  assert.ok(drawnYaw() > 0.2 && drawnYaw() < Math.PI / 2 - 0.2, `turning, not snapped: ${drawnYaw()}`)
+  run(30, step, 0)
+  assert.ok(Math.abs(drawnYaw() - Math.PI / 2) < 0.01, `facing the way it runs: ${drawnYaw()}`)
+  assert.equal(figure.clip, 'run')
+
+  run(60, 0, -step) // backing up: it turns round and runs toward the camera
+  assert.ok(Math.abs(Math.abs(drawnYaw()) - Math.PI) < 0.01, `facing -Z: ${drawnYaw()}`)
+
+  run(60, 0, 0) // stopped: back to the camera's yaw
+  assert.ok(Math.abs(drawnYaw()) < 0.01, `facing the camera's way again: ${drawnYaw()}`)
 })
 
 test('a jump across the map (a respawn) is not a run, and a frame of no time changes nothing', () => {
