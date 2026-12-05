@@ -65,13 +65,19 @@ export default {
       const y = 2.35 - 0.2 * (1 - (x / (W - 0.125)) ** 2) - 0.05
       thin.push(thinBox([x - 0.06, y - 0.35, FRONT + 0.09], [x + 0.06, y, FRONT + 0.11], 'paint.white'))
     }
-    // The lantern: a warm glowing box in a black cage on a short chain,
-    // hung from the canopy's front edge, high enough to walk under.
+    // The lantern: a fat paper lantern hung from the canopy's front edge,
+    // the yard's one strong light. The world has no lights, only surfaces
+    // that glow, so "strong" means big: two crossed boxes give it a
+    // rounded, barrel-like outline 0.6 m across. Its bottom stays at 2.2 m,
+    // just over the head of a player on the step.
     const lz = 0.85
-    thin.push(tube([[0, 2.78, lz], [0, 2.66, lz]], 0.015, { material: 'metal.black', sides: 4 }))
-    thin.push(thinBox([-0.2, 2.15, lz - 0.2], [0.2, 2.6, lz + 0.2], 'lamp.warm'))
-    thin.push(thinBox([-0.24, 2.6, lz - 0.24], [0.24, 2.66, lz + 0.24], 'metal.black'))
-    thin.push(thinBox([-0.24, 2.09, lz - 0.24], [0.24, 2.15, lz + 0.24], 'metal.black'))
+    thin.push(tube([[0, 2.78, lz], [0, 2.74, lz]], 0.015, { material: 'metal.black', sides: 4 }))
+    thin.push(thinBox([-0.3, 2.3, lz - 0.3], [0.3, 2.64, lz + 0.3], 'lamp.warm'))
+    thin.push(thinBox([-0.22, 2.24, lz - 0.22], [0.22, 2.7, lz + 0.22], 'lamp.warm'))
+    thin.push(thinBox([-0.16, 2.7, lz - 0.16], [0.16, 2.74, lz + 0.16], 'metal.black'))
+    thin.push(thinBox([-0.16, 2.2, lz - 0.16], [0.16, 2.24, lz + 0.16], 'metal.black'))
+    // A red tassel under it.
+    thin.push(tube([[0, 2.2, lz], [0, 2.05, lz]], 0.03, { material: 'awning.red', sides: 4 }))
     // Prayer boards hung on the front of each post.
     for (const x of [-W + 0.125, W - 0.125]) {
       for (let i = 0; i < 4; i++) {
