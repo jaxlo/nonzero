@@ -19,7 +19,7 @@ nonzero is a browser multiplayer third-person sandbox that doubles as a readable
 npm ci              # install from the lockfile
 npm run dev         # game server on :8787 + Vite dev server on :5173 (via concurrently); does not bake, run `npm run bake` first
 npm run server      # game server only (same as npm start)
-npm test            # everything under test/ with node --test (~10 s; test/bake.test.js, which bakes every asset and scene, is the slowest file)
+npm test            # everything under test/ with node --test (~15 s; test/bake.test.js, which bakes every asset once and the test yard twice, is among the slowest files)
 npm run bake        # the colormap, the avatar, assets/*.js and scenes/*.js -> public/baked/ (the level, meshes, preview sheets, reports); see "Assets and the bake"
 npm run build       # the bake, then vite build -> dist/
 npm run prod        # node src/prod.js: dist/ and the WebSocket on one port ($PORT, default 8080); build first

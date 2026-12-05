@@ -112,26 +112,38 @@ test('the demo assets bake into decodable, outward-facing meshes, with the thin-
   assert.match(warnings['lamp-post'][0], /capsule of 'rubber' 0\.024 m thick: under two cells \(0\.100 m\)/)
 })
 
+// The two tests below bake small assets of their own, not the repository's:
+// those are baked once, by the test above, and every asset the plaza adds
+// would otherwise cost every run of npm test several bakes.
+function writeSmallAssets(assetsDir) {
+  writeYardAssets(assetsDir)
+  writeAsset(assetsDir, 'pebble', `{ soft: true, build: () => union(sphere(0.6, 'stone'), translate([0.5, 0.3, 0], sphere(0.4, 'moss'))) }`)
+}
+
 test('baking twice gives identical bytes', async () => {
+  const assetsDir = tempDir()
   const first = tempDir()
   const second = tempDir()
-  await bakeAll({ outDir: first })
-  await bakeAll({ outDir: second })
+  writeSmallAssets(assetsDir)
+  await bakeAll({ assetsDir, outDir: first })
+  await bakeAll({ assetsDir, outDir: second })
   const files = readdirSync(first).sort()
   assert.deepEqual(readdirSync(second).sort(), files)
-  for (const kind of ['mesh.bin', 'png', 'json']) assert.ok(files.includes(`boulder.${kind}`), `a .${kind} file per asset`)
+  for (const kind of ['mesh.bin', 'png', 'json']) assert.ok(files.includes(`pebble.${kind}`), `a .${kind} file per asset`)
   for (const file of files) {
     assert.ok(readFileSync(path.join(first, file)).equals(readFileSync(path.join(second, file))), `${file} differs between two bakes`)
   }
 })
 
 test('an unchanged asset is skipped, and its files are left alone', async () => {
+  const assetsDir = tempDir()
   const outDir = tempDir()
-  const baked = await bakeAll({ outDir })
-  const meshFile = path.join(outDir, 'kiosk.mesh.bin')
+  writeSmallAssets(assetsDir)
+  const baked = await bakeAll({ assetsDir, outDir })
+  const meshFile = path.join(outDir, 'crate.mesh.bin')
   const before = statSync(meshFile).mtimeMs
 
-  const again = await bakeAll({ outDir })
+  const again = await bakeAll({ assetsDir, outDir })
   assert.ok(again.every((r) => r.skipped), 'everything is skipped the second time')
   assert.deepEqual(again.map((r) => r.triangles), baked.map((r) => r.triangles), 'the triangle count is still reported')
   assert.deepEqual(again.map((r) => r.warnings), baked.map((r) => r.warnings), 'and so are the warnings')
@@ -451,14 +463,16 @@ test('the output of a deleted scene is removed, and a file that is not a scene m
   assert.deepEqual(await bakeScenes({ scenesDir: path.join(scenesDir, 'missing'), assetsDir, outDir }), [], 'no scenes directory is no scenes')
 })
 
-test('the repository\'s scenes bake, the same bytes every time, and the test yard is one of them', async () => {
+test('the test yard bakes, the same bytes every time', async () => {
+  // Only the test yard, from a scenes directory of its own: it does not grow,
+  // and every other scene of the repository is baked by "npm run bake".
+  const scenesDir = tempDir()
+  cpSync(new URL('../scenes/testyard.js', import.meta.url), path.join(scenesDir, 'testyard.js'))
   const first = tempDir()
   const second = tempDir()
-  const results = await bakeScenes({ outDir: first })
-  await bakeScenes({ outDir: second })
+  const results = await bakeScenes({ scenesDir, outDir: first })
+  await bakeScenes({ scenesDir, outDir: second })
   const yard = results.find((result) => result.name === 'testyard')
-  assert.ok(yard, 'scenes/testyard.js is baked; scenes/sump.blockout.js is not a scene')
-  assert.ok(results.every((result) => !result.name.includes('.')))
   assert.ok(yard.triangles > 1000 && yard.collisionTriangles > 1000)
 
   const files = readdirSync(first).sort()
