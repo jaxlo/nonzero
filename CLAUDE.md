@@ -111,6 +111,41 @@ Facts about headless Firefox 161 on the development machine: WebGL2 runs on the 
 
 Checked this way on 2026-12-05 (replacing manual checks 1, 2 and part of 3 and 5 in handoff.md section 7): the scene renders, two clients connect and each draws the other at the other's exact position, corrections stay 0 while walking and turning, R and falling off the floor both return the player to its spawn without a correction, a window blur stops a held key, and Ctrl+R is left to the browser. Still unchecked: pointer lock and mouse look, Esc while moving, behaviour under network throttling, and the container image.
 
+## Looking at a mesh
+
+Generated geometry is checked without a browser (design.md A6). Three pure-Node modules under `src/bake/` take a mesh `{ positions: Float32Array, materials: Uint8Array }` (9 floats per triangle, not indexed, metres, +Y up, counter-clockwise from outside; one palette index per triangle):
+
+- `preview.js`: `renderViews(mesh, { paletteRGB, width, height })` returns a PNG contact sheet (1024x768 by default; `paletteRGB` is 768 bytes).
+- `report.js`: `analyseMesh(mesh)` returns the numbers.
+- `png.js`: `encodePNG(width, height, rgba)`, the encoder the sheet is written with.
+
+```bash
+OUT=$(mktemp -d)
+node --input-type=module -e "
+import fs from 'node:fs'
+import { renderViews } from './src/bake/preview.js'
+import { analyseMesh } from './src/bake/report.js'
+import { boxMesh } from './test/helpers/box-mesh.js'
+const mesh = boxMesh([-1, 0, -1], [1, 2, 1])        // stands in for any mesh
+const paletteRGB = new Uint8Array(768).fill(200)    // 256 RGB triples
+fs.writeFileSync('$OUT/cube.png', renderViews(mesh, { paletteRGB }))
+console.log(analyseMesh(mesh))
+"
+echo "$OUT"
+```
+
+Open the PNG with the Read tool. How to read the sheet:
+
+- Four orthographic views at one shared scale: FRONT (camera on +Z, +X to the right), SIDE (camera on +X, +Z to the left), TOP (+X right, +Z down the page), 3/4 (from the front-right, above).
+- The orange capsule is the player, 2 m tall and 1 m wide, standing on the ground beside the front-left corner of the mesh. Grid squares on the ground (a single line in FRONT and SIDE) are 1 m, or 10 m when the scene is wider than 40 m. The axes at the origin are one grid square long: X red, Y green, Z blue.
+- The light is fixed in the world: top faces are brightest, then +Z, +X, -X, -Z, and bottom faces darkest.
+- **Magenta** is a face seen from behind: inside-out winding, or a hole you are looking into.
+- A dark line marks a step in depth, so a part in front of another of the same colour stays visible.
+
+What the report flags: `components > 1` (a floating part), `closed: false` with `openEdges` (holes), `signedVolume < 0` (inside-out), `touchesGround: false` (lowest point more than 5 cm from y = 0), `degenerateTriangles`, and `bounds` for size and centring.
+
+Tests: `png`, `report` and `preview` (the last reads the sheet's pixels back; hand-built boxes come from `test/helpers/box-mesh.js`).
+
 ## Architecture
 
 ### Layers under `src/`
