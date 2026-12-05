@@ -1,0 +1,152 @@
+// The bake script: it turns the asset modules into mesh files, the same
+// bytes every time, and skips what has not changed. Everything is written to
+// temporary directories; the repository's own public/baked/ is not touched.
+//
+// Importing the script must not start a bake (it only runs when executed
+// directly), or `npm test` would write into the working tree.
+import { after, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { bakeAll } from '../scripts/bake.mjs'
+import { decodeMesh } from '../src/shared/mesh-format.js'
+import { signedVolume } from './helpers/mesh-topology.js'
+
+const temporary = []
+const tempDir = () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'nonzero-bake-test-'))
+  temporary.push(dir)
+  return dir
+}
+after(() => {
+  for (const dir of temporary) rmSync(dir, { recursive: true, force: true })
+})
+
+// Write an asset module into a temporary assets directory. It imports the
+// SDF library by absolute URL because it does not live in the repository.
+const sdfUrl = new URL('../src/bake/sdf.js', import.meta.url).href
+function writeAsset(dir, name, body) {
+  const file = path.join(dir, `${name}.js`)
+  writeFileSync(file, `import { box, sphere, translate, union } from '${sdfUrl}'\nexport default ${body}\n`)
+  // Give every version of the file its own modification time, as an editor
+  // saving it a moment later would; the bake uses it to know when to reload.
+  writeAsset.clock += 1000
+  utimesSync(file, new Date(writeAsset.clock), new Date(writeAsset.clock))
+  return file
+}
+writeAsset.clock = Date.now()
+
+test('the demo assets bake into decodable, outward-facing meshes, with the thin-feature warning where it belongs', async () => {
+  const outDir = tempDir()
+  const seen = []
+  const results = await bakeAll({ outDir, onResult: (result) => seen.push(result.name) })
+  const names = readdirSync(new URL('../assets', import.meta.url)).map((file) => path.basename(file, '.js')).sort()
+  assert.deepEqual(results.map((r) => r.name), names, 'one result per file in assets/, in name order')
+  assert.deepEqual(seen, names, 'onResult reports each as it finishes')
+  for (const demo of ['boulder', 'kiosk', 'lamp-post']) assert.ok(names.includes(demo), `${demo} is one of the assets`)
+
+  for (const { name, skipped, triangles, seconds, warnings } of results) {
+    assert.equal(skipped, false)
+    assert.ok(seconds > 0)
+    const mesh = decodeMesh(readFileSync(path.join(outDir, `${name}.mesh.bin`)))
+    assert.equal(mesh.materials.length, triangles)
+    assert.ok(triangles > 0, `${name} has triangles`)
+    assert.ok(signedVolume(mesh) > 0, `${name} faces outward`)
+
+    const info = JSON.parse(readFileSync(path.join(outDir, `${name}.json`), 'utf8'))
+    assert.equal(info.name, name)
+    assert.equal(info.triangles, triangles)
+    assert.match(info.hash, /^[0-9a-f]{64}$/)
+    assert.deepEqual(info.warnings, warnings)
+    for (let i = 0; i < mesh.positions.length; i++) {
+      const axis = i % 3
+      assert.ok(mesh.positions[i] >= info.bounds.min[axis] && mesh.positions[i] <= info.bounds.max[axis], `${name} stays inside its bounds`)
+    }
+  }
+
+  const warnings = Object.fromEntries(results.map((r) => [r.name, r.warnings]))
+  assert.deepEqual(warnings.boulder, [])
+  assert.deepEqual(warnings.kiosk, [])
+  assert.equal(warnings['lamp-post'].length, 1)
+  assert.match(warnings['lamp-post'][0], /capsule of 'rubber' 0\.024 m thick: under two cells \(0\.100 m\)/)
+})
+
+test('baking twice gives identical bytes', async () => {
+  const first = tempDir()
+  const second = tempDir()
+  await bakeAll({ outDir: first })
+  await bakeAll({ outDir: second })
+  const files = readdirSync(first).sort()
+  assert.deepEqual(readdirSync(second).sort(), files)
+  assert.ok(files.includes('boulder.mesh.bin') && files.includes('boulder.json'), 'a mesh and an info file per asset')
+  for (const file of files) {
+    assert.ok(readFileSync(path.join(first, file)).equals(readFileSync(path.join(second, file))), `${file} differs between two bakes`)
+  }
+})
+
+test('an unchanged asset is skipped, and its files are left alone', async () => {
+  const outDir = tempDir()
+  const baked = await bakeAll({ outDir })
+  const meshFile = path.join(outDir, 'kiosk.mesh.bin')
+  const before = statSync(meshFile).mtimeMs
+
+  const again = await bakeAll({ outDir })
+  assert.ok(again.every((r) => r.skipped), 'everything is skipped the second time')
+  assert.deepEqual(again.map((r) => r.triangles), baked.map((r) => r.triangles), 'the triangle count is still reported')
+  assert.deepEqual(again.map((r) => r.warnings), baked.map((r) => r.warnings), 'and so are the warnings')
+  assert.equal(statSync(meshFile).mtimeMs, before, 'the mesh file was not rewritten')
+})
+
+test('a changed asset is re-baked and its neighbours are not', async () => {
+  const assetsDir = tempDir()
+  const outDir = tempDir()
+  writeAsset(assetsDir, 'ball', `{ build: () => sphere(1, 'stone') }`)
+  writeAsset(assetsDir, 'crate', `{ build: () => box([1, 1, 1], 'wood') }`)
+  const skipped = async () => Object.fromEntries((await bakeAll({ assetsDir, outDir })).map((r) => [r.name, r.skipped]))
+
+  assert.deepEqual(await skipped(), { ball: false, crate: false })
+  assert.deepEqual(await skipped(), { ball: true, crate: true })
+
+  writeAsset(assetsDir, 'ball', `{ build: () => sphere(1.5, 'stone') }`)
+  assert.deepEqual(await skipped(), { ball: false, crate: true }, 'the shape changed')
+
+  writeAsset(assetsDir, 'ball', `{ build: () => sphere(1.5, 'moss') }`)
+  assert.deepEqual(await skipped(), { ball: false, crate: true }, 'a material changed')
+
+  writeAsset(assetsDir, 'ball', `{ cellSize: 0.5, build: () => sphere(1.5, 'moss') }`)
+  assert.deepEqual(await skipped(), { ball: false, crate: true }, 'the cell size changed')
+
+  writeAsset(assetsDir, 'ball', `{ cellSize: 0.5, build: () => translate([0, 0, 0], sphere(1.5, 'moss')) } // same shape, new tree`)
+  assert.deepEqual(await skipped(), { ball: false, crate: true }, 'the tree changed, even though the shape did not')
+
+  writeAsset(assetsDir, 'ball', `{ cellSize: 0.5, build: () => translate([0, 0, 0], sphere(1.5, 'moss')) } // only this comment changed`)
+  assert.deepEqual(await skipped(), { ball: true, crate: true }, 'an edit that leaves the tree alone is not a change')
+
+  rmSync(path.join(outDir, 'crate.mesh.bin'))
+  assert.deepEqual(await skipped(), { ball: true, crate: false }, 'a missing mesh file is baked again')
+})
+
+test('build() receives an empty params object and a seeded generator', async () => {
+  const assetsDir = tempDir()
+  const outDir = tempDir()
+  // The radius comes from the generator, so the triangle count shows whether the seed is stable.
+  writeAsset(assetsDir, 'pebble', `{ build: ({ size = 2 } = {}, rng) => sphere(size * rng.range(0.5, 1), 'stone') }`)
+  const [first] = await bakeAll({ assetsDir, outDir })
+  const [second] = await bakeAll({ assetsDir, outDir: tempDir() })
+  assert.equal(first.triangles, second.triangles)
+  assert.ok(first.triangles > 100)
+})
+
+test('a broken asset stops the bake with an error that names the file', async () => {
+  const outDir = tempDir()
+  const bad = async (body) => {
+    const assetsDir = tempDir()
+    writeAsset(assetsDir, 'broken', body)
+    return bakeAll({ assetsDir, outDir })
+  }
+  await assert.rejects(bad(`{ build: () => sphere(1, 'unobtainium') }`), /broken\.js: unknown material "unobtainium"/)
+  await assert.rejects(bad(`{ build: () => sphere(-1) }`), /broken\.js: sdf: sphere radius must be a positive number/)
+  await assert.rejects(bad(`{ name: 'no build function' }`), /broken\.js: an asset module must "export default \{ build/)
+  assert.deepEqual(readdirSync(outDir), [], 'and nothing is written for it')
+})
