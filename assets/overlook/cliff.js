@@ -98,12 +98,20 @@ export default {
         // listed first so it wins the lower metre of the lip where they meet.)
         solids.push(slab([-L, foot - SHELF, BACK], [L, foot - 1, next], 'concrete.light'))
         solids.push(slab([-L, foot - 2, face], [L, foot, next], SHELF_TOPS[i]))
-        // Shrubs on the shelf: seeded clumps, more toward the outer lip.
+        // Shrubs on the shelf: seeded clumps. One box reads as a crate from
+        // above, so a clump is a wide, low mound with a smaller, taller crown
+        // set off its centre in a second shade: two boxes that overlap make
+        // a lumpy outline, which is what reads as a bush at 20 m and more.
         for (let x = -L + 1; x < L - 2; x += rng.range(2, 5)) {
-          const w = rng.range(1, 3)
-          const h = rng.range(0.75, 2.5)
-          const z = rng.range(face + 1, next - 1)
-          thin.push(block([x, foot - 0.25, z - w / 2], [x + w, foot + h, z + w / 2], rng.pick(SHRUBS[i])))
+          const w = rng.range(1.5, 4)
+          const d = rng.range(1.5, 3)
+          const h = rng.range(0.5, 1.25)
+          const z = rng.range(face + 1 + d / 2, next - 1 - d / 2)
+          thin.push(block([x, foot - 0.25, z - d / 2], [x + w, foot + h, z + d / 2], rng.pick(SHRUBS[i])))
+          const cw = w * rng.range(0.4, 0.6)
+          const cx = x + rng.range(0, w - cw)
+          const cz = z + rng.range(-d / 4, d / 4)
+          thin.push(block([cx, foot + h - 0.25, cz - cw / 2], [cx + cw, foot + h + rng.range(0.5, 1.5), cz + cw / 2], rng.pick(SHRUBS[i])))
         }
         // Vines down the wall below from the lip, toward +Z.
         for (let x = -L + 1; x < L - 1; x += rng.range(1.5, 4.5)) {
