@@ -416,6 +416,56 @@ test('in the run the feet take turns: while one touches down the other is well o
   assert.ok(height(leftDown, 'footR') > 0.2, `right foot is at ${height(leftDown, 'footR')} m meanwhile`)
 })
 
+test('the run goes forward: the foot on the ground moves back at about the movement speed', () => {
+  const clip = clipNamed('run')
+  const foot = RIG.index.get('footL')
+  const toe = (frame) => posed(clip.firstFrame + ((frame + clip.frameCount) % clip.frameCount), foot, SOLES[1].point)
+  const frames = Array.from({ length: clip.frameCount }, (_, frame) => frame)
+  const down = frames.reduce((best, frame) => (toe(frame)[1] < toe(best)[1] ? frame : best))
+  // Speed along +Z relative to the body, from the rows either side.
+  const secondsPerRow = clip.duration / clip.frameCount
+  const speed = (toe(down + 1)[2] - toe(down - 1)[2]) / (2 * secondsPerRow)
+  // The ground passes under the body at -MOVEMENT_SPEED. A planted foot that
+  // moves with it does not slide; a clip played backwards, or a stride that
+  // does not match the speed, is far outside a quarter either way.
+  assert.ok(
+    speed < -0.75 * MOVEMENT_SPEED && speed > -1.25 * MOVEMENT_SPEED,
+    `the left toe moves at ${speed} m/s while it is down; the ground moves at ${-MOVEMENT_SPEED} m/s`
+  )
+})
+
+test('in the run each arm swings against the leg of its own side', () => {
+  const clip = clipNamed('run')
+  const z = (frame, name) => {
+    const i = RIG.index.get(name)
+    return posed(clip.firstFrame + frame, i, RIG.bindPositions[i])[2]
+  }
+  const frames = Array.from({ length: clip.frameCount }, (_, frame) => frame)
+  // When the left knee is furthest forward, the left elbow is the one behind.
+  const kneeUp = frames.reduce((best, frame) => (z(frame, 'shinL') > z(best, 'shinL') ? frame : best))
+  assert.ok(z(kneeUp, 'shinL') > z(kneeUp, 'shinR') + 0.3, 'the left knee leads the right one')
+  assert.ok(z(kneeUp, 'forearmL') < z(kneeUp, 'forearmR') - 0.1, 'the left elbow trails the right one')
+})
+
+test('knees only bend backward and elbows only bend forward, in every frame of every clip', () => {
+  // The joint's rotation relative to its parent bone, from the stored world
+  // rotations: conjugate(parent) * child. Around +X a hanging limb swings
+  // backward (quat.js), so a knee has x >= 0 and an elbow x <= 0.
+  const bend = (row, bone) => {
+    const [px, py, pz, pw] = readBone(AVATAR, row, RIG.parents[bone]).q
+    const local = quatMultiply([-px, -py, -pz, pw], readBone(AVATAR, row, bone).q)
+    return local[3] < 0 ? -local[0] : local[0]
+  }
+  for (let row = 0; row < AVATAR.frames; row++) {
+    for (const knee of ['shinL', 'shinR']) {
+      assert.ok(bend(row, RIG.index.get(knee)) >= -1e-6, `row ${row}: ${knee} bends forward`)
+    }
+    for (const elbow of ['forearmL', 'forearmR']) {
+      assert.ok(bend(row, RIG.index.get(elbow)) <= 1e-6, `row ${row}: ${elbow} bends backward`)
+    }
+  }
+})
+
 test('in the run, left and right are mirror images half a cycle apart', () => {
   const clip = clipNamed('run')
   assert.equal(clip.frameCount % 2, 0, 'an even frame count, so half a cycle is a whole number of rows')
