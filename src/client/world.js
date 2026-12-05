@@ -37,14 +37,16 @@
 //   worldNoiseStrength  0..2                     how strongly, in light bands
 //   grain               off | bayer | white | pulse   the screen-space dither (D2)
 //   fog                 on/off
+//   halos               on/off                   the glow around emissive faces (client/halos.js, D17)
 //   timeOfDay           server | fixed           follow the server, or hold
 //   dayFraction         0..1                     the held time: 0 dawn, 0.25
 //                                                noon, 0.5 dusk, 0.75 midnight
 
 import * as THREE from 'three'
 import { decodeColormap } from '../shared/colormap-format.js'
-import { colormapKeyframes, dayFraction, directionalLight } from '../shared/daytime.js'
+import { KEYFRAME_NAMES, colormapKeyframes, dayFraction, directionalLight } from '../shared/daytime.js'
 import { decodeMesh } from '../shared/mesh-format.js'
+import { createHalos, findHaloSources, haloStrength } from './halos.js'
 import { buildWorldAttributes } from './world-geometry.js'
 import { createWorldMaterials, setDefine, skyFill } from './world-material.js'
 
@@ -125,13 +127,16 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
   // The materials lit like the world, whose modes follow the world's.
   const lit = [materials.world, avatars.litMaterial].filter(Boolean)
   let skyColours = null // from the colormap file: nine bytes per keyframe
-  let drawn = null      // what is on screen, for debugState: { level, triangles }
+  let drawn = null      // what is on screen, for debugState: { level, triangles, halos }
+  let halos = null      // the level's halos (client/halos.js), once loaded
+  // Everything whose LIGHTING, GRAIN and FOG follow the world's modes.
+  const followers = () => (halos ? [...lit, halos.material] : lit)
   let fraction = 0.25   // the day fraction on screen; noon until the server's time is known
 
   // --- Features --------------------------------------------------------------
 
   features.choice('lighting', ['colormap', 'multiply'], 'colormap', (mode) => {
-    for (const material of lit) setDefine(material, 'LIGHTING', mode === 'multiply' ? 1 : 0)
+    for (const material of followers()) setDefine(material, 'LIGHTING', mode === 'multiply' ? 1 : 0)
   })
 
   // Both are #defines (world-material.js): off means the code is not there.
@@ -141,13 +146,17 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
   let grain = 'bayer'
   features.choice('grain', Object.keys(GRAIN_DEFINE), grain, (mode) => {
     grain = mode
-    for (const material of [...lit, materials.sky]) setDefine(material, 'GRAIN', GRAIN_DEFINE[mode])
+    for (const material of [...followers(), materials.sky]) setDefine(material, 'GRAIN', GRAIN_DEFINE[mode])
     uniforms.grainShift.value.set(0, 0)
   })
 
   features.boolean('fog', true, (on) => {
-    for (const material of lit) setDefine(material, 'FOG', on ? 1 : 0)
+    for (const material of followers()) setDefine(material, 'FOG', on ? 1 : 0)
   })
+
+  // Off: the halos' mesh is not drawn at all, so the difference is their cost.
+  let halosOn = true
+  features.boolean('halos', halosOn, (on) => { halosOn = on })
 
   let followServer = true
   let fixedFraction = fraction
@@ -186,8 +195,13 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
     }
 
     // The wireframe view replaces every material, and would draw the sky's
-    // triangle as three lines somewhere in the world.
+    // triangle as three lines somewhere in the world (and the halos' squares
+    // as wire squares).
     sky.visible = scene.overrideMaterial === null
+    if (halos) {
+      halos.visible = halosOn && sky.visible
+      halos.material.uniforms.strength.value = haloStrength(fraction)
+    }
   })
 
   // --- Loading ---------------------------------------------------------------
@@ -205,7 +219,22 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
     if (level) {
       scene.add(createWorldMesh(level, materials.world))
       floor.visible = false
-      drawn = { level: levelName, triangles: level.materials.length }
+      // A halo around every cluster of emissive faces, in the colour the
+      // colormap gives the entry at night, when neon is its own colour.
+      const night = KEYFRAME_NAMES.indexOf('night')
+      const lightOf = (entry) => {
+        const at = ((night * colormap.lightLevels + colormap.lightLevels - 1) * colormap.entries + entry) * 4
+        return colormap.data[at + 3] === 255 ? [0, 1, 2].map((channel) => colormap.data[at + channel] / 255) : null
+      }
+      const sources = findHaloSources(level, lightOf)
+      if (sources.length > 0) {
+        halos = createHalos(sources, uniforms)
+        // The modes as they are now; later changes reach it through followers().
+        setDefine(halos.material, 'GRAIN', GRAIN_DEFINE[grain])
+        setDefine(halos.material, 'FOG', features.get('fog') ? 1 : 0)
+        scene.add(halos)
+      }
+      drawn = { level: levelName, triangles: level.materials.length, halos: sources.length }
     } else {
       drawn = { level: null, triangles: 0 }
       for (const [name, x, z] of DEMO_ASSETS) {

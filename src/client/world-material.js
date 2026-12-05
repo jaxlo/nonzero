@@ -198,8 +198,9 @@ const GROUND_DEPTH = 0.4
 // conversion from int, so a constant edited to "1" must still arrive as "1.0".
 const glsl = (number) => number.toFixed(4)
 
-// Shared by the world and the sky: the dither threshold of this pixel.
-const GRAIN_GLSL = /* glsl */ `
+// Shared by the world, the sky and the halos (client/halos.js): the dither
+// threshold of this pixel.
+export const GRAIN_GLSL = /* glsl */ `
 uniform vec2 grainShift; // ordered: offset of the matrix in pixels; white: x is the frame number
 
 // A hash of three integers to a float in [0, 1): multiply-and-xor rounds

@@ -44,6 +44,7 @@ Features so far:
 | `worldNoiseStrength` | `0` to `2`, default `0.8` | how far the noise moves a pixel between two light bands. |
 | `grain` | `off`, `bayer` (default), `white`, `pulse` | the screen-space dither threshold (D2): none (hard bands), a static 4 x 4 Bayer matrix, white noise that changes every frame, the Bayer matrix shifted four times a second. World and sky share it. |
 | `fog` | `1` (default), `0` | distance fog toward the keyframe's fog colour. A compile-time `#define` (`FOG`), like `worldNoise`. |
+| `halos` | `1` (default), `0` | the additive glow around emissive faces (`client/halos.js`, design.md D17): one instanced square per cluster of lit faces of the level, found at load, faint by day and full at night. Off, its mesh is not drawn. `debugState().world.halos` is how many there are. |
 | `timeOfDay` | `server` (default), `fixed` | follow the server's clock, or hold `dayFraction`. |
 | `dayFraction` | `0` to `1`, default `0.25` | the held time of day: 0 dawn, 0.25 noon, 0.5 dusk, 0.75 midnight. Ignored while `timeOfDay` is `server`. |
 
