@@ -59,6 +59,13 @@ test('the demo assets bake into decodable, outward-facing meshes, with the thin-
     assert.equal(info.triangles, triangles)
     assert.match(info.hash, /^[0-9a-f]{64}$/)
     assert.deepEqual(info.warnings, warnings)
+
+    // The feedback loop (design.md A6): a picture and a report of every asset.
+    const png = readFileSync(path.join(outDir, `${name}.png`))
+    assert.ok(png.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), `${name}.png is a PNG`)
+    assert.equal(info.report.triangles, triangles)
+    assert.equal(info.report.closed, true, `${name} is a closed surface`)
+    assert.ok(info.report.signedVolume > 0, `${name} is reported as facing outward`)
     for (let i = 0; i < mesh.positions.length; i++) {
       const axis = i % 3
       assert.ok(mesh.positions[i] >= info.bounds.min[axis] && mesh.positions[i] <= info.bounds.max[axis], `${name} stays inside its bounds`)
@@ -79,7 +86,7 @@ test('baking twice gives identical bytes', async () => {
   await bakeAll({ outDir: second })
   const files = readdirSync(first).sort()
   assert.deepEqual(readdirSync(second).sort(), files)
-  assert.ok(files.includes('boulder.mesh.bin') && files.includes('boulder.json'), 'a mesh and an info file per asset')
+  for (const kind of ['mesh.bin', 'png', 'json']) assert.ok(files.includes(`boulder.${kind}`), `a .${kind} file per asset`)
   for (const file of files) {
     assert.ok(readFileSync(path.join(first, file)).equals(readFileSync(path.join(second, file))), `${file} differs between two bakes`)
   }
@@ -125,6 +132,9 @@ test('a changed asset is re-baked and its neighbours are not', async () => {
 
   rmSync(path.join(outDir, 'crate.mesh.bin'))
   assert.deepEqual(await skipped(), { ball: true, crate: false }, 'a missing mesh file is baked again')
+
+  rmSync(path.join(outDir, 'ball.png'))
+  assert.deepEqual(await skipped(), { ball: false, crate: true }, 'and so is a missing preview')
 })
 
 test('build() receives an empty params object and a seeded generator', async () => {

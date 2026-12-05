@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Bake every asset under assets/ into a binary mesh under public/baked/.
+// Bake every asset under assets/ into a binary mesh under public/baked/,
+// with a picture and a report of each so the result can be judged.
 //
 //   npm run bake               bake what changed, then exit
 //   npm run bake -- --watch    the same, then re-bake whenever an asset file is saved
@@ -10,6 +11,19 @@
 // asset code is the source of truth and the binaries can always be rebuilt.
 // Vite serves and copies public/ as it is, so a baked file is reachable at
 // /baked/<name>.mesh.bin in development and in the production build.
+//
+// What is written per asset
+// -------------------------
+//   <name>.mesh.bin   the triangles (src/shared/mesh-format.js)
+//   <name>.png        four views of the mesh with a 2 m figure for scale
+//                     (src/bake/preview.js explains how to read the sheet)
+//   <name>.json       the cache hash, the cell size, the tree's bounds, the
+//                     thin-feature warnings, and `report`: what
+//                     src/bake/report.js measured on the finished mesh
+//
+// The picture and the report are the feedback loop of design.md A6: asset
+// code is written without seeing the shape, so the bake shows it. A file
+// having been written proves nothing; open the PNG and read the report.
 //
 // What an asset module is
 // -----------------------
@@ -35,8 +49,7 @@
 //
 // The cache
 // ---------
-// Next to each <name>.mesh.bin the bake writes <name>.json with a hash, and
-// skips an asset whose hash has not changed. The hash covers three things:
+// The bake skips an asset whose hash in <name>.json has not changed. The hash covers three things:
 // the tree that build() returned (sdf.js hashTree), the cell size, and the
 // source text of the bake code itself (everything in src/bake/, the mesh
 // format, this script). The last part means that fixing the mesher or
@@ -61,7 +74,10 @@ import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DEFAULT_CELL_SIZE, meshTree } from '../src/bake/mesher.js'
+import { paletteRGB } from '../src/bake/palette.js'
+import { renderViews } from '../src/bake/preview.js'
 import { createRng } from '../src/bake/random.js'
+import { analyseMesh } from '../src/bake/report.js'
 import { hashTree, thinFeatures } from '../src/bake/sdf.js'
 import { encodeMesh } from '../src/shared/mesh-format.js'
 
@@ -119,9 +135,10 @@ async function bakeAsset(file, outDir, toolHash) {
   const hash = sha256(JSON.stringify([toolHash, cellSize, hashTree(tree)]))
 
   const meshFile = path.join(outDir, `${name}.mesh.bin`)
+  const previewFile = path.join(outDir, `${name}.png`)
   const infoFile = path.join(outDir, `${name}.json`)
   const previous = await readJson(infoFile)
-  if (previous?.hash === hash && (await exists(meshFile))) {
+  if (previous?.hash === hash && (await exists(meshFile)) && (await exists(previewFile))) {
     return { name, skipped: true, triangles: previous.triangles, seconds: 0, warnings: previous.warnings }
   }
 
@@ -133,10 +150,11 @@ async function bakeAsset(file, outDir, toolHash) {
   )
   const triangles = mesh.materials.length
 
-  // The mesh goes first and the hash last, so a bake that is interrupted
-  // between the two is redone instead of being trusted.
+  // The mesh and its picture go first and the hash last, so a bake that is
+  // interrupted in between is redone instead of being trusted.
   await writeFile(meshFile, encodeMesh(mesh))
-  const info = { name, hash, cellSize, triangles, bounds: tree.bounds, warnings }
+  await writeFile(previewFile, renderViews(mesh, { paletteRGB: paletteRGB() }))
+  const info = { name, hash, cellSize, triangles, bounds: tree.bounds, warnings, report: analyseMesh(mesh) }
   await writeFile(infoFile, JSON.stringify(info, null, 2) + '\n')
   return { name, skipped: false, triangles, seconds: (performance.now() - started) / 1000, warnings }
 }
