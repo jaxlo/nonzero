@@ -60,7 +60,12 @@ test('the Sump scene is the greybox plus the props, while every zone fragment is
   const replaced = Object.values(FRAGMENTS).flatMap((fragment) => fragment.replaces ?? [])
   const added = Object.values(FRAGMENTS).reduce((total, fragment) => total + (fragment.placements ?? []).length, 0)
   assert.equal(sump.placements.length, grey.placements.length - replaced.length + added)
-  assert.ok(FRAGMENTS.props.placements.length === blockout.props.length)
+  // The props fragment places every blockout prop where the blockout says,
+  // and may add dressing of its own after them.
+  for (const { kind, position, yaw } of blockout.props) {
+    const placed = FRAGMENTS.props.placements.some((p) => p.asset === `props/${kind}` && String(p.at) === String(position) && p.yaw === yaw)
+    assert.ok(placed, `the blockout's ${kind} at ${position} is not placed by the props fragment`)
+  }
 })
 
 test('every blockout zone with a volume is owned by exactly one fragment', () => {
