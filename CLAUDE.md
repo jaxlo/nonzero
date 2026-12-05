@@ -154,6 +154,34 @@ All under `test/`, run by `npm test`:
 
 Gotchas: Rapier vectors are class instances, so compare fields rather than `assert.deepEqual` against a plain object. Node cannot deliver signals on Windows, so the prod exit-code test is skipped there. Server tests pass `log: () => {}` to `createGame` to keep output quiet. `PORT=0` means "any free port" and `prod.js` logs the real one; parse the variable explicitly, never with `Number(x) || default`, which turns 0 into the default. On Windows a wildcard bind on a port can succeed while another process already holds `127.0.0.1` on it, so a "Listening" line does not prove the port is yours.
 
+## Assets and the bake
+
+World geometry is written as code and turned into triangles at build time, never in the browser (design.md D5 to D8, A1, A2). The header comments of the files below are the documentation; this is the map.
+
+```bash
+npm run bake              # bake assets/*.js into public/baked/ (gitignored); skips what has not changed
+npm run bake -- --watch   # the same, then re-bake when a file in assets/ is saved
+```
+
+- `assets/<name>.js`: one asset per file, the file name is its name. `export default { cellSize?, build(params, rng) }`; `build` returns an SDF tree and must be pure (no `Math.random`, no clock). `boulder`, `kiosk` and `lamp-post` are worked examples of organic, cut-out and thin shapes.
+- `src/bake/sdf.js`: the node constructors (primitives, operators, transforms) and the recursive evaluator, plus bounds, `hashTree` and `thinFeatures`. Units are metres, +Y up, angles in radians; parameters come first, child nodes last, and a primitive's material name last.
+- `src/bake/palette.js`: the material names. Assets name materials, never colours; an unknown name is a bake error. Add entries at the end.
+- `src/bake/random.js`: the seeded PRNG and noise that asset code uses instead of `Math.random`.
+- `src/bake/mesher.js`: surface nets, 0.25 m cells unless the asset sets `cellSize`. Output is `{ positions, materials }`: nine floats and one palette index per triangle, counter-clockwise from outside.
+- `src/shared/mesh-format.js`: `encodeMesh` / `decodeMesh` for the `.mesh.bin` files (shared, because the client will read them).
+- `scripts/bake.mjs`: the command above. Its cache key covers the asset's tree, its cell size and the source of the bake code itself, so there is no version number to bump.
+
+Nothing loads the baked files yet: the client does not draw them and `npm run build` does not run the bake.
+
+Things that are easy to get wrong:
+
+- The mesher trusts only the sign of the field, never its value (distances inside a union are wrong near seams), and its grid points sit half a cell off the round numbers plus a small nudge so that no sample lands exactly on a surface. Both are explained at the top of `mesher.js`; `test/mesher.test.js` has a test for each failure they prevent (grooves between stacked boxes, a skin over a flush cut, saw-toothed material boundaries). Run it after touching the mesher.
+- Surface nets rounds every corner by a few centimetres and cannot hold anything thinner than about two cells; the bake prints a warning for thin primitives but cannot see a thin wall left between two cuts.
+- A union tests every child's bounding box at every sample, so cost grows with the number of parts times the volume. The three demo assets bake in under 0.1 s each; a 400-part union over 60 m x 60 m took 8 s.
+- `npm test` bakes into temporary directories only, never into `public/baked/`.
+
+Tests: `sdf`, `mesher`, `mesh-format`, `palette`, `random`, and `bake` (the script, including the cache and the three demo assets).
+
 ## History
 
 The code comments used to cite a design doc, `netcode.md`, which was deleted in commit `eaa5f8a`; `git show 623d813:netcode.md` still prints it. The current implementation follows it except that the wire format is JSON (not binary) and there is no lag compensation or prediction of other players' bodies. The `dev` branch history from `docs: add CLAUDE.md describing the as-found architecture` onward records the rework commit by commit, including the measured before/after numbers in the commit messages.
