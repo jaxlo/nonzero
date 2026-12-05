@@ -244,6 +244,20 @@ test('degenerate input still returns a finite point inside the cell', () => {
   assertInside(solveCellVertex([[NaN, 0.5, 0.5]], [[1, 0, 0]], UNIT_MIN, UNIT_MAX), UNIT_MIN, UNIT_MAX)
 })
 
+test('triples may be typed arrays, and the two arguments may differ in layout', () => {
+  // A mesher that keeps one small Float32Array or Float64Array per crossing
+  // must get the same corner as one that passes plain triples, not a silent
+  // fallback to the cell centre.
+  const corner = [0.4, 0.5, 0.7]
+  const points = [[0.4, 0.1, 0.2], [0.4, 0.3, 0.9], [0.1, 0.5, 0.3], [0.2, 0.5, 0.6], [0.3, 0.2, 0.7]]
+  const normals = [[1, 0, 0], [1, 0, 0], [0, 1, 0], [0, 1, 0], [0, 0, 1]]
+  const typed = (triples, Type) => triples.map((triple) => new Type(triple))
+  assertClose(solveCellVertex(typed(points, Float64Array), typed(normals, Float64Array), UNIT_MIN, UNIT_MAX), corner, 1e-12)
+  assertClose(solveCellVertex(typed(points, Float32Array), typed(normals, Float32Array), UNIT_MIN, UNIT_MAX), corner, 1e-6)
+  assertClose(solveCellVertex(typed(points, Float64Array), normals.flat(), UNIT_MIN, UNIT_MAX), corner, 1e-12)
+  assertClose(solveCellVertex(new Float64Array(points.flat()), normals, UNIT_MIN, UNIT_MAX), corner, 1e-12)
+})
+
 test('the result depends only on the arguments, not on earlier calls', () => {
   // The solver keeps scratch matrices between calls; they must not leak.
   const points = [[0.3, 0.1, 0.2], [0.3, 0.9, 0.5], [0.2, 0.6, 0.1], [0.5, 0.5, 0.7]]

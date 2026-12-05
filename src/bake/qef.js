@@ -43,7 +43,7 @@
 // case is the surface-nets answer. The function is pure and deterministic
 // (fixed rotation order, no randomness), so a bake is reproducible. It runs
 // once per surface cell, so the two 3x3 work matrices are module-level
-// scratch and the only allocation is the returned array.
+// scratch and, for flat input, the only allocation is the returned array.
 
 /**
  * Eigenvalues of A smaller than this fraction of the largest count as zero.
@@ -107,18 +107,29 @@ function intoCell(value, low, high) {
 }
 
 /**
+ * A list of triples as one flat list of numbers; a list that is flat already
+ * is returned as it is. A triple may be a plain or a typed array, which is why
+ * this is not Array.prototype.flat: that leaves typed arrays unopened.
+ */
+function flatten(list) {
+  const isTriple = Array.isArray(list[0]) || ArrayBuffer.isView(list[0])
+  return isTriple ? list.flatMap((triple) => [triple[0], triple[1], triple[2]]) : list
+}
+
+/**
  * Where to put the vertex of one grid cell.
  *
  * @param points  the edge crossings: a flat array or typed array
  *                [x0, y0, z0, x1, ...], or an array of [x, y, z] triples
- * @param normals the unit surface normal at each crossing, same layout
+ *                (each a plain or a typed array)
+ * @param normals the unit surface normal at each crossing, in either layout
  * @param cellMin [x, y, z] of the cell's minimum corner
  * @param cellMax [x, y, z] of the cell's maximum corner
  * @returns [x, y, z], always finite and inside the cell
  */
 export function solveCellVertex(points, normals, cellMin, cellMax) {
-  if (Array.isArray(points[0])) points = points.flat()
-  if (Array.isArray(normals[0])) normals = normals.flat()
+  points = flatten(points)
+  normals = flatten(normals)
   const count = points.length / 3
 
   // Mass point. With no crossings this is 0 / 0 = NaN, which the fallback
