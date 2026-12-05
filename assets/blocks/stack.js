@@ -205,8 +205,11 @@ function extraLights(columns, rng) {
 
 // Floor 2 (7 m) is the row a player on the catwalk looks at from a metre
 // away, and the row under the balconies seen from the court: small sloping
-// awnings over a seeded half of its windows. Their low edge is at 9.25 m, so
-// they stay above the catwalk's headroom (its deck is at 6 m).
+// awnings over a seeded half of its windows. Their low edge is at 9.45 m, so
+// they stay above the catwalk's headroom (its deck is at 6 m), and they stand
+// only 0.4 m off the wall: the follow camera of a player on the catwalk rides
+// at about 10 m, 1.25 m or less from this face, and deeper awnings filled
+// its picture (camera collision ignores thin geometry).
 function floorTwoAwnings(columns, rng) {
   const top = 2 * STOREY + 2.7 // just above the window's head at 9.5 m
   const colours = ['awning.red', 'awning.teal', 'awning.yellow', 'tarp.blue', 'awning.green', 'canvas', 'rust']
@@ -214,7 +217,7 @@ function floorTwoAwnings(columns, rng) {
   for (const x of columns) {
     if (rng.next() < 0.5) continue
     const w = 0.9
-    parts.push(panel([[x - w, top, 0], [x + w, top, 0], [x + w, top - 0.45, 0.8], [x - w, top - 0.45, 0.8]], { material: rng.pick(colours), thickness: 0.04 }))
+    parts.push(panel([[x - w, top, 0], [x + w, top, 0], [x + w, top - 0.25, 0.4], [x - w, top - 0.25, 0.4]], { material: rng.pick(colours), thickness: 0.04 }))
   }
   return parts
 }
