@@ -26,6 +26,7 @@ import { createHud } from './hud.js'
 import { createFeatures } from './features.js'
 import { createProfiler } from './profiler.js'
 import { createResolutionController, SCALE_STEPS } from './resolution.js'
+import { createFakePlayers } from './fake-players.js'
 import { parseDebugParams, createScriptedInput } from './debug.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
 import { buildPingMessage } from '../shared/protocol.js'
@@ -128,6 +129,11 @@ function applyResolution(frameMs) {
 }
 
 features.boolean('wireframe', false, (on) => setWireframeOnly(scene, on))
+
+// A crowd that exists only in this browser, to measure what drawing one costs
+// (design.md D13). Nothing is sent to the server.
+const fakePlayers = createFakePlayers({ remotePlayers, clock })
+features.range('fakePlayers', { min: 0, max: 1000, step: 10 }, 0, fakePlayers.setCount)
 
 // Register features above this line (or in the modules created above), so
 // that the check for misspelt names in `?set=` sees all of them.
