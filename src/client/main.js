@@ -17,6 +17,7 @@
 // them, one per line, under "Features" below.
 
 import { initClientPhysics } from './physics.js'
+import { fetchLevel } from './load-level.js'
 import { createRenderer, createFloor, registerWireframe } from './renderer.js'
 import { createInput } from './input.js'
 import { startClientLoop } from './loop.js'
@@ -36,6 +37,7 @@ import { setCharacterState, FLAT_FLOOR } from '../shared/physics.js'
 import { levelMismatch } from '../shared/level.js'
 import { isGrounded } from '../shared/movement.js'
 import { buildPingMessage } from '../shared/protocol.js'
+import { LEVEL_NAME } from '../shared/constants.js'
 import player from './player.js'
 
 // --- Bootstrap ---------------------------------------------------------------
@@ -50,10 +52,12 @@ const hudElement = document.getElementById('hud')
 const hud = createHud(hudElement)
 const features = createFeatures(location.search)
 
-// The static geometry this page predicts on. The server names its own in the
-// welcome message, and the two must be the same level.
-const level = FLAT_FLOOR
-let levelProblem = null // a sentence for the HUD while something is wrong with the level
+// The static geometry this page predicts on: the baked level, or the flat
+// floor if it could not be fetched. The server names its own in the welcome
+// message, and the two must be the same level.
+const level = await fetchLevel()
+const missingLevel = level === FLAT_FLOOR ? `NO BAKED LEVEL "${LEVEL_NAME}": flat floor` : null
+let levelProblem = missingLevel // a sentence for the HUD while something is wrong with the level
 const { world, character } = await initClientPhysics(level)
 const playerBody = character.body // the loop only reads its position
 assertValidBasis(getBasis(0), 'init yaw=0') // dev-only sanity check of the orientation convention
@@ -76,8 +80,9 @@ network.onWelcome((msg) => {
 
   // Prediction is only exact on the server's own geometry. On any other the
   // player would be corrected again and again, so say what is wrong instead.
-  levelProblem = levelMismatch(msg.level, level)
-  if (levelProblem) {
+  const mismatch = levelMismatch(msg.level, level)
+  levelProblem = mismatch ?? missingLevel
+  if (mismatch) {
     console.error(`[client] ${levelProblem}. Movement will be corrected constantly. Reload the page; if that does not help, the server and the page were not built from the same baked files.`)
   }
 

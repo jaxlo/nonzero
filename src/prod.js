@@ -4,7 +4,9 @@
 // to find the WebSocket (it is always <same host>/ws) and a reverse proxy
 // such as Caddy or nginx can terminate TLS in front of a single upstream.
 // The game logic itself is shared with the development server; see
-// src/server/game.js, loop.js and network.js. This file adds only:
+// src/server/game.js, loop.js, network.js and load-level.js. The level is read
+// from baked/scenes/ inside the directory of built files, so the server
+// simulates on the very files it serves to the browser. This file adds only:
 //
 //   - a small static file server for the Vite build output (dist/),
 //   - routing of WebSocket upgrade requests on WS_PATH to the game,
@@ -25,6 +27,7 @@ import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 
 import { createGame } from './server/game.js'
+import { loadLevelFromDisk } from './server/load-level.js'
 import { attachGameNetwork } from './server/network.js'
 import { startGameLoop } from './server/loop.js'
 import {
@@ -130,7 +133,8 @@ async function serveStatic(req, res) {
 // Game + HTTP + WebSocket on one port
 // ---------------------------------------------------------------------------
 
-const game = await createGame()
+const level = await loadLevelFromDisk(path.join(DIST_DIR, 'baked', 'scenes'))
+const game = await createGame({ level })
 const httpServer = createServer(serveStatic)
 
 // `noServer` because the HTTP server is ours: we decide which upgrade requests

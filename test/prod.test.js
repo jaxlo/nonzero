@@ -1,5 +1,6 @@
 // Tests the PRODUCTION entry point (src/prod.js) as a real child process:
-// static file serving, the WebSocket route, and shutdown behaviour.
+// static file serving, the WebSocket route, the baked level, and shutdown
+// behaviour.
 //
 // It runs with PORT=0 (any free port) and a temporary dist directory, so no
 // Vite build and no fixed port are needed. (PORT=0 only works because prod.js
@@ -8,23 +9,30 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { request } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { WS_PATH } from '../src/shared/constants.js'
+import { WS_PATH, LEVEL_NAME } from '../src/shared/constants.js'
 import { connectTestClient } from './helpers/ws-client.js'
+import { FLAT_FLOOR } from '../src/shared/physics.js'
+import { writeLevelFiles } from './helpers/level-files.js'
+import { STANDING } from './helpers/level.js'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-let child, port, distDir, exited
+let child, port, distDir, exited, level
 
 before(async () => {
   distDir = await mkdtemp(path.join(os.tmpdir(), 'nonzero-dist-'))
   await mkdir(path.join(distDir, 'assets'))
   await writeFile(path.join(distDir, 'index.html'), '<!DOCTYPE html><title>nonzero test</title>')
   await writeFile(path.join(distDir, 'assets', 'app-abc123.js'), 'console.log("built")')
+  // A baked level, where the build puts it: the flat floor as a mesh, with one spawn point.
+  level = await writeLevelFiles(path.join(distDir, 'baked', 'scenes'), LEVEL_NAME, {
+    boxes: FLAT_FLOOR.boxes, spawns: [{ x: 3, y: 0, z: -2, yaw: 0 }],
+  })
 
   child = spawn(process.execPath, ['src/prod.js'], {
     cwd: projectRoot,
@@ -114,6 +122,32 @@ test('accepts the game WebSocket on WS_PATH and refuses other upgrade paths', as
 
   const bad = connectTestClient(`ws://127.0.0.1:${port}/elsewhere`)
   await assert.rejects(bad.opened, /Unexpected server response: 404/)
+})
+
+test('plays on the baked level in the dist directory, and serves the same collision file to the page', async () => {
+  const client = connectTestClient(`ws://127.0.0.1:${port}${WS_PATH}`)
+  const welcome = client.nextOfType('welcome')
+  try {
+    await client.opened
+    const { level: announced, spawn } = await welcome
+    assert.deepEqual(announced, { name: LEVEL_NAME, hash: level.hash })
+    assert.deepEqual(spawn, { x: 3, y: STANDING, z: -2 }, 'standing at the level spawn point')
+  } finally {
+    client.close()
+    await client.closed
+  }
+
+  // The page fetches this URL (client/load-level.js). It must get the bytes
+  // the server loaded, or the two would be on different levels.
+  const served = await new Promise((resolve, reject) => {
+    request({ host: '127.0.0.1', port, path: `/baked/scenes/${LEVEL_NAME}.col.bin` }, (res) => {
+      const chunks = []
+      res.on('data', (chunk) => chunks.push(chunk))
+      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks) }))
+    }).on('error', reject).end()
+  })
+  assert.equal(served.status, 200)
+  assert.ok(served.body.equals(await readFile(path.join(distDir, 'baked', 'scenes', `${LEVEL_NAME}.col.bin`))))
 })
 
 test('exits with code 0 on SIGTERM', { skip: process.platform === 'win32' && 'Node cannot deliver signals on Windows; kill() terminates the process' }, async () => {
