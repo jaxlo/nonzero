@@ -48,7 +48,7 @@ kill "$SERVER"                   # stop it by PID; never pkill or killall
 echo "$OUT"
 ```
 
-Then read `$OUT/shot.png` and `$OUT/shot.json`. Replace 9100 with a port from the range you were given; never use 8080, 8787 or 5173 (`npm run dev` is tied to the last two, so use the build plus `src/prod.js` as above). A screenshot takes about 1.5 s on top of `--wait`.
+Then read `$OUT/shot.png` and `$OUT/shot.json`. Keep the server on a line of its own, as above: in `cd somewhere && node src/prod.js &` the `&` puts the whole `&&` list into a subshell, `$!` is that subshell, and killing it leaves the server running on its port (it happened; `ss -ltnp` shows who holds a port). Replace 9100 with a port from the range you were given; never use 8080, 8787 or 5173 (`npm run dev` is tied to the last two, so use the build plus `src/prod.js` as above). A screenshot takes about 1.5 s on top of `--wait`.
 
 `node scripts/shot.mjs --url <url> --out <file.png> [--wait <ms>] [--size <W>x<H>]`
 
@@ -111,6 +111,7 @@ Things that look like bugs and are not:
 - Four Firefoxes at once load this machine enough to add real jitter. Two at a time is fine.
 - On a busy machine a single client sometimes shows 1 to 3 corrections, each about one tick of motion (0.33 while walking, 0.08 while falling onto the floor at start-up). One frame of 60 ms or more, or a stalled server tick, is enough. Measured on 2026-12-05 with other agents working on the machine (load average 3 to 9): 5 of 32 runs of the code before the profiler existed, 7 of 50 runs with it. Rerun on a quiet machine before suspecting the code.
 - Spawning a large crowd of fake players at once can cost long frames while their meshes are created (133 and 186 ms seen with `set=fakePlayers:1000` on a loaded machine, none with 50), and `resolution:auto` may then dip one step for a second. Do not combine a big crowd with a script when checking that corrections stay 0.
+- `state.glError` is 1282 whenever `wireframe:1` is set (seen 2026-12-05, also before the feature wiring moved; the cause is not investigated). Judge `glError` without the wireframe view.
 - `[client] Pointer lock failed` appears in `errors` only if something clicks the canvas: a headless window has no focus, so pointer lock, mouse look and Esc cannot be exercised here. Scripted input bypasses `client/input.js` entirely; the real key handlers are covered by `test/client-input.test.js`.
 
 Facts about headless Firefox 161 on the development machine: WebGL2 runs on the real GPU (`state.gpu` reads "Intel(R) HD Graphics, or similar"; "llvmpipe" there would mean software rendering) while the page is composited in software; `requestAnimationFrame` is capped at 60 Hz, so the HUD's FPS cannot show headroom above that; `performance.now()` is rounded to 1 ms, so the profiler's CPU stages are averages of zeros and ones (fine over half a second, meaningless for one frame); no GPU timer extension is available with a default profile (the profiler shows `gpu n/a`), but setting `webgl.enable-privileged-extensions` in the profile exposes `EXT_disjoint_timer_query`, which `client/gpu-timer.js` accepts.
@@ -125,7 +126,21 @@ Anything that can be switched or tuned while the game runs is a **feature**: a n
 features.boolean('fog', true, (on) => { material.uniforms.fogOn.value = on })
 ```
 
-The callback runs once at registration and on every change. Register in `client/main.js` above the "Features and profiler" check for unknown names.
+The callback runs once at registration and on every change.
+
+**Where to register.** Not inline in `client/main.js`. A module that has features exports ONE register function that takes the context object, and `main.js` calls it on a line of its own:
+
+```js
+// src/client/fog.js
+export function registerFog({ features, scene, onFrame }) {
+  features.boolean('fog', true, (on) => { /* ... */ })
+}
+
+// src/client/main.js: one import, and one line at the end of the list under "Features"
+registerFog(context)
+```
+
+`context` is `{ features, scene, camera, renderer, clock, remotePlayers, onFrame }`, built in `main.js` just above that list. `onFrame(fn)` has `fn({ frameMs, simMs, sceneMs, renderMs })` called at the start of every frame, before anything is drawn (dynamic resolution uses it; so should a uniform that follows time). A module that needs something else adds the field to `context` in `main.js` and to the list in the header of `client/features.js`, which documents the pattern. Existing examples: `registerResolution` (`client/resolution.js`), `registerWireframe` (`client/renderer.js`), `registerFakePlayers` (`client/fake-players.js`). The order of the lines is the order of the controls in the panel. Tests: `register-features`.
 
 | URL parameter | Effect |
 |---|---|
@@ -184,11 +199,12 @@ Tests: `png`, `report` and `preview` (the last reads the sheet's pixels back; ha
 ### Layers under `src/`
 
 - `shared/` is imported by both sides and is the point of the design: anything that affects a player's motion lives here so client prediction and server authority run the same code. `constants.js` (every shared tunable, with reasoning; the render-only tunables for correction smoothing and the clock estimate sit at the top of `client/smoothing.js` and `client/clock.js`), `physics.js` (builds the world from a level description, and a player's character), `orientation.js`, `movement.js`, `rules.js` (the per-tick sequence), `input.js`, `protocol.js`, `timestep.js`.
+  Also here, and not yet used by the client: `daytime.js` (design.md D1, D14, D22: `dayFraction(serverTime, dayStart)`, `sunDirection`, `sunIntensity`, `colormapKeyframes`; the day length is `DAY_LENGTH_SECONDS` in `constants.js`).
 - `server/`: `game.js` is the transport-free simulation (`createGame()` with a plain `tick()`), `loop.js` the stoppable timer, `network.js` wires any `ws.WebSocketServer` to the game, `input-queue.js` the per-player input policy, `players.js` the registry. `index.js` is the dev entry (standalone WebSocket server on `WS_PORT`).
 - `src/prod.js` is the production entry: one HTTP server for `dist/` plus WebSocket upgrades on `WS_PATH`, reusing the same three server modules. Only static serving and shutdown live here.
 - `client/`: `main.js` wires everything; `loop.js` runs fixed ticks inside requestAnimationFrame and times the stages of a frame; `prediction.js`, `smoothing.js`, `clock.js`, `remote-players.js`, `input.js`, `network.js`, `renderer.js`, `hud.js`, `physics.js`, `player.js`; `debug.js` holds the `?debug` hooks (fixed camera, scripted input), see "Looking at the game". The measuring tools are `features.js` (the registry of runtime switches), `profiler.js` (the panel, key P), `resolution.js` (the dynamic-resolution decision, no DOM), `gpu-timer.js` and `fake-players.js`, see "Features and the profiler".
-- `bake/` runs only in Node at build time and is never imported by the client or the server: `sdf.js`, `palette.js`, `random.js` and `mesher.js` turn asset code into triangles, `preview.js`, `report.js` and `png.js` show the result. See "Assets and the bake" and "Looking at a mesh". The one piece the game shares with it is `shared/mesh-format.js`.
-- Outside `src/`: `assets/` holds one module per asset, `scripts/bake.mjs` bakes them into `public/baked/` (gitignored; Vite copies it into `dist/`), and `scripts/shot.mjs` is the headless-Firefox screenshot tool.
+- `bake/` runs only in Node at build time and is never imported by the client or the server: `sdf.js`, `palette.js`, `random.js` and `mesher.js` turn asset code into triangles, `asset.js` is the step from one asset module to its mesh, `preview.js`, `report.js` and `png.js` show the result. See "Assets and the bake" and "Looking at a mesh". The one piece the game shares with it is `shared/mesh-format.js`. More modules are merged but not yet called by the bake; see "Bake modules that nothing calls yet".
+- Outside `src/`: `assets/` holds one module per asset (and `assets/avatar/`, the avatar's skeleton and clips, which is data for the rig and not an asset the bake picks up), `scenes/` holds scene data, `scripts/bake.mjs` bakes the assets into `public/baked/` (gitignored; Vite copies it into `dist/`), `scripts/shot.mjs` is the headless-Firefox screenshot tool, `scripts/blockout-svg.mjs` draws a blockout as plans, and `scripts/is-main.mjs` is how each script knows it was run and not imported (it follows symlinks; use it in a new script).
 
 ### The per-tick contract (why prediction is exact)
 
@@ -218,7 +234,7 @@ A player is a **character** (`createCharacter` in `shared/physics.js`): a capsul
 
 ### Wire format
 
-Defined once in `shared/protocol.js` (JSON). `parseClientMessage()` is the only way client data enters the server: it returns `null` for anything malformed, booleans count only when literally `true`, and `MAX_CLIENT_MESSAGE_BYTES` caps message size at the socket. Any change to message shapes is a `feat(netcode)!` with a `BREAKING CHANGE` footer; old clients and servers cannot talk to each other.
+Defined once in `shared/protocol.js` (JSON). The `welcome` message carries `dayStart`, the server time at which a day began (design.md D14); the client receives it and does not use it yet. `parseClientMessage()` is the only way client data enters the server: it returns `null` for anything malformed, booleans count only when literally `true`, and `MAX_CLIENT_MESSAGE_BYTES` caps message size at the socket. Any change to message shapes is a `feat(netcode)!` with a `BREAKING CHANGE` footer; old clients and servers cannot talk to each other.
 
 ### Networking: dev vs prod
 
@@ -229,7 +245,7 @@ Defined once in `shared/protocol.js` (JSON). `parseClientMessage()` is the only 
 
 All under `test/`, run by `npm test`:
 
-- Unit tests against real Rapier worlds: `orientation`, `movement`, `rules`, `physics`, `character` (slopes, kerbs, walls and ledges on the synthetic level in `test/helpers/level.js`, and prediction against a crowded server on it), `input-queue`, `prediction`, `smoothing`, `clock`, `protocol`, `client-input` (EventTarget fakes), `client-network`, `debug` (URL parsing and scripted input), `shot` (the screenshot tool's command line only; no browser), `features`, `resolution` (made-up frame times), `gpu-timer` (a fake WebGL context), `fake-players` (against the real `remote-players.js`). The profiler panel itself is DOM and has no unit test; it is checked with screenshots.
+- Unit tests against real Rapier worlds: `orientation`, `movement`, `rules`, `physics`, `character` (slopes, kerbs, walls and ledges on the synthetic level in `test/helpers/level.js`, and prediction against a crowded server on it), `input-queue`, `prediction`, `smoothing`, `clock`, `protocol`, `client-input` (EventTarget fakes), `client-network`, `debug` (URL parsing and scripted input), `shot` (the screenshot tool's command line only; no browser), `features`, `resolution` (made-up frame times), `gpu-timer` (a fake WebGL context), `fake-players` (against the real `remote-players.js`), `register-features` (each module's register function against a real registry), `daytime`, `is-main` (the scripts started through a symlink). The profiler panel itself is DOM and has no unit test; it is checked with screenshots.
 - `server.test.js` starts the real server in-process on a free port and talks to it with `ws` clients (`test/helpers/ws-client.js` has promise helpers). `prod.test.js` runs `src/prod.js` as a child process with `PORT=0` and a temporary dist directory.
 - `acceptance.test.js` is the whole-system simulation in **virtual time**: real server and client stacks over a simulated link with seeded jitter and hitches. It encodes what "no jitter" means (zero corrections on an ideal link, one-tick corrections at most under jitter, no frozen or jumping remotes, bounded backlogs, respawns without corrections, and zero corrections on a ramp and a kerb). Add a scenario there when changing netcode behaviour; its client reproduces `client/loop.js` logic, so keep the two in step.
 
@@ -249,8 +265,10 @@ npm run bake -- --watch   # the same, then re-bake when a file in assets/ is sav
 - `src/bake/palette.js`: the material names. Assets name materials, never colours; an unknown name is a bake error. Add entries at the end.
 - `src/bake/random.js`: the seeded PRNG and noise that asset code uses instead of `Math.random`.
 - `src/bake/mesher.js`: surface nets, 0.25 m cells unless the asset sets `cellSize`. Output is `{ positions, materials }`: nine floats and one palette index per triangle, counter-clockwise from outside.
+- `src/bake/asset.js`: one asset, from its module's default export to its mesh, with no files involved. `buildAsset(asset, { params, seed })` runs `build()` and returns `{ tree, cellSize, bounds, hash, cacheable }` (cheap); `meshAsset(built)` returns `{ mesh, warnings }` (expensive); `bakeAsset(asset, { params, seed })` is both. Change HOW an asset becomes triangles here or in the mesher. Everything `meshAsset` reads from `built` must be covered by `built.hash`.
 - `src/shared/mesh-format.js`: `encodeMesh` / `decodeMesh` for the `.mesh.bin` files (shared, because the client will read them).
-- `scripts/bake.mjs`: the command above. Per asset it writes `<name>.mesh.bin`, the preview sheet `<name>.png` and `<name>.json` (cache hash, warnings and the mesh `report`); see "Looking at a mesh" for how to read the last two. Its cache key covers the asset's tree, its cell size and the source of the bake code itself (hashed once, when the process starts), so there is no version number to bump. An asset whose tree contains a `custom()` node is baked on every run: a function cannot be fingerprinted, since what it captures or calls can change without its source text changing.
+- `scripts/bake.mjs`: the command above, orchestration only (find the asset modules, the cache, the files). Per asset it writes `<name>.mesh.bin`, the preview sheet `<name>.png` and `<name>.json` (cache hash, warnings and the mesh `report`); see "Looking at a mesh" for how to read the last two. Its cache key covers the asset's `hash` from `buildAsset` (the tree and the cell size) and the source of the bake code itself (hashed once, when the process starts), so there is no version number to bump. An asset whose tree contains a `custom()` node is baked on every run: a function cannot be fingerprinted, since what it captures or calls can change without its source text changing.
+- `public/baked/assets.txt`: the asset names of the last run. A name on it that has no asset file any more gets its three files deleted at the start of the next run, so a deleted or renamed asset does not linger. The bake deletes only what this list names; other files in `public/baked/` are left alone.
 
 `npm run build` and the Containerfile run the bake first, so the files are served at `/baked/<name>.mesh.bin`. Nothing loads them yet: the client does not draw them and the physics world does not use them.
 
@@ -262,7 +280,18 @@ Things that are easy to get wrong:
 - `npm test` bakes into temporary directories only, never into `public/baked/`.
 - `--watch` does not pick up edits to the bake code itself (`src/bake/`, the mesher included): the running process keeps the modules it loaded. Restart it after such an edit. Its output is stamped with the code it really ran, so the next fresh `npm run bake` redoes everything.
 
-Tests: `sdf`, `mesher`, `mesh-format`, `palette`, `random`, and `bake` (the script, including the cache and the three demo assets).
+Tests: `sdf`, `mesher`, `mesh-format`, `palette`, `random`, `asset`, and `bake` (the script, including the cache, the removal of stale output and the three demo assets).
+
+### Bake modules that nothing calls yet
+
+Merged on 2026-12-05, each with its own tests and a header that is its documentation. `npm run bake` does not use any of them yet, and nothing of theirs is drawn.
+
+- `src/bake/qef.js` (design.md D6): `solveCellVertex(points, normals, cellMin, cellMax)`, the dual-contouring vertex for one cell; never worse than the surface-nets point, always inside the cell. Test: `qef`.
+- `src/bake/simplify-planar.js` (D6): `simplifyPlanar(mesh, options)` merges flat same-material areas of a mesh; a closed mesh stays closed. Test: `simplify-planar`.
+- `src/bake/thin.js` (A3): triangles emitted directly for what the grid cannot hold: `tube`, `cablePath`, `panel`, `railing`, `grating`, plus `mergeMeshes` and `transformMesh`. Materials are palette indices here, not names. Test: `thin`.
+- `src/bake/rig.js` and `quat.js` (D12, A4): `createRig(joints)`, `solvePose`, `applyBone`, and `sampleAnimations(rig, clips, framesPerClip)`, which produces the pose texture; the header of `rig.js` gives the texture layout and the shader formula. The avatar's data is `assets/avatar/skeleton.js` and `assets/avatar/animations.js` (idle, run, fall). Test: `rig`.
+- `src/bake/colormap.js` (D4): `buildColormap(palette)` returns the 256 x 32 x 4 RGBA lookup table (entry, light level, time-of-day keyframe); the header gives the layout for a `Data3DTexture`. `renderColormapImage` draws it for inspection. Test: `colormap`.
+- `src/bake/blockout-check.js` with `scenes/sump.blockout.js` (A5, section 6): the plaza as measured boxes, ramps, props, spawns and camera points, and the layout rules as code (`checks`, `checkBlockout(scene)`). `node scripts/blockout-svg.mjs --out <dir>` draws the plans. Tests: `blockout`, `blockout-svg`.
 
 ## History
 

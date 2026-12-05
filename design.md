@@ -9,9 +9,14 @@ work forces a change.
 Implemented so far (2026-12-05): the profiler, feature registry and dynamic
 resolution (D3, D13, D15); the SDF library, the bake with surface nets, and
 the preview and report loop (D5, D7, D8, A1, A2, A6); the kinematic
-controller without player-to-player collision (D19, D20). No baked mesh is
-drawn or collided with yet. Everything else is still design. The change log
-at the end lists what differed from the plan.
+controller without player-to-player collision (D19, D20). Merged as modules
+with tests, but not yet called by the bake or the client: the QEF vertex
+solver and planar simplification (D6), thin-geometry primitives (A3), the
+rig and the avatar's skeleton and clips (D12, A4), the colormap (D4), the
+time of day with `dayStart` in the welcome message (D14, D22), and the
+measured blockout of the Sump with its layout rules (A5, section 6). No
+baked mesh is drawn or collided with yet. Everything else is still design.
+The change log at the end lists what differed from the plan.
 
 **Status legend**
 
@@ -909,3 +914,15 @@ lookups built behind a toggle, D4).
   asset with a `custom()` node is never cached. Client: dynamic resolution
   waits 30 s after an undone step up (D3); `debugState` reports
   `glError`. Open questions Q7 to Q9 added.
+- 2026-12-05: second wave merged on `overnight/integration` as six sets of
+  modules that nothing calls yet: `src/bake/qef.js`, `simplify-planar.js`,
+  `thin.js`, `rig.js` with `quat.js` and `assets/avatar/`, `colormap.js`,
+  `src/shared/daytime.js`, and `scenes/sump.blockout.js` with
+  `src/bake/blockout-check.js` and `scripts/blockout-svg.mjs`. The welcome
+  message gained `dayStart` (D14). Two seams were then cut for parallel
+  work: `src/bake/asset.js` holds the step from an asset module to its
+  mesh, leaving `scripts/bake.mjs` as orchestration; and client modules
+  register their own features through one register function each, called
+  from `client/main.js` with a shared context. The bake now removes the
+  output of deleted or renamed assets (it keeps `assets.txt` to know what
+  it wrote), and the scripts run when started through a symlink.
