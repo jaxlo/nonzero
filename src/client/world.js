@@ -166,11 +166,9 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
     setDefine(materials.world, 'LIGHTING', mode === 'multiply' ? 1 : 0)
   })
 
-  let noiseOn = true
-  let noiseStrength = 0.8
-  const applyNoise = () => { uniforms.noiseStrength.value = noiseOn ? noiseStrength : 0 }
-  features.boolean('worldNoise', noiseOn, (on) => { noiseOn = on; applyNoise() })
-  features.range('worldNoiseStrength', { min: 0, max: 2, step: 0.05 }, noiseStrength, (strength) => { noiseStrength = strength; applyNoise() })
+  // Both are #defines (world-material.js): off means the code is not there.
+  features.boolean('worldNoise', true, (on) => setDefine(materials.world, 'NOISE', on ? 1 : 0))
+  features.range('worldNoiseStrength', { min: 0, max: 2, step: 0.05 }, 0.8, (strength) => { uniforms.noiseStrength.value = strength })
 
   let grain = 'bayer'
   features.choice('grain', Object.keys(GRAIN_DEFINE), grain, (mode) => {
@@ -180,7 +178,10 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
     uniforms.grainShift.value.set(0, 0)
   })
 
-  features.boolean('fog', true, (on) => { uniforms.fogDensity.value = on ? FOG_DENSITY : 0 })
+  features.boolean('fog', true, (on) => {
+    setDefine(materials.world, 'FOG', on ? 1 : 0)
+    avatars.lighting.fogDensity.value = on ? FOG_DENSITY : 0
+  })
 
   let followServer = true
   let fixedFraction = fraction
@@ -215,7 +216,6 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
     lighting.lightDirection.value.copy(uniforms.lightDirection.value)
     lighting.lightIntensity.value = light.intensity
     lighting.fogColor.value.copy(uniforms.fogColor.value)
-    lighting.fogDensity.value = uniforms.fogDensity.value
     if (tints) {
       for (const which of ['shade', 'lit']) {
         const a = tints[from][which]

@@ -137,7 +137,7 @@ test('each feature reaches the shader: defines for the modes, uniforms for the r
   const { features, drawn, sky, frame } = await setup(t, WITH_LEVEL)
   const world = drawn[0].material
   assert.deepEqual(features.list().map((f) => f.name), ['lighting', 'worldNoise', 'worldNoiseStrength', 'grain', 'fog', 'timeOfDay', 'dayFraction'])
-  assert.deepEqual(world.defines, { LIGHTING: 0, GRAIN: 1 })
+  assert.deepEqual(world.defines, { LIGHTING: 0, GRAIN: 1, NOISE: 1, FOG: 1 })
   assert.deepEqual(sky.material.defines, { GRAIN: 1 })
 
   features.set('lighting', 'multiply')
@@ -153,20 +153,21 @@ test('each feature reaches the shader: defines for the modes, uniforms for the r
   assert.ok(world.version > versionBefore, 'a changed define asks Three.js for another program')
   assert.equal(world.uniforms.grainShift, sky.material.uniforms.grainShift, 'world and sky share one dither')
 
+  // Noise and fog are #defines too, so that switching them off removes
+  // their cost instead of multiplying it by 0. The strength is a number.
   const strength = world.uniforms.noiseStrength
   assert.ok(strength.value > 0)
   features.set('worldNoiseStrength', 0.4)
   assert.equal(strength.value, 0.4)
   features.set('worldNoise', false)
-  assert.equal(strength.value, 0)
-  features.set('worldNoiseStrength', 1.5)
-  assert.equal(strength.value, 0, 'the strength waits while the noise is off')
+  assert.equal(world.defines.NOISE, 0)
   features.set('worldNoise', true)
-  assert.equal(strength.value, 1.5)
-
-  assert.ok(world.uniforms.fogDensity.value > 0)
+  assert.equal(world.defines.NOISE, 1)
   features.set('fog', false)
-  assert.equal(world.uniforms.fogDensity.value, 0)
+  assert.equal(world.defines.FOG, 0)
+  assert.equal(world.uniforms.fogDensity, undefined, 'no fog switch left among the uniforms')
+  features.set('fog', true)
+  assert.equal(world.defines.FOG, 1)
 
   // Animated grain: a new seed every frame. Static dither: none.
   features.set('grain', 'white')
@@ -226,7 +227,7 @@ test('a fixed day fraction sets the light, the keyframes and the sky colours of 
   assert.deepEqual(lighting.lightDirection.value.toArray(), [moon.x, moon.y, moon.z])
   assert.equal(lighting.lightIntensity.value, 1)
   assertColour(lighting.fogColor, skyColour(3, 2), 'the avatars\' fog')
-  assert.equal(lighting.fogDensity.value, uniforms.fogDensity.value)
+  assert.ok(lighting.fogDensity.value > 0)
   assertColour(lighting.litTint, colormapTints(colormap)[3].lit, 'the avatars\' light at night')
   assertColour(lighting.shadeTint, colormapTints(colormap)[3].shade, 'the avatars\' shade at night')
 
@@ -285,8 +286,7 @@ test('the URL can fix the time of day and the modes', async (t) => {
   const { features, drawn, frame, world } = await setup(t, WITH_LEVEL, { search: '?set=timeOfDay:fixed,dayFraction:0.5,grain:off,lighting:multiply,fog:0' })
   frame()
   assert.equal(world.debugState().dayFraction, 0.5)
-  assert.deepEqual(drawn[0].material.defines, { LIGHTING: 1, GRAIN: 0 })
-  assert.equal(drawn[0].material.uniforms.fogDensity.value, 0)
+  assert.deepEqual(drawn[0].material.defines, { LIGHTING: 1, GRAIN: 0, NOISE: 1, FOG: 0 })
   assert.deepEqual(features.unknownOverrides(), [])
 })
 

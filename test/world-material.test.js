@@ -54,10 +54,12 @@ test('a pixel reads no texture: the colormap is looked up per vertex and arrives
 })
 
 test('the modes are compile-time: a pixel runs no branch on a uniform for a mode that is off', () => {
-  // LIGHTING and GRAIN select code with #if; the only uniforms a fragment
+  // LIGHTING, GRAIN, NOISE and FOG select code with #if; the only uniforms a fragment
   // stage has are numbers it computes with.
   assert.match(world.vertexShader, /#if LIGHTING == 1/)
   assert.match(world.fragmentShader, /#if GRAIN == 1/)
+  assert.match(world.fragmentShader, /#if NOISE == 1/)
+  assert.match(world.fragmentShader, /#if FOG == 1/)
   for (const material of [world, sky]) {
     const uniforms = [...material.fragmentShader.matchAll(/uniform (\w+) (\w+);/g)].map((match) => `${match[1]} ${match[2]}`)
     for (const uniform of uniforms) assert.match(uniform, /^(float|vec2|vec3) /, `${uniform} looks like a mode switch`)

@@ -34,16 +34,16 @@ Features so far:
 | Name | Values | Effect |
 |---|---|---|
 | `resolution` | `auto` (default), `1`, `0.85`, `0.7`, `0.6`, `0.5` | drawing-buffer scale. `auto` is dynamic resolution (`client/resolution.js`): one step down when the median frame of the last second is over 36 ms, one step up when under 22 ms; a step up that is undone a second later is not tried again for 30 s (under vsync, 48 and 50 Hz displays would otherwise flip every second). On a display of 45 Hz or less the scale can go down but never back up (a perfect frame there is longer than 22 ms). A number pins it; pin it when comparing frame times. |
-| `wireframe` | `0` (default), `1` | wireframe-only view through `scene.overrideMaterial`. Custom vertex shaders are bypassed, so the avatars stand in their bind pose in it: at the right place, facing the right way, not animated. |
+| `wireframe` | `0` (default), `1` | wireframe-only view through `scene.overrideMaterial`. Custom vertex shaders are bypassed, so the avatars stand in their bind pose in it: at the right place, facing the right way, not animated. Three.js counts a wireframe as lines; the panel and `debugState` count them back as triangles (`drawnTriangles()` in `client/profiler.js`). |
 | `fakePlayers` | `0` (default) to `1000` | client-side crowd fed into `client/remote-players.js` like real remotes (`client/fake-players.js`). Rendering only: no network, no physics, and no level: they wander a flat plane at y = 1, through walls and under the platform. They count in the HUD's player number. |
 | `avatars` | `1` (default), `0` | `1` draws every player as the baked, animated figure; `0` draws the collision capsule with a nose for the facing, as a wireframe (`client/avatars.js`). Either way all players are one draw call. Without the baked avatar files it is capsules whatever the value. |
 | `cameraCollision` | `1` (default), `0` | keeps the follow camera out of walls (`client/camera.js`, design.md D18). Off puts the camera at its full distance whatever is in the way. No effect on a fixed `cam=`. |
 | `collisionMesh` | `0` (default), `1` | draws the collision mesh the physics world was built from, each triangle coloured by the way it faces (`client/collision-view.js`). Nothing to draw on the flat floor. |
 | `lighting` | `colormap` (default), `multiply` | how light picks a face's colour (design.md D4): looked up in the colormap, so shade changes hue, or the lit colour times a factor. A compile-time `#define`, two programs. |
-| `worldNoise` | `1` (default), `0` | the noise anchored to surfaces: a hash of the world position per pixel plus a random tone per facet. |
+| `worldNoise` | `1` (default), `0` | the noise anchored to surfaces: a hash of the world position per pixel plus a random tone per facet. A compile-time `#define` (`NOISE`): off removes the hash from the shader, so the difference is its cost. |
 | `worldNoiseStrength` | `0` to `2`, default `0.8` | how far the noise moves a pixel between two light bands. |
 | `grain` | `off`, `bayer` (default), `white`, `pulse` | the screen-space dither threshold (D2): none (hard bands), a static 4 x 4 Bayer matrix, white noise that changes every frame, the Bayer matrix shifted four times a second. World and sky share it. |
-| `fog` | `1` (default), `0` | distance fog toward the keyframe's fog colour. |
+| `fog` | `1` (default), `0` | distance fog toward the keyframe's fog colour. A compile-time `#define` (`FOG`), like `worldNoise`. |
 | `timeOfDay` | `server` (default), `fixed` | follow the server's clock, or hold `dayFraction`. |
 | `dayFraction` | `0` to `1`, default `0.25` | the held time of day: 0 dawn, 0.25 noon, 0.5 dusk, 0.75 midnight. Ignored while `timeOfDay` is `server`. |
 

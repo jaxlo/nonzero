@@ -141,7 +141,7 @@ How the level is drawn (design.md section 2, D1, D2, D4, D16, D22). The headers 
 Things that are easy to get wrong:
 
 - Colours go to the screen as the colormap holds them (sRGB bytes). Do not add `colorspace_fragment`, tone mapping, or `THREE.Color` uniforms (they convert).
-- The modes are `#define`s (`LIGHTING`, `GRAIN`), changed with `setDefine()`, never a uniform tested per pixel.
+- The modes are `#define`s (`LIGHTING`, `GRAIN`, `NOISE`, `FOG`), changed with `setDefine()`, never a uniform tested or multiplied by 0 per pixel: switching a feature off must remove its cost, or the profiler measures nothing.
 - The shader uses 5 of the 32 light rows (`LIGHT_BANDS` = 4) and dithers between neighbours. With all 32 the dither would be invisible. The look constants (`LIGHT_BANDS`, `SKY_FILL`, `NOISE_CELL`, `FOG_DENSITY`) are at the top of `world-material.js`; the colours (lit, shade, tints, sky, fog per time of day) are `MOODS` in `src/bake/colormap.js` and need `npm run bake`.
 - At sunset and sunrise the light's direction jumps to the other side of the sky while its intensity is exactly 0 (D22). The sky-fill term in the shader is what keeps shapes readable at that moment.
 - A world mesh may be translated but not rotated or scaled: the shader uses the stored normal as it is.

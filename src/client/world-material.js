@@ -57,9 +57,12 @@
 // the ordinary way; shade is then only darker. Everything else is identical,
 // so switching between them compares exactly that one thing.
 //
-// GRAIN and LIGHTING are compile-time #defines, not uniforms: Three.js
+// GRAIN, LIGHTING, NOISE (the surface noise and the facet variation, 0 or 1)
+// and FOG (0 or 1) are compile-time #defines, not uniforms: Three.js
 // compiles one program per combination in use and keeps it, and no pixel
-// ever executes a branch for a mode that is off.
+// ever executes a branch for a mode that is off. That is also what makes
+// switching one off a measurement: a uniform set to 0 still costs its hash
+// or its exp() on every pixel.
 //
 // Colours are written to the screen exactly as the table holds them (sRGB
 // bytes). There is no colour-space conversion and no tone mapping: a
@@ -210,7 +213,9 @@ void main() {
 
   float light = lightIntensity * max(dot(normal, lightDirection), 0.0);
   light = mix(light, 0.5 + 0.5 * normal.y, ${glsl(SKY_FILL)});
+#if NOISE == 1
   light += (face.y / 255.0 - 0.5) * ${glsl(FACET_VARIATION)} * noiseStrength;
+#endif
 
   float band = clamp(light, 0.0, 1.0) * BANDS;
   float low = min(floor(band), BANDS - 1.0);
@@ -233,7 +238,6 @@ void main() {
 const WORLD_FRAGMENT = /* glsl */ `
 uniform float noiseStrength;
 uniform vec3 fogColor;
-uniform float fogDensity; // 0 switches the fog off
 
 flat varying vec3 vLow;
 flat varying vec3 vHigh;
@@ -244,12 +248,19 @@ void main() {
   // The distance in front of the camera, in metres, for free.
   float depth = 1.0 / gl_FragCoord.w;
 
+#if NOISE == 1
   float noise = (hash(uvec3(ivec3(floor(vNoisePos)))) - 0.5) * noiseStrength
     * clamp((${glsl(NOISE_FADE_END)} - depth) / ${glsl(NOISE_FADE_END - NOISE_FADE_START)}, 0.0, 1.0);
+#else
+  float noise = 0.0;
+#endif
   vec3 colour = vFrac + noise > grainThreshold() ? vHigh : vLow;
 
-  float d = depth * fogDensity;
-  gl_FragColor = vec4(mix(fogColor, colour, exp(-d * d)), 1.0);
+#if FOG == 1
+  float d = depth * ${glsl(FOG_DENSITY)};
+  colour = mix(fogColor, colour, exp(-d * d));
+#endif
+  gl_FragColor = vec4(colour, 1.0);
 }
 `
 
@@ -291,8 +302,7 @@ void main() {
  *
  * Uniforms a caller sets: on `world`, colormap (a Data3DTexture),
  * lightDirection, lightIntensity, keyframes, keyframeBlend, noiseStrength,
- * fogColor, fogDensity; on `sky`, skyZenith and skyHorizon; on either,
- * grainShift. Colours are THREE.Vector3 holding sRGB 0..1, not THREE.Color,
+ * fogColor; on `sky`, skyZenith and skyHorizon; on either, grainShift. Colours are THREE.Vector3 holding sRGB 0..1, not THREE.Color,
  * which would convert them. To change a mode, use setDefine().
  *
  * @param {THREE.Camera} camera  the sky follows its projection and rotation
@@ -301,7 +311,7 @@ void main() {
 export function createWorldMaterials(camera) {
   const grainShift = { value: new THREE.Vector2() }
   const world = new THREE.ShaderMaterial({
-    defines: { LIGHTING: 0, GRAIN: 1 },
+    defines: { LIGHTING: 0, GRAIN: 1, NOISE: 1, FOG: 1 },
     uniforms: {
       colormap: { value: null },
       lightDirection: { value: new THREE.Vector3(0, 1, 0) },
@@ -310,7 +320,6 @@ export function createWorldMaterials(camera) {
       keyframeBlend: { value: 0 },
       noiseStrength: { value: 0 },
       fogColor: { value: new THREE.Vector3() },
-      fogDensity: { value: 0 },
       grainShift,
     },
     vertexShader: WORLD_VERTEX,
