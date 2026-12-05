@@ -91,9 +91,8 @@ function toMesh(out, material, name) {
   if (!Number.isInteger(material) || material < 0 || material > 255) {
     throw new RangeError(`${name}: material must be a palette index 0..255, got ${material}`)
   }
-  // One check catches every way a NaN can get in: a bad point, a bad size, a
-  // panel with no area. A NaN vertex would otherwise corrupt the world's
-  // bounding box silently.
+  // One check catches every way a NaN can get in: a bad point or a bad size.
+  // A NaN vertex would otherwise corrupt the world's bounding box silently.
   if (!out.every(Number.isFinite)) {
     throw new RangeError(`${name}: produced a non-finite coordinate; check the points and sizes passed in`)
   }
@@ -287,6 +286,10 @@ export function cablePath(from, to, sag, segments = 6) {
  * thickness to each side of the quad. A box is wound outward whichever way
  * the corners were listed.
  *
+ * The corners must go round the quad, and the quad must be convex. Listing
+ * them in a Z (top-left, top-right, bottom-left, bottom-right) throws: that
+ * shape is a bow tie, and it would draw as a sign with a bite out of it.
+ *
  * @param {number[][]} corners  four [x, y, z] points around the quad, counter-clockwise
  *   when seen from the front
  * @param {object} [options]
@@ -301,16 +304,27 @@ export function panel(corners, { material = 0, thickness = 0, doubleSided = true
   const [a, b, c, d] = corners
   const out = []
 
+  // The cross product of the diagonals is the front-facing normal, and stays
+  // sensible when the four corners are not quite in one plane. Walking round
+  // a convex quad, every corner turns the same way about that normal. A
+  // corner that does not means a bow tie, a dart, a quad with no area or a
+  // NaN, none of which two triangles can draw correctly.
+  const normal = cross(sub(c, a), sub(d, b))
+  for (let i = 0; i < 4; i++) {
+    const here = corners[(i + 1) % 4]
+    const turn = cross(sub(here, corners[i]), sub(corners[(i + 2) % 4], here))
+    if (!(dot(turn, normal) > 0)) {
+      throw new RangeError('panel: corners must be four finite points in order round a convex quad')
+    }
+  }
+
   if (thickness === 0) {
     quad(out, a, b, c, d)
     if (doubleSided) quad(out, a, d, c, b)
     return toMesh(out, material, 'panel')
   }
 
-  // The cross product of the diagonals is the front-facing normal, and stays
-  // sensible when the four corners are not quite in one plane. A quad with no
-  // area gives a zero vector here, a NaN below, and an error from toMesh.
-  const half = mul(normalize(cross(sub(c, a), sub(d, b))), thickness / 2)
+  const half = mul(normalize(normal), thickness / 2)
   const front = corners.map((p) => add(p, half))
   const back = corners.map((p) => sub(p, half))
   quad(out, front[0], front[1], front[2], front[3])

@@ -488,3 +488,24 @@ test('a bend sharper than 120 degrees is bevelled and keeps the tube radius', ()
   const gentle = tube([[-3, 0, 0], [0, 0, 0], [3 * Math.cos(2), 0, 3 * Math.sin(2)]], radius, { sides: 6 })
   assert.equal(triangleCount(gentle), 2 * (2 * 6) + 2 * (6 - 2))
 })
+
+test('panel rejects corners that do not run in order round a convex quad', () => {
+  // Top-left, top-right, bottom-left, bottom-right is the natural way to write
+  // four corners and the wrong one: the quad folds into a bow tie. Left alone
+  // it draws a sign with a triangular bite out of it, or a box with half its
+  // volume, and nothing but a picture would show it.
+  const zigzag = [[0, 1, 0], [2, 1, 0], [0, 0, 0], [2, 0, 0]]
+  const lopsided = [[0.5, 1, 0], [1.5, 1, 0], [0, 0, 0], [2, 0, 0]]
+  // A dart: splitting it along its first diagonal would cover the notch.
+  const dart = [[2, 0, 0], [0.5, 0.5, 0], [0, 2, 0], [0, 0, 0]]
+  const flat = [[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]]
+  for (const corners of [zigzag, lopsided, dart, flat]) {
+    for (const options of [{}, { doubleSided: false }, { thickness: 0.1 }]) {
+      assert.throws(() => panel(corners, options), /convex quad/)
+    }
+  }
+  // Clockwise is fine (a double-sided or thick panel does not care), and so
+  // is a quad that is slightly out of plane.
+  assert.equal(triangleCount(panel([...SIGN].reverse())), 4)
+  assertSolid(panel([[0, 0, 0], [2, 0, 0], [2, 1, 0.05], [0, 1, 0]], { thickness: 0.1 }), 'warped panel')
+})
