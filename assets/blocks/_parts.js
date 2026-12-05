@@ -180,10 +180,19 @@ export function laundry(from, to, rng, { sag = 0.4 } = {}) {
 
 // Vines climbing a wall from the ground: seeded strands of leafy blocks from
 // x0 to x1, up to `height`, thinning toward the top. Lying flat on the wall,
-// at most `proud` metres out.
+// at most `proud` metres out, and never past x0 or x1: when those are a
+// wall's corners, a leaf past them would hang in the air beside the
+// building (it did, 1 m into the terrace lane).
 export function vines(x0, x1, height, rng, { proud = 0.3, from = 0 } = {}) {
   const greens = ['vine', 'vine.dark', 'leaf', 'leaf.dark', 'moss', 'leaf.lime', 'fern']
   const parts = []
+  // A leaf block from a to b along the wall, cut to x0..x1 (dropped if
+  // nothing is left of it).
+  const leaf = (a, b, [y, h], [z, d], material) => {
+    const l = Math.max(a, x0)
+    const r = Math.min(b, x1)
+    if (r - l >= 0.05) parts.push(tbox([(l + r) / 2, y, z], [r - l, h, d], material))
+  }
   let x = x0
   while (x < x1 - 0.3) {
     const strandWidth = rng.range(0.8, 1.8)
@@ -192,13 +201,13 @@ export function vines(x0, x1, height, rng, { proud = 0.3, from = 0 } = {}) {
     while (y < top) {
       const h = rng.range(1, 2)
       const taper = 1 - 0.6 * (y - from) / Math.max(height, 1)
-      const w = strandWidth * taper * rng.range(0.6, 1.3)
-      const off = rng.range(-0.25, 0.25)
-      parts.push(tbox([x + strandWidth / 2 + off, y + h / 2, rng.range(0.06, proud / 2)], [Math.max(0.2, w), h, rng.range(0.08, proud)], rng.pick(greens)))
+      const w = Math.max(0.2, strandWidth * taper * rng.range(0.6, 1.3))
+      const cx = x + strandWidth / 2 + rng.range(-0.25, 0.25)
+      leaf(cx - w / 2, cx + w / 2, [y + h / 2, h], [rng.range(0.06, proud / 2), rng.range(0.08, proud)], rng.pick(greens))
       y += h * 0.85
     }
     // A stem down the middle of the strand.
-    parts.push(tbox([x + strandWidth / 2, (from + top) / 2, 0.03], [0.08, top - from, 0.06], 'bark.dark'))
+    leaf(x + strandWidth / 2 - 0.04, x + strandWidth / 2 + 0.04, [(from + top) / 2, top - from], [0.03, 0.06], 'bark.dark')
     x += strandWidth + rng.range(-0.2, 0.6)
   }
   return mergeMeshes(parts)
