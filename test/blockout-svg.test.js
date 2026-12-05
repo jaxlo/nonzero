@@ -50,6 +50,13 @@ test('every volume outside the basin shell is labelled on the combined plan', ()
   for (const r of sump.ramps) assert.ok(svg.includes(`>${r.name} `), `${r.name} has no label`)
 })
 
+test('the footbridge is drawn as an open span: see-through, with a dashed edge, over one trench floor', () => {
+  const svg = renderPlan(sump)
+  // x from 1.5 to -1.5 is 522 to 558 px, z from 24 to 18 is 348 to 420 px.
+  assert.match(svg, /<polygon points="558,420 522,420 522,348 558,348" fill="[^"]+" fill-opacity="0.6" stroke="#6f6a5a" stroke-dasharray="4 3"\/>/)
+  assert.ok(svg.includes('>trench-floor -3<'))
+})
+
 test('a prop of a kind the scene does not define is drawn as a 1 m box, not thrown on', () => {
   // The checker reports the kind; the drawing is what someone opens to find
   // the prop, so it must still come out.

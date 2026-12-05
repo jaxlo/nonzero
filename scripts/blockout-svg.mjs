@@ -150,7 +150,10 @@ export function renderPlan(scene, level = null) {
     const o = volumeOutline(v)
     const visible = on(v.level)
     let style
-    if (v.kind === 'floor') style = `fill="${floorFill(top)}" stroke="#6f6a5a" stroke-width="0.8"`
+    // An open span (`underpass`) is see-through with a dashed edge, so that
+    // the walkway under it reads as carrying on.
+    if (v.underpass) style = `fill="${floorFill(top)}" fill-opacity="0.6" stroke="#6f6a5a" stroke-dasharray="4 3"`
+    else if (v.kind === 'floor') style = `fill="${floorFill(top)}" stroke="#6f6a5a" stroke-width="0.8"`
     else if (v.kind === 'catwalk') style = `fill="${KIND_FILL.catwalk}" fill-opacity="0.6" stroke="#a85a12"`
     else style = `fill="${v.walkable ? ROOF_GARDEN_FILL : KIND_FILL[v.kind] ?? '#999'}" stroke="#2b2f36"`
     shapes.push(shape(o, style + cut(v) + fade(visible)))
