@@ -2,7 +2,7 @@
 // else: a malformed message is dropped, never applied and never fatal.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseClientMessage, buildInputMessage, MSG } from '../src/shared/protocol.js'
+import { parseClientMessage, buildInputMessage, buildWelcomeMessage, MSG } from '../src/shared/protocol.js'
 
 const validInput = { type: 'input', seq: 7, forward: true, backward: false, left: false, right: true, yaw: 1.5, reset: false }
 
@@ -44,4 +44,9 @@ test('non-JSON, non-objects and unknown types are rejected without throwing', ()
   for (const raw of ['not json', '42', 'null', '"input"', '[]', JSON.stringify({ type: 'teleport', x: 0 }), JSON.stringify({})]) {
     assert.equal(parseClientMessage(raw), null, raw)
   }
+})
+
+test('the welcome carries the player, the roster and the server time at which the day started', () => {
+  const welcome = { playerId: 3, color: '#00FFFF', spawn: { x: 1, y: 2, z: -3 }, players: [{ playerId: 1, color: '#FF0000' }], dayStart: 1234.5 }
+  assert.deepEqual(JSON.parse(JSON.stringify(buildWelcomeMessage(welcome))), { type: 'welcome', ...welcome })
 })

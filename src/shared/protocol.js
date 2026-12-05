@@ -17,9 +17,14 @@
 //          measure round-trip time.
 //
 // Server -> Client
-//   welcome       { type:'welcome', playerId, color, spawn:{x,y,z}, players:[{playerId,color}] }
+//   welcome       { type:'welcome', playerId, color, spawn:{x,y,z}, players:[{playerId,color}], dayStart }
 //                 Sent once, on connect. `players` lists everyone already here,
 //                 so the client can create their meshes before any state arrives.
+//                 `dayStart` is the server time, in seconds on the same clock
+//                 as state.serverTime, at which a day began. The time of day
+//                 is never broadcast: every client derives it from this one
+//                 number and its estimate of the server clock, so all of them
+//                 see the same sky (shared/daytime.js).
 //   playerJoined  { type:'playerJoined', playerId, color }
 //   playerLeft    { type:'playerLeft', playerId }
 //   state         { type:'state', tick, serverTime, ack,
@@ -48,8 +53,8 @@ export const buildInputMessage = ({ seq, forward, backward, left, right, yaw, re
 
 export const buildPingMessage = (t) => ({ type: MSG.PING, t })
 
-export const buildWelcomeMessage = ({ playerId, color, spawn, players }) =>
-  ({ type: MSG.WELCOME, playerId, color, spawn, players })
+export const buildWelcomeMessage = ({ playerId, color, spawn, players, dayStart }) =>
+  ({ type: MSG.WELCOME, playerId, color, spawn, players, dayStart })
 
 export const buildPlayerJoinedMessage = ({ playerId, color }) =>
   ({ type: MSG.PLAYER_JOINED, playerId, color })

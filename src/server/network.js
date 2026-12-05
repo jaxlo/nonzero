@@ -7,7 +7,8 @@
 //
 // Responsibilities:
 //   - on connect:   register the player; send them `welcome` (their id, color,
-//                   spawn and the roster); tell everyone else `playerJoined`
+//                   spawn, the roster and when the day started); tell everyone
+//                   else `playerJoined`
 //   - on message:   validate (shared/protocol.js); queue an input, or answer a ping
 //   - on close:     unregister; tell everyone else `playerLeft`
 //   - heartbeat:    detect dead connections that never sent a TCP FIN
@@ -67,6 +68,7 @@ export function attachGameNetwork(wss, game, { heartbeatMs = HEARTBEAT_INTERVAL_
       color: player.color,
       spawn: player.spawn,
       players: roster,
+      dayStart: game.dayStart,
     })))
     broadcastToOthers(player.id, buildPlayerJoinedMessage({ playerId: player.id, color: player.color }))
 
