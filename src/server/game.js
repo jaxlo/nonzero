@@ -1,0 +1,133 @@
+// The authoritative game simulation, with no knowledge of timers or sockets.
+//
+// Why split this out? The previous server entry point created the world, the
+// WebSocket server and the timer loop in one go, so the only way to exercise
+// a tick was to start a real server and connect real sockets. Keeping the
+// simulation behind a plain `tick()` function means:
+//
+//   - tests can advance the game deterministically (call tick() N times),
+//   - the dev entry (src/server/index.js) and the production entry
+//     (src/prod.js) share one implementation instead of two drifting copies,
+//   - the timing policy (src/server/loop.js) is a separate, swappable concern.
+//
+// "Authoritative" means this world's result is the truth. Clients run the
+// same shared code to *predict* their own movement for responsiveness, but
+// whenever the two disagree, the client is corrected toward what this world
+// computed. Nothing a client sends can move its body directly; it can only
+// send input, which this world interprets.
+
+import { initRapier, createPhysicsWorld } from '../shared/physics.js'
+import { applyPlayerInput, settleAfterStep } from '../shared/rules.js'
+import { yawFromQuaternion } from '../shared/orientation.js'
+import { buildStateMessage } from '../shared/protocol.js'
+import { BROADCAST_EVERY_TICKS } from '../shared/constants.js'
+import { createPlayersRegistry } from './players.js'
+
+const OPEN = 1 // WebSocket.readyState for an open socket
+
+/**
+ * @typedef {object} Game
+ * @property {import('@dimforge/rapier3d-compat').World} world
+ * @property {ReturnType<typeof createPlayersRegistry>} players
+ * @property {() => void} tick       advance the simulation by one FIXED_DT
+ * @property {() => void} broadcast  send the current state to every player now
+ * @property {() => void} destroy    free the physics world (call once, at shutdown)
+ * @property {number} tickCount      ticks simulated so far
+ * @property {(line: string) => void} log
+ */
+
+/**
+ * Create the authoritative game: a Rapier world plus the player registry.
+ *
+ * @param {object} [options]
+ * @param {() => number} [options.now] Clock used to stamp state broadcasts, in
+ *   seconds. Injectable so tests can use a virtual clock. Defaults to
+ *   performance.now()/1000, which is monotonic (never jumps when the system
+ *   clock is adjusted), unlike Date.now().
+ * @param {(line: string) => void} [options.log] defaults to console.log
+ * @param {() => number} [options.random] source for colors and spawn points;
+ *   defaults to Math.random, tests inject a deterministic one
+ * @returns {Promise<Game>}
+ */
+export async function createGame({ now = () => performance.now() / 1000, log = console.log, random = Math.random } = {}) {
+  await initRapier() // idempotent: safe even if another world was already created
+  const world = createPhysicsWorld()
+  const players = createPlayersRegistry(world, { log, random })
+  let tickCount = 0
+
+  /** Read every player's body into the plain object the state message carries. */
+  function snapshotPlayers() {
+    const snapshot = {}
+    for (const p of players.all()) {
+      const t = p.body.translation()
+      const v = p.body.linvel()
+      snapshot[p.id] = {
+        x: t.x, y: t.y, z: t.z,
+        vx: v.x, vy: v.y, vz: v.z,
+        yaw: yawFromQuaternion(p.body.rotation()),
+      }
+    }
+    return snapshot
+  }
+
+  /**
+   * Send the current authoritative state to every connected player.
+   *
+   * The player table is the same for everyone, but `ack` is per recipient
+   * (the seq of THEIR last applied input), so each player gets their own
+   * message. With a handful of players this costs nothing measurable; with
+   * hundreds, serialise the table once and splice the ack in.
+   */
+  function broadcast() {
+    const shared = { tick: tickCount, serverTime: now(), players: snapshotPlayers() }
+    for (const p of players.all()) {
+      // A socket that is closing still sits in the registry until its 'close'
+      // event fires; skip it rather than throw.
+      if (p.ws.readyState !== OPEN) continue
+      p.ws.send(JSON.stringify(buildStateMessage({ ...shared, ack: p.inputs.ack })))
+    }
+  }
+
+  /**
+   * Advance the simulation by exactly one fixed timestep (FIXED_DT).
+   *
+   * The order mirrors the client's prediction step exactly, which is what
+   * makes prediction reproducible:
+   *   1. take one input per player from their queue and apply it through the
+   *      shared rules (a player whose queue is still buffering its first
+   *      inputs stays frozen),
+   *   2. step the physics world once,
+   *   3. apply the after-step rules (respawn anyone who fell off the world),
+   *   4. every BROADCAST_EVERY_TICKS ticks, publish the result together with
+   *      each player's ack.
+   */
+  function tick() {
+    for (const p of players.all()) {
+      const input = p.inputs.next()
+      if (input === null) continue // still buffering: body stays disabled at spawn
+      if (!p.body.isEnabled()) p.body.setEnabled(true)
+      applyPlayerInput(p.body, input, p.spawn)
+    }
+    world.step()
+    for (const p of players.all()) {
+      if (p.body.isEnabled()) settleAfterStep(p.body, p.spawn)
+    }
+    tickCount++
+    if (tickCount % BROADCAST_EVERY_TICKS === 0) broadcast()
+  }
+
+  /** Release the WASM-side memory of the physics world. Call once, at shutdown. */
+  function destroy() {
+    world.free()
+  }
+
+  return {
+    world,
+    players,
+    tick,
+    broadcast,
+    destroy,
+    log,
+    get tickCount() { return tickCount },
+  }
+}

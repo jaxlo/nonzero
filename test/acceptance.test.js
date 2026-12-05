@@ -1,0 +1,373 @@
+// Whole-system acceptance test in VIRTUAL time.
+//
+// A real server game (src/server/game.js + network.js) and two real client
+// stacks (prediction, smoothing, clock, remote interpolation) are joined by a
+// simulated link with configurable delay and seeded jitter. There are no
+// sockets and no timers: time advances only when the test says so, which makes
+// every run deterministic and fast. The client side reproduces the logic of
+// client/loop.js and client/main.js (which need a browser) step for step.
+//
+// What "no jitter" means here, measurably:
+//   - on an ideal link the local player is never corrected;
+//   - under latency and jitter, corrections are rare, at most one tick of
+//     motion each, and the DRAWN player never jumps;
+//   - remote players move continuously: no frozen frames, no catch-up jumps;
+//   - a client hitch or a server hitch is absorbed with a few small corrections
+//     and no lasting effect; input backlogs stay bounded;
+//   - R respawns on both sides without a correction, and falling off the
+//     world respawns without a correction.
+import { test, before } from 'node:test'
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import * as THREE from 'three'
+import { createGame } from '../src/server/game.js'
+import { attachGameNetwork } from '../src/server/network.js'
+import { initRapier, createPhysicsWorld, createPlayerBody } from '../src/shared/physics.js'
+import { buildInputMessage } from '../src/shared/protocol.js'
+import { createPredictor } from '../src/client/prediction.js'
+import { createCorrectionSmoother, MAX_SMOOTHED_CORRECTION } from '../src/client/smoothing.js'
+import { createClock } from '../src/client/clock.js'
+import { createRemotePlayers } from '../src/client/remote-players.js'
+import {
+  FIXED_DT, SPAWN_HEIGHT, INTERPOLATION_DELAY, INPUT_QUEUE_MAX, INPUT_BUFFER_TARGET, MOVEMENT_SPEED,
+} from '../src/shared/constants.js'
+
+before(async () => { await initRapier() })
+
+const FRAME_DT = 1 / 60
+const MAX_FRAME_DELTA = 0.1   // same guards as client/loop.js and server/loop.js
+const MAX_STEPS_PER_FRAME = 5
+
+/** Deterministic PRNG (mulberry32) so a failing run can be reproduced exactly. */
+function seeded(seed) {
+  let s = seed >>> 0
+  return () => {
+    s += 0x6D2B79F5
+    let t = s
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** A simulated network: per-channel FIFO with base delay plus uniform jitter. */
+function createLink({ time, delay, jitter, rand }) {
+  const queue = [] // { at, deliver }
+  const lastAt = new Map()
+  return {
+    send(channel, deliver) {
+      const previous = lastAt.get(channel) ?? 0
+      // TCP delivers in order, so a message can never overtake the one before it.
+      const at = Math.max(time.t + delay + (jitter > 0 ? rand() * jitter : 0), previous)
+      lastAt.set(channel, at)
+      queue.push({ at, deliver })
+    },
+    pump() {
+      queue.sort((a, b) => a.at - b.at)
+      while (queue.length > 0 && queue[0].at <= time.t) queue.shift().deliver()
+    },
+  }
+}
+
+/** A fake ws.WebSocket as seen by the server: just what network.js touches. */
+function fakeServerSocket(link, toClient) {
+  const ws = new EventEmitter()
+  ws.readyState = 1
+  ws.send = (data) => link.send(ws, () => toClient(data))
+  ws.ping = () => {}
+  ws.terminate = () => { ws.readyState = 3; ws.emit('close') }
+  return ws
+}
+
+/** The client as the browser runs it, minus rendering: see client/loop.js and client/main.js. */
+function createSimClient(name, { time, link, serverSocket, scriptFor }) {
+  const world = createPhysicsWorld()
+  const body = createPlayerBody(world, 0, SPAWN_HEIGHT, 0)
+  const predictor = createPredictor({ world, body })
+  const smoother = createCorrectionSmoother()
+  const clock = createClock({ now: () => time.t })
+  const scene = new THREE.Scene()
+  const remotes = createRemotePlayers(scene, clock)
+  const c = {
+    name, id: null, body, predictor, clock, remotes, scene,
+    acc: 0, tick: 0, prevPos: { x: 0, y: SPAWN_HEIGHT, z: 0 }, lastFrame: null, drawn: null, newestServerTime: -Infinity, lastSpeed: 0,
+    metrics: { maxDrawnJump: 0, maxPending: 0, frames: 0 },
+  }
+  const send = (msg) => link.send(c, () => serverSocket.emit('message', Buffer.from(JSON.stringify(msg))))
+
+  c.onMessage = (json) => {
+    const msg = JSON.parse(json)
+    if (msg.type === 'welcome') {
+      c.id = msg.playerId
+      body.setTranslation(msg.spawn, true)
+      body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+      c.prevPos = { ...msg.spawn }
+      c.drawn = null // the teleport to the spawn point is not a "jump"
+      predictor.setSpawn(msg.spawn)
+      predictor.reset()
+      remotes.clear()
+      for (const p of msg.players) remotes.addPlayer(p.playerId, p.color)
+    } else if (msg.type === 'playerJoined') remotes.addPlayer(msg.playerId, msg.color)
+    else if (msg.type === 'playerLeft') remotes.removePlayer(msg.playerId)
+    else if (msg.type === 'pong') clock.recordPong(msg.t)
+    else if (msg.type === 'state') {
+      clock.update(msg.serverTime)
+      c.newestServerTime = msg.serverTime
+      if (c.id === null) return
+      remotes.onState(msg, c.id)
+      const me = msg.players[c.id]
+      if (!me) return
+      const correction = predictor.reconcile(me, msg.ack)
+      if (correction) {
+        c.prevPos.x += correction.dx; c.prevPos.y += correction.dy; c.prevPos.z += correction.dz
+        smoother.absorb(correction)
+      }
+    }
+  }
+
+  /** One rendered frame, including any fixed ticks that are due (client/loop.js). */
+  c.frame = () => {
+    const frameDt = c.lastFrame === null ? FRAME_DT : Math.min(time.t - c.lastFrame, MAX_FRAME_DELTA)
+    c.lastFrame = time.t
+    c.acc += frameDt
+    const startOfFrame = body.translation()
+    const start = { x: startOfFrame.x, y: startOfFrame.y, z: startOfFrame.z }
+    let steps = 0
+    while (c.acc >= FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
+      const t = body.translation()
+      c.prevPos = { x: t.x, y: t.y, z: t.z }
+      const input = { seq: c.tick, ...scriptFor(c.name, time.t) }
+      const teleported = predictor.step(input)
+      if (teleported) { const p = body.translation(); c.prevPos = { x: p.x, y: p.y, z: p.z } } // snap, as loop.js does
+      if (c.id !== null) send(buildInputMessage(input))
+      c.acc -= FIXED_DT
+      c.tick++
+      steps++
+    }
+    if (c.acc >= FIXED_DT) c.acc = 0
+    c.metrics.maxPending = Math.max(c.metrics.maxPending, predictor.pending)
+
+    // Draw: interpolate between the previous and current physics states, plus
+    // the fading remainder of any corrections.
+    const alpha = c.acc / FIXED_DT
+    const cur = body.translation()
+    const visual = smoother.advance(frameDt)
+    const drawn = {
+      x: c.prevPos.x + (cur.x - c.prevPos.x) * alpha + visual.x,
+      y: c.prevPos.y + (cur.y - c.prevPos.y) * alpha + visual.y,
+      z: c.prevPos.z + (cur.z - c.prevPos.z) * alpha + visual.z,
+    }
+    // A respawn (R, or falling out) teleports the body: an intended snap, not a jump.
+    const teleported = Math.hypot(cur.x - start.x, cur.y - start.y, cur.z - start.z) > MOVEMENT_SPEED * MAX_FRAME_DELTA * 1.5
+    // A jump is drawn motion beyond what the body's own velocity explains. The
+    // larger of this frame's and the previous frame's speed is used, because a
+    // landing stops the body within one tick while the interpolated picture is
+    // still finishing the fall.
+    const v = body.linvel()
+    const speed = Math.hypot(v.x, v.y, v.z)
+    if (c.drawn && c.id !== null && !teleported) {
+      const moved = Math.hypot(drawn.x - c.drawn.x, drawn.y - c.drawn.y, drawn.z - c.drawn.z)
+      const explained = Math.max(speed, c.lastSpeed) * frameDt
+      c.metrics.maxDrawnJump = Math.max(c.metrics.maxDrawnJump, moved - explained)
+    }
+    c.lastSpeed = speed
+    c.drawn = drawn
+    c.metrics.frames++
+    remotes.update()
+  }
+
+  return c
+}
+
+/**
+ * Run a complete session: both clients connect at t=0 and the world runs for
+ * `duration` seconds. `onFrame(client, t)` observes every client frame.
+ * Returns the clients, the final server-side player states and backlog stats.
+ */
+async function runSession({ delay = 0, jitter = 0, seed = 1, duration = 10, scriptFor, onFrame, hitches = [] }) {
+  const time = { t: 0 }
+  const rand = seeded(seed)
+  const link = createLink({ time, delay, jitter, rand })
+  // Deterministic colors and spawns: A at x = -4, B at x = +4, both at z = 0,
+  // far enough apart that their capsules never touch (a server-side collision
+  // is something the client cannot predict, and is not what is under test).
+  const spawnDraws = [0.1, 0.0, 0.5, 0.2, 0.999, 0.5] // per player: color, x, z
+  let draw = 0
+  const game = await createGame({ now: () => time.t, log: () => {}, random: () => spawnDraws[draw++ % spawnDraws.length] })
+  const wss = Object.assign(new EventEmitter(), { clients: new Set() })
+  const detach = attachGameNetwork(wss, game, { heartbeatMs: 1e9 })
+
+  const clients = []
+  for (const name of ['A', 'B']) {
+    let client
+    const socket = fakeServerSocket(link, (data) => client.onMessage(data))
+    client = createSimClient(name, { time, link, serverSocket: socket, scriptFor })
+    wss.clients.add(socket)
+    wss.emit('connection', socket)
+    clients.push(client)
+  }
+
+  // Scheduler. Server ticks are driven like server/loop.js (accumulator with
+  // the same guards) so a server hitch sheds time the same way the real loop
+  // does. Client frames run at 60 Hz, deliberately not phase-aligned with ticks.
+  let serverAcc = 0
+  let serverLast = 0
+  let nextFrame = 0.0071
+  let maxServerPending = 0
+  const STEP = 1 / 1200
+  const inHitch = (who) => hitches.some((h) => h.who === who && time.t >= h.at && time.t < h.at + h.duration)
+
+  while (time.t < duration) {
+    time.t += STEP
+    link.pump()
+
+    if (!inHitch('server')) {
+      serverAcc += Math.min(time.t - serverLast, MAX_FRAME_DELTA)
+      serverLast = time.t
+      let steps = 0
+      while (serverAcc >= FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
+        game.tick()
+        serverAcc -= FIXED_DT
+        steps++
+      }
+      if (serverAcc >= FIXED_DT) serverAcc = 0
+      for (const p of game.players.all()) maxServerPending = Math.max(maxServerPending, p.inputs.pending)
+    }
+
+    if (time.t >= nextFrame) {
+      nextFrame += FRAME_DT
+      for (const c of clients) {
+        if (inHitch(c.name)) continue // requestAnimationFrame does not fire; the next frame sees a long delta
+        c.frame()
+        if (onFrame) onFrame(c, time.t)
+      }
+    }
+  }
+
+  // Read the server's view BEFORE detaching: detach terminates the sockets,
+  // which removes the players from the registry (as a real disconnect would).
+  const serverPlayers = new Map()
+  for (const p of game.players.all()) {
+    const t = p.body.translation()
+    serverPlayers.set(p.id, { spawn: p.spawn, position: { x: t.x, y: t.y, z: t.z } })
+  }
+  detach()
+  game.destroy()
+  return { clients, serverPlayers, maxServerPending }
+}
+
+/** Movement scripts in client time. Both players stay on the floor. */
+const scripts = {
+  A: (t) => ({
+    forward: t >= 1 && t < 2.2,
+    backward: t >= 3 && t < 4.2,
+    right: t >= 4.6 && t < 5.4,
+    left: t >= 7 && t < 8,
+    yaw: t >= 1.5 && t < 2 ? (t - 1.5) * 2 : (t >= 2 ? 1 : 0), // turn while running
+    reset: false,
+  }),
+  B: (t) => ({
+    forward: (t >= 1 && t < 2.2) || (t >= 5.5 && t < 6.7),
+    backward: t >= 3 && t < 4.2,
+    right: false, left: false, yaw: 0, reset: false,
+  }),
+}
+const scriptFor = (name, t) => scripts[name](t)
+
+/**
+ * How A sees B while B is at constant speed. B's phases are shifted by the link
+ * delay and the input buffer on the server, and the clock renders 200 ms in the
+ * past, so the windows are taken well inside each phase (in server time).
+ */
+function remoteWatcher() {
+  const m = { starved: 0, samples: 0, minStep: Infinity, maxStep: 0, prev: null }
+  const windows = [[1.6, 2.1], [3.6, 4.1], [6.1, 6.6]]
+  return {
+    metrics: m,
+    onFrame(c) {
+      if (c.name !== 'A' || !c.clock.isSynced()) return
+      const renderTime = c.clock.serverNow() - INTERPOLATION_DELAY
+      const group = c.scene.children.find((o) => o.isGroup)
+      if (!group || !group.visible) return
+      if (!windows.some(([a, b]) => renderTime >= a && renderTime <= b)) { m.prev = null; return }
+      if (renderTime > c.newestServerTime) m.starved++ // nothing newer to interpolate toward
+      if (m.prev) {
+        const step = group.position.distanceTo(m.prev)
+        m.samples++
+        m.minStep = Math.min(m.minStep, step)
+        m.maxStep = Math.max(m.maxStep, step)
+      }
+      m.prev = group.position.clone()
+    },
+  }
+}
+
+test('ideal link: walking, turning, stopping and pressing R never correct the local player', async () => {
+  const withReset = (name, t) => ({ ...scriptFor(name, t), reset: name === 'A' && t >= 6 && t < 6 + FIXED_DT })
+  const { clients, serverPlayers } = await runSession({ scriptFor: withReset })
+  const [A, B] = clients
+  for (const c of [A, B]) {
+    assert.equal(c.predictor.stats.corrections, 0, `${c.name} was corrected`)
+    assert.equal(c.predictor.stats.largestMismatch, 0, `${c.name} saw a nonzero mismatch`)
+    assert.ok(c.metrics.maxDrawnJump < 0.03, `${c.name} drawn jump ${c.metrics.maxDrawnJump}`)
+  }
+  // After R at 6 s, A walks left for one second (7..8 s): both sides must end
+  // within 10 units of A's spawn, and must agree with each other.
+  const serverA = serverPlayers.get(A.id)
+  const fromSpawn = Math.hypot(serverA.position.x - serverA.spawn.x, serverA.position.z - serverA.spawn.z)
+  assert.ok(fromSpawn <= MOVEMENT_SPEED * 1 + 0.5, `server A is ${fromSpawn} from spawn; R did not take`)
+  const ct = A.body.translation()
+  assert.ok(Math.hypot(ct.x - serverA.position.x, ct.z - serverA.position.z) < 1, 'client and server agree where A is')
+})
+
+test('80 ms +/- 60 ms jitter: corrections are rare and tiny, nothing drawn jumps, remotes move continuously, backlog is bounded', async () => {
+  const watcher = remoteWatcher()
+  const { clients, maxServerPending } = await runSession({ delay: 0.08, jitter: 0.06, seed: 7, scriptFor, onFrame: watcher.onFrame })
+  const [A] = clients
+  assert.ok(A.predictor.stats.corrections <= 6, `${A.predictor.stats.corrections} corrections`)
+  assert.ok(A.predictor.stats.largestCorrection <= MOVEMENT_SPEED * FIXED_DT + 0.01,
+    `largest correction ${A.predictor.stats.largestCorrection} exceeds one tick of motion`)
+  assert.ok(A.metrics.maxDrawnJump < 0.08, `drawn jump ${A.metrics.maxDrawnJump}`)
+  assert.ok(maxServerPending <= INPUT_QUEUE_MAX, `server backlog ${maxServerPending}`)
+  const rttTicks = Math.ceil((2 * 0.14) / FIXED_DT)
+  assert.ok(A.metrics.maxPending <= rttTicks + INPUT_BUFFER_TARGET + INPUT_QUEUE_MAX, `client pending ${A.metrics.maxPending}`)
+  const m = watcher.metrics
+  assert.ok(m.samples > 60, `too few remote samples (${m.samples})`)
+  assert.equal(m.starved, 0, 'remote interpolation ran out of snapshots')
+  const expected = MOVEMENT_SPEED * FRAME_DT
+  assert.ok(m.minStep > expected * 0.6, `remote froze: min step ${m.minStep} vs expected ${expected}`)
+  assert.ok(m.maxStep < expected * 1.5, `remote jumped: max step ${m.maxStep} vs expected ${expected}`)
+})
+
+test('a 150 ms client hitch and a 150 ms server hitch are absorbed with a few small corrections', async () => {
+  const { clients } = await runSession({
+    delay: 0.03, jitter: 0.01, seed: 3, scriptFor,
+    hitches: [{ who: 'A', at: 1.6, duration: 0.15 }, { who: 'server', at: 3.6, duration: 0.15 }],
+  })
+  const [A] = clients
+  const { corrections, largestCorrection, totalCorrection } = A.predictor.stats
+  assert.ok(corrections > 0, 'the hitches should have caused at least one correction (otherwise this test proves nothing)')
+  assert.ok(corrections <= 8, `${corrections} corrections`)
+  assert.ok(largestCorrection < MAX_SMOOTHED_CORRECTION, 'every correction was small enough to smooth')
+  // With an 80 ms time constant, an absorbed offset of size C glides at most
+  // C * (1 - e^(-1/60/0.08)) ~= 0.19 C per frame: a visible but smooth drift.
+  // Corrections that arrive close together stack, so the bound uses their sum.
+  // A pop would show up as a drawn jump equal to a whole correction.
+  assert.ok(A.metrics.maxDrawnJump <= totalCorrection * 0.25, `drawn jump ${A.metrics.maxDrawnJump} for corrections totalling ${totalCorrection}`)
+  assert.ok(A.metrics.maxDrawnJump < largestCorrection * 0.5, `drawn jump ${A.metrics.maxDrawnJump} is a pop (largest correction ${largestCorrection})`)
+})
+
+test('walking off the floor respawns on both sides without a correction', async () => {
+  const runOff = (name) => ({ forward: name === 'B', backward: false, left: false, right: false, yaw: 0, reset: false })
+  const { clients, serverPlayers } = await runSession({ scriptFor: runOff, duration: 12 })
+  const B = clients[1]
+  const serverB = serverPlayers.get(B.id)
+  // B runs at 10 units/s from within 4 units of the origin: off the 20-unit
+  // floor after ~2.5 s, below FALL_RESET_Y about 2 s later, then it respawns
+  // and runs off again. Without respawns it would be ~120 units out by now.
+  assert.equal(B.predictor.stats.corrections, 0, 'the fall and the respawn were predicted exactly')
+  assert.ok(serverB.position.z < 60, `server B at z=${serverB.position.z}: never respawned`)
+  const cb = B.body.translation()
+  assert.ok(Math.abs(serverB.position.z - cb.z) <= MOVEMENT_SPEED * 0.3,
+    `client leads the server by at most the input buffer (${serverB.position.z} vs ${cb.z})`)
+})

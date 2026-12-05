@@ -1,90 +1,128 @@
-// Client-side fixed-timestep game loop.
+// Client-side game loop: fixed-timestep prediction inside a free-running
+// render loop.
 //
-// Each fixed tick: sample input, predict (applyMovementInput + world.step),
-// record for reconciliation, and send input at the lower send rate.
-// Each render frame: interpolate the local mesh, position the camera, and
-// interpolate remote players.
+// requestAnimationFrame fires at whatever rate the display runs (60, 120,
+// 144 Hz...) and the physics must not depend on that, so real elapsed time is
+// poured into an accumulator and the simulation is stepped in whole FIXED_DT
+// chunks (shared/timestep.js), exactly like the server. Each fixed tick:
+//
+//   1. sample the input for this tick (seq = tick index),
+//   2. predict: apply it to the local body and step the local world,
+//   3. send the same input to the server.
+//
+// Each rendered frame then draws the local player interpolated between the
+// previous and current physics states (so 30 Hz physics looks smooth at any
+// frame rate), positions the camera, and updates the remote players.
+//
+// Reconciliation happens outside this file, when a state message arrives
+// (client/main.js). If it moves the body, applyCorrection() is told by how
+// much: the interpolation's previous position is shifted along so the blend
+// stays continuous, and the shift is handed to the correction smoother
+// (client/smoothing.js) so the drawn player glides to the corrected place over
+// a few frames instead of popping. The camera follows the drawn position, so
+// it glides too.
 
 import { FixedTimestepAccumulator } from '../shared/timestep.js'
-import { sampleInput, getYaw, getPitch, commitSentYaw } from './input.js'
-import { applyMovementInput } from '../shared/movement.js'
 import { orientationFromYawPitch, getCameraBasisFromYaw } from '../shared/orientation.js'
 import { buildInputMessage } from '../shared/protocol.js'
-import { INPUT_SEND_EVERY_TICKS } from '../shared/constants.js'
+import { createCorrectionSmoother } from './smoothing.js'
 
-// Prevent spiral-of-death: clamp the per-frame delta (tab backgrounded, GC
-// pause) and cap steps per frame so we shed backlog instead of amplifying it.
+// Spiral-of-death guards, same reasoning as the server loop: clamp how much
+// time one frame may add (tab was in the background, GC pause), cap the steps
+// per frame, and drop whatever is still left so alpha stays in [0, 1).
 const MAX_FRAME_DELTA = 0.1
 const MAX_STEPS_PER_FRAME = 5
 
+// Third-person camera placement relative to the player.
+const CAMERA_DISTANCE = 8
+const CAMERA_HEIGHT = 3
+
 export function startClientLoop({
-  world, playerBody, playerMesh, camera, renderer, scene,
-  network, reconciler, remotePlayers, getPlayerId, onTick,
+  playerBody, playerMesh, camera, renderer, scene,
+  input, network, predictor, remotePlayers, isReady, onFrame,
 }) {
   const acc = new FixedTimestepAccumulator()
-
+  const smoother = createCorrectionSmoother()
   let prevPos = { ...playerBody.translation() }
   let lastTime = performance.now()
 
   function renderLoop() {
     const now = performance.now()
-    acc.update(Math.min((now - lastTime) / 1000, MAX_FRAME_DELTA))
+    const frameDt = Math.min((now - lastTime) / 1000, MAX_FRAME_DELTA)
+    acc.update(frameDt)
     lastTime = now
 
     let steps = 0
     while (acc.shouldStep() && steps < MAX_STEPS_PER_FRAME) {
       prevPos = { ...playerBody.translation() }
 
-      const tick = acc.tick
-      const isSendTick = tick % INPUT_SEND_EVERY_TICKS === 0
-
-      // Commit the live yaw as the held prediction yaw BEFORE sampling, so
-      // the entire send interval predicts with one consistent yaw.
-      if (isSendTick) commitSentYaw()
-
-      const input = sampleInput(tick)
-      applyMovementInput(playerBody, input)
-      world.step()
-      reconciler.record(tick, input, playerBody)
-
-      if (isSendTick) {
-        const id = getPlayerId()
-        if (id) network.send(buildInputMessage({ playerId: id, tick, ...input }))
-      }
+      const snapshot = input.sample(acc.tick)
+      const teleported = predictor.step(snapshot)
+      // A respawn moves the body far in one tick. Interpolating from the old
+      // position would draw a one-tick glide across the map; snap instead.
+      if (teleported) prevPos = { ...playerBody.translation() }
+      // Only talk to the server once it has told us who we are (welcome).
+      if (isReady()) network.send(buildInputMessage(snapshot))
 
       acc.consume()
-      if (onTick) onTick(tick)
       steps++
     }
+    if (acc.shouldStep()) acc.reset() // still behind after the cap: shed the backlog
 
     // --- Render ---
-    if (reconciler.consumeCorrection()) {
-      prevPos = { ...playerBody.translation() }
-    }
-
     const alpha = acc.alpha()
     const cur = playerBody.translation()
+    const visual = smoother.advance(frameDt) // fading remainder of recent corrections
     const pos = {
-      x: prevPos.x + (cur.x - prevPos.x) * alpha,
-      y: prevPos.y + (cur.y - prevPos.y) * alpha,
-      z: prevPos.z + (cur.z - prevPos.z) * alpha,
+      x: prevPos.x + (cur.x - prevPos.x) * alpha + visual.x,
+      y: prevPos.y + (cur.y - prevPos.y) * alpha + visual.y,
+      z: prevPos.z + (cur.z - prevPos.z) * alpha + visual.z,
     }
 
-    // Mesh + camera use the LIVE yaw/pitch for smooth mouse rotation.
-    const yaw = getYaw()
+    // The mesh and camera use the LIVE yaw/pitch so mouse look is smooth at
+    // frame rate; the body only needs the per-tick yaw.
+    const yaw = input.getYaw()
+    const pitch = input.getPitch()
     playerMesh.position.set(pos.x, pos.y, pos.z)
     playerMesh.quaternion.copy(orientationFromYawPitch(yaw, 0))
 
-    const pitch = getPitch()
     const { forward } = getCameraBasisFromYaw(yaw, pitch)
-    camera.position.copy(playerMesh.position).addScaledVector(forward, -8)
-    camera.position.y += 3
+    camera.position.copy(playerMesh.position).addScaledVector(forward, -CAMERA_DISTANCE)
+    camera.position.y += CAMERA_HEIGHT
     camera.lookAt(playerMesh.position)
 
     remotePlayers.update()
     renderer.render(scene, camera)
+    if (onFrame) onFrame()
     requestAnimationFrame(renderLoop)
   }
 
   requestAnimationFrame(renderLoop)
+
+  return {
+    /**
+     * Reconciliation moved the body's present by this much. Shift the
+     * interpolation's "previous" position along so the blend stays continuous,
+     * and let the smoother hide the shift from the viewer.
+     * @param {{dx:number, dy:number, dz:number}} delta
+     */
+    applyCorrection(delta) {
+      prevPos.x += delta.dx
+      prevPos.y += delta.dy
+      prevPos.z += delta.dz
+      smoother.absorb(delta)
+    },
+
+    /**
+     * The body was placed somewhere new outside of a tick (the welcome message
+     * put it at the spawn point). Restart the interpolation there, so the first
+     * frames do not draw a streak from wherever the body was before.
+     */
+    snapToBody() {
+      prevPos = { ...playerBody.translation() }
+    },
+
+    /** How far the drawn player currently is from its physics position (HUD). */
+    visualOffset() { return smoother.magnitude() },
+  }
 }

@@ -1,47 +1,114 @@
-// Shared network message types and builders. Both client and server import
-// these so the wire format lives in one place. JSON for now (binary is a
-// later optimisation); correctness first.
+// The wire format: every message type, its builder, and validation of what
+// the server accepts from clients. Both sides import this file so the format
+// is defined in exactly one place.
 //
-// Wire format:
+// JSON for now. At 30 input messages/s of ~120 bytes plus 10 state messages/s,
+// a player costs a few KB/s each way, which is not worth a binary encoding
+// yet. Correctness first; compactness is a later optimisation.
 //
-// Client -> Server (input):  { type:'input', playerId, tick,
-//   forward, backward, left, right,   // booleans
-//   yaw }                              // radians
+// Client -> Server
+//   input  { type:'input', seq, forward, backward, left, right, yaw, reset }
+//          One per client tick. `seq` is the client's tick index and strictly
+//          increases. The server applies each input exactly once and reports
+//          the last one it applied in state.ack (see server/input-queue.js).
+//          `reset` is true only on the tick R was pressed (shared/rules.js).
+//   ping   { type:'ping', t }
+//          t is the client's clock; the server echoes it so the client can
+//          measure round-trip time.
 //
-// Server -> Client (state):  { type:'state', serverTime, tick,
-//   players: { [id]: { x, y, z, vx, vy, vz, rotY, color } } }
-// Velocity is authoritative: movement is impulse-based so linear velocity
-// carries between ticks. Reconciliation must restore it at the snap tick or
-// the first replayed step re-diverges.
-//
-// Server -> Client (welcome): { type:'welcome', playerId, color, spawnX, spawnZ }
-// Server -> Client (playerLeft): { type:'playerLeft', playerId }
-//
-// Client -> Server (ping): { type:'ping', t }    t = client clock seconds
-// Server -> Client (pong): { type:'pong', t }    echoed verbatim; RTT = now - t
-//   RTT corrects the clock offset for one-way latency (see client/clock.js).
+// Server -> Client
+//   welcome       { type:'welcome', playerId, color, spawn:{x,y,z}, players:[{playerId,color}] }
+//                 Sent once, on connect. `players` lists everyone already here,
+//                 so the client can create their meshes before any state arrives.
+//   playerJoined  { type:'playerJoined', playerId, color }
+//   playerLeft    { type:'playerLeft', playerId }
+//   state         { type:'state', tick, serverTime, ack,
+//                   players:{ [playerId]: {x,y,z,vx,vy,vz,yaw} } }
+//                 Sent at BROADCAST_RATE_HZ right after a tick. `ack` is
+//                 specific to the recipient: the seq of the recipient's last
+//                 input that was applied before this state was produced, or -1
+//                 if none yet. Velocity is included because the client restores
+//                 it when it rewinds to this state before replaying its inputs.
+//   pong          { type:'pong', t }   t echoed verbatim
 
 export const MSG = Object.freeze({
   INPUT: 'input',
-  STATE: 'state',
-  WELCOME: 'welcome',
-  PLAYER_LEFT: 'playerLeft',
   PING: 'ping',
+  WELCOME: 'welcome',
+  PLAYER_JOINED: 'playerJoined',
+  PLAYER_LEFT: 'playerLeft',
+  STATE: 'state',
   PONG: 'pong',
 })
 
-export const buildInputMessage = ({ playerId, tick, forward, backward, left, right, yaw }) =>
-  ({ type: MSG.INPUT, playerId, tick, forward, backward, left, right, yaw })
+// --- Builders (plain objects; callers JSON.stringify them) -------------------
 
-export const buildStateMessage = ({ serverTime, tick, players }) =>
-  ({ type: MSG.STATE, serverTime, tick, players })
+export const buildInputMessage = ({ seq, forward, backward, left, right, yaw, reset }) =>
+  ({ type: MSG.INPUT, seq, forward, backward, left, right, yaw, reset: reset === true })
 
-export const buildWelcomeMessage = ({ playerId, color, spawnX, spawnZ }) =>
-  ({ type: MSG.WELCOME, playerId, color, spawnX, spawnZ })
+export const buildPingMessage = (t) => ({ type: MSG.PING, t })
+
+export const buildWelcomeMessage = ({ playerId, color, spawn, players }) =>
+  ({ type: MSG.WELCOME, playerId, color, spawn, players })
+
+export const buildPlayerJoinedMessage = ({ playerId, color }) =>
+  ({ type: MSG.PLAYER_JOINED, playerId, color })
 
 export const buildPlayerLeftMessage = ({ playerId }) =>
   ({ type: MSG.PLAYER_LEFT, playerId })
 
-export const buildPingMessage = (t) => ({ type: MSG.PING, t })
+export const buildStateMessage = ({ tick, serverTime, ack, players }) =>
+  ({ type: MSG.STATE, tick, serverTime, ack, players })
 
 export const buildPongMessage = (t) => ({ type: MSG.PONG, t })
+
+// --- Validation of client messages -------------------------------------------
+
+/**
+ * Parse and validate one raw message from a client.
+ *
+ * The client is untrusted: it may be an old version, a buggy build, or
+ * someone poking at the socket by hand. Rather than crash the server (which
+ * would disconnect everyone) or feed garbage into the physics world (one NaN
+ * position spreads to everything it touches), anything that does not match
+ * the format exactly is dropped by returning null. Booleans are only true
+ * when they are literally `true`, so "true" or 1 does not count.
+ *
+ * @param {string} raw
+ * @returns {{type:'input', seq:number, forward:boolean, backward:boolean, left:boolean, right:boolean, yaw:number, reset:boolean}
+ *         | {type:'ping', t:number} | null}
+ */
+export function parseClientMessage(raw) {
+  let msg
+  try {
+    msg = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (msg === null || typeof msg !== 'object') return null
+
+  switch (msg.type) {
+    case MSG.INPUT: {
+      const { seq, yaw } = msg
+      if (!Number.isSafeInteger(seq) || seq < 0) return null
+      if (typeof yaw !== 'number' || !Number.isFinite(yaw)) return null
+      return {
+        type: MSG.INPUT,
+        seq,
+        forward: msg.forward === true,
+        backward: msg.backward === true,
+        left: msg.left === true,
+        right: msg.right === true,
+        yaw,
+        reset: msg.reset === true,
+      }
+    }
+    case MSG.PING:
+      if (typeof msg.t !== 'number' || !Number.isFinite(msg.t)) return null
+      return { type: MSG.PING, t: msg.t }
+    default:
+      // Unknown types are ignored on purpose: a newer client talking to an
+      // older server should degrade, not disconnect.
+      return null
+  }
+}

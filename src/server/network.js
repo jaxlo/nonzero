@@ -1,79 +1,111 @@
-// Server-side WebSocket transport.
+// Server-side WebSocket handling: the bridge between sockets and the game.
 //
-// On connect: assign id + color, send welcome. On input: store the player's
-// latest intent. On ping: echo pong. On disconnect: remove player, notify
-// others. State broadcasts are sent from the fixed-timestep loop (loop.js).
+// Attaches to ANY ws.WebSocketServer, whether it owns its own port (dev,
+// src/server/index.js) or piggybacks on the HTTP server (prod, src/prod.js).
+// Both entry points used to carry their own copy of this logic and drifted
+// apart; now there is exactly one.
 //
-// Dead-connection detection: ws doesn't auto-ping, so we run a heartbeat —
-// every 5s we mark each socket not-alive and ws.ping() it; any inbound traffic
-// flips it back alive. A socket still not-alive on the next tick (missed a
-// full interval) is terminated, which fires the normal close handler.
+// Responsibilities:
+//   - on connect:   register the player; send them `welcome` (their id, color,
+//                   spawn and the roster); tell everyone else `playerJoined`
+//   - on message:   validate (shared/protocol.js); queue an input, or answer a ping
+//   - on close:     unregister; tell everyone else `playerLeft`
+//   - heartbeat:    detect dead connections that never sent a TCP FIN
+//
+// It does NOT send state broadcasts. Those come from the fixed-timestep loop
+// through game.broadcast(), so state is published at a steady rate rather
+// than whenever a socket happens to be serviced.
 
-import { WebSocketServer } from 'ws'
-import { MSG, buildWelcomeMessage, buildPlayerLeftMessage, buildPongMessage } from '../shared/protocol.js'
+import {
+  MSG, parseClientMessage,
+  buildWelcomeMessage, buildPlayerJoinedMessage, buildPlayerLeftMessage, buildPongMessage,
+} from '../shared/protocol.js'
 
-const HEARTBEAT_INTERVAL_MS = 5000
+// How often the server pings every socket. A client that produced no traffic
+// at all (no message, no pong) for a whole interval is terminated. Without
+// this, a laptop closing its lid mid-game would leave a ghost player standing
+// in the world indefinitely, because TCP alone may never notice the peer is
+// gone. Browsers answer WebSocket pings automatically, so a healthy client
+// needs no code for this.
+export const HEARTBEAT_INTERVAL_MS = 5000
 
-function handleInput(player, msg) {
-  const input = player.input
-  input.forward = !!msg.forward
-  input.backward = !!msg.backward
-  input.left = !!msg.left
-  input.right = !!msg.right
-  if (typeof msg.yaw === 'number' && Number.isFinite(msg.yaw)) input.yaw = msg.yaw
-}
+const OPEN = 1 // WebSocket.readyState value for an open socket
 
-export function createServerNetwork({ port, players }) {
-  const wss = new WebSocketServer({ port })
+/**
+ * Wire a WebSocketServer to the game.
+ *
+ * @param {import('ws').WebSocketServer} wss
+ * @param {import('./game.js').Game} game
+ * @param {{ heartbeatMs?: number }} [options]
+ * @returns {() => void} detach: stops the heartbeat, stops accepting new
+ *   connections and terminates every connected client. Call it at shutdown
+ *   (and in tests) before closing the WebSocketServer, because the server's
+ *   close() waits for its clients to be gone.
+ */
+export function attachGameNetwork(wss, game, { heartbeatMs = HEARTBEAT_INTERVAL_MS } = {}) {
+  const { players } = game
 
-  wss.on('listening', () => console.log(`[server] WebSocket listening on ws://0.0.0.0:${port}`))
+  /** Send a message to every player except `exceptId`. */
+  function broadcastToOthers(exceptId, message) {
+    const data = JSON.stringify(message)
+    for (const p of players.all()) {
+      if (p.id !== exceptId && p.ws.readyState === OPEN) p.ws.send(data)
+    }
+  }
 
-  wss.on('connection', (ws) => {
+  function onConnection(ws) {
+    // The roster is read BEFORE adding the newcomer, so it lists everyone else.
+    const roster = [...players.all()].map((p) => ({ playerId: p.id, color: p.color }))
     const player = players.add(ws)
 
+    // Heartbeat bookkeeping: any inbound traffic proves the peer is alive.
     ws.isAlive = true
     ws.on('pong', () => { ws.isAlive = true })
 
     ws.send(JSON.stringify(buildWelcomeMessage({
-      playerId: player.id, color: player.color,
-      spawnX: player.spawn.x, spawnZ: player.spawn.z,
+      playerId: player.id,
+      color: player.color,
+      spawn: player.spawn,
+      players: roster,
     })))
+    broadcastToOthers(player.id, buildPlayerJoinedMessage({ playerId: player.id, color: player.color }))
 
     ws.on('message', (data) => {
       ws.isAlive = true
-      let msg
-      try { msg = JSON.parse(data.toString()) } catch { return }
-      if (msg.type === MSG.INPUT) handleInput(player, msg)
+      const msg = parseClientMessage(data.toString())
+      if (msg === null) return // malformed or unknown: ignore, never crash
+      if (msg.type === MSG.INPUT) player.inputs.push(msg)
       else if (msg.type === MSG.PING) ws.send(JSON.stringify(buildPongMessage(msg.t)))
     })
 
     ws.on('close', () => {
       players.remove(player.id)
-      broadcastPlayerLeft(player.id)
+      broadcastToOthers(player.id, buildPlayerLeftMessage({ playerId: player.id }))
     })
 
     ws.on('error', (err) => {
-      console.error(`[server] Player ${player.id} socket error:`, err.message)
+      // 'close' always follows 'error', so cleanup happens there; just log.
+      game.log(`[server] Player ${player.id} socket error: ${err.message}`)
     })
-  })
+  }
 
-  const heartbeatInterval = setInterval(() => {
+  wss.on('connection', onConnection)
+
+  const heartbeat = setInterval(() => {
     for (const ws of wss.clients) {
-      if (ws.readyState !== 1) continue
-      if (ws.isAlive === false) { ws.terminate(); continue }
+      if (ws.readyState !== OPEN) continue
+      if (ws.isAlive === false) {
+        ws.terminate() // fires 'close', so the handler above removes the player
+        continue
+      }
       ws.isAlive = false
       ws.ping()
     }
-  }, HEARTBEAT_INTERVAL_MS)
+  }, heartbeatMs)
 
-  wss.on('close', () => clearInterval(heartbeatInterval))
-
-  function broadcastPlayerLeft(playerId) {
-    const msg = JSON.stringify(buildPlayerLeftMessage({ playerId }))
-    for (const p of players.all()) {
-      if (p.id !== playerId && p.ws.readyState === 1) p.ws.send(msg)
-    }
+  return function detach() {
+    clearInterval(heartbeat)
+    wss.off('connection', onConnection)
+    for (const ws of wss.clients) ws.terminate()
   }
-
-  return wss
 }

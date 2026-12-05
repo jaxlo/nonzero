@@ -1,101 +1,84 @@
-// Shared input sampling and serialization format.
+// Shared input format, and the mapping from WASD intents to a movement direction.
 //
-// Per netcode.md §2:
-//   "Sample input every fixed tick, not every render frame"
-//   "Never send raw mouse deltas as 'state' — send discrete input commands"
+// An InputSnapshot is the ONLY thing a client sends about its own player, and
+// it is what both sides feed to applyMovementInput() every tick. The client
+// applies it to its predicted body immediately (so movement feels instant),
+// the server applies it to the authoritative body when it arrives, and the
+// client can re-apply a stored snapshot during reconciliation. Sending the
+// player's *position* instead would let a modified client teleport at will;
+// sending intents keeps the server in charge of what they mean.
 //
-// For step 1 (no networking) this is used by both the client (keyboard)
-// and the server (test input) to produce a uniform InputSnapshot that
-// gets applied to the physics world at each fixed tick.
-//
-// IMPORTANT: this module contains NO orientation knowledge — no sin/cos, no
-// yaw->vector mapping. The facing basis is derived from the Rapier body's
-// quaternion in shared/movement.js (the single source of truth) and passed
-// in here. inputToImpulse() only knows how to combine a {forward, right}
-// basis with the WASD intents. There is therefore structurally no way for
-// movement and facing to disagree.
-
-import { Vector3 } from 'three'
-import { MOVEMENT_SPEED, IMPULSE_MULTIPLIER, FIXED_DT } from './constants.js'
+// This module deliberately contains no orientation knowledge: no sin/cos, no
+// yaw-to-vector mapping. The facing basis is derived from the body's
+// quaternion in shared/orientation.js (the single source of truth) and passed
+// in here; this file only combines it with the WASD intents. There is
+// therefore structurally no way for movement and facing to disagree.
 
 /**
  * A snapshot of discrete input for a single fixed tick.
  *
- * yaw/pitch are carried so the body's orientation can be reconstructed from
- * the snapshot (and later serialized over the network); the movement basis
- * itself is NOT stored — it is derived from the authoritative body
- * quaternion in shared/movement.js.
- *
  * @typedef {Object} InputSnapshot
- * @property {number} tick         — the fixed-tick index this input belongs to
- * @property {boolean} forward     — W
- * @property {boolean} backward    — S
- * @property {boolean} left        — A
- * @property {boolean} right       — D
- * @property {number} yaw          — horizontal facing angle (radians)
- * @property {number} pitch        — vertical facing angle (radians)
+ * @property {number} seq        the client's tick index; the server acknowledges inputs by it
+ * @property {boolean} forward   W
+ * @property {boolean} backward  S
+ * @property {boolean} left      A
+ * @property {boolean} right     D
+ * @property {number} yaw        horizontal facing angle in radians (0 faces +Z)
+ * @property {boolean} reset     R was pressed this tick: respawn at the spawn point (one-shot)
+ * @property {number} [pitch]    vertical look angle; client-only, never sent or applied to the body
  */
 
 /**
  * Create an empty (all-false) input snapshot.
- * @param {number} tick
+ * @param {number} seq
  * @returns {InputSnapshot}
  */
-export function createEmptyInput(tick = 0) {
+export function createEmptyInput(seq = 0) {
   return {
-    tick,
+    seq,
     forward: false,
     backward: false,
     left: false,
     right: false,
     yaw: 0,
+    reset: false,
     pitch: 0,
   }
 }
 
 /**
- * Convert an InputSnapshot into a horizontal movement impulse (x, z) using a
- * pre-derived movement basis (forward / right). The basis is produced by
- * shared/orientation.js from the authoritative body quaternion — this
- * function does no trig and holds no convention knowledge; it only combines
- * the basis with the WASD intents.
+ * Combine the WASD intents with the player's ground basis into a world-space
+ * horizontal direction: a unit vector, or the zero vector when no key is held.
  *
- *   move = forward * moveZ + right * moveX
+ *   direction = forward * advance + right * strafe
  *
- * where moveZ is the forward/backward intent (W/S) and moveX is the
- * strafe intent (A/D). The result is scaled by speed, fixed dt, and the
- * impulse multiplier so the force is identical on client and server.
+ * where advance is +1 for W, -1 for S and strafe is +1 for D, -1 for A.
+ * Diagonals are normalised so that W+D is no faster than W alone. The result
+ * is a pure direction: speed and acceleration are applied by
+ * shared/movement.js, which owns the tunables.
  *
  * @param {InputSnapshot} input
- * @param {{ forward: import('three').Vector3, right: import('three').Vector3 }} basis
- * @returns {{x: number, z: number}}  — impulse vector (y is handled by gravity)
+ * @param {{ forward: {x:number,z:number}, right: {x:number,z:number} }} basis
+ *   horizontal unit vectors from orientation.js (THREE.Vector3 works too)
+ * @returns {{ x: number, z: number }}
  */
-export function inputToImpulse(input, basis) {
-  let moveX = 0 // strafe intent: +1 = right (D), -1 = left (A)
-  let moveZ = 0 // forward intent: +1 = forward (W), -1 = backward (S)
+export function inputToMoveDirection(input, basis) {
+  let strafe = 0  // +1 = right (D), -1 = left (A)
+  let advance = 0 // +1 = forward (W), -1 = backward (S)
+  if (input.forward) advance += 1
+  if (input.backward) advance -= 1
+  if (input.right) strafe += 1
+  if (input.left) strafe -= 1
 
-  if (input.forward) moveZ += 1
-  if (input.backward) moveZ -= 1
-  if (input.left) moveX -= 1
-  if (input.right) moveX += 1
+  const lengthSq = strafe * strafe + advance * advance
+  if (lengthSq === 0) return { x: 0, z: 0 }
 
-  // Normalize diagonal movement so it isn't faster than cardinal movement.
-  const lenSq = moveX * moveX + moveZ * moveZ
-  if (lenSq > 0) {
-    const len = Math.sqrt(lenSq)
-    moveX /= len
-    moveZ /= len
-  }
+  const inv = 1 / Math.sqrt(lengthSq)
+  strafe *= inv
+  advance *= inv
 
-  // Combine the (already world-space) basis vectors. No trig, no convention
-  // knowledge — the basis is the single source of truth from orientation.js.
-  const move = new Vector3()
-    .addScaledVector(basis.forward, moveZ)
-    .addScaledVector(basis.right, moveX)
-
-  const scale = MOVEMENT_SPEED * FIXED_DT * IMPULSE_MULTIPLIER
   return {
-    x: move.x * scale,
-    z: move.z * scale,
+    x: basis.forward.x * advance + basis.right.x * strafe,
+    z: basis.forward.z * advance + basis.right.z * strafe,
   }
 }

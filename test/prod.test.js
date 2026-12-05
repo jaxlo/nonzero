@@ -1,0 +1,116 @@
+// Tests the PRODUCTION entry point (src/prod.js) as a real child process:
+// static file serving, the WebSocket route, and shutdown behaviour.
+//
+// It runs with PORT=0 (any free port) and a temporary dist directory, so no
+// Vite build and no fixed port are needed.
+import { test, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { request } from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { WS_PATH } from '../src/shared/constants.js'
+import { connectTestClient } from './helpers/ws-client.js'
+
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+let child, port, distDir, exited
+
+before(async () => {
+  distDir = await mkdtemp(path.join(os.tmpdir(), 'nonzero-dist-'))
+  await mkdir(path.join(distDir, 'assets'))
+  await writeFile(path.join(distDir, 'index.html'), '<!DOCTYPE html><title>nonzero test</title>')
+  await writeFile(path.join(distDir, 'assets', 'app-abc123.js'), 'console.log("built")')
+
+  child = spawn(process.execPath, ['src/prod.js'], {
+    cwd: projectRoot,
+    env: { ...process.env, PORT: '0', NONZERO_DIST_DIR: distDir },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  exited = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })))
+  child.stderr.on('data', (d) => process.stderr.write(`[prod stderr] ${d}`))
+
+  port = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('prod.js did not report a listening port in time')), 15000)
+    child.stdout.on('data', (d) => {
+      const m = d.toString().match(/Listening on http:\/\/[^:]+:(\d+)/)
+      if (m) { clearTimeout(timer); resolve(Number(m[1])) }
+    })
+    exited.then(({ code }) => reject(new Error(`prod.js exited early with code ${code}`)))
+  })
+})
+
+after(async () => {
+  if (child.exitCode === null) child.kill('SIGTERM')
+  await exited
+  await rm(distDir, { recursive: true, force: true })
+})
+
+/** Raw HTTP GET that sends `rawPath` verbatim (fetch would normalise it). */
+function rawGet(rawPath) {
+  return new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, path: rawPath, method: 'GET' }, (res) => {
+      let body = ''
+      res.setEncoding('utf8')
+      res.on('data', (c) => { body += c })
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }))
+    })
+    req.on('error', reject)
+    req.end()
+  })
+}
+
+test('serves index.html at / with no-cache', async () => {
+  const res = await rawGet('/')
+  assert.equal(res.status, 200)
+  assert.match(res.headers['content-type'], /text\/html/)
+  assert.equal(res.headers['cache-control'], 'no-cache')
+  assert.match(res.body, /nonzero test/)
+})
+
+test('serves hashed assets with an immutable cache header and the right MIME type', async () => {
+  const res = await rawGet('/assets/app-abc123.js')
+  assert.equal(res.status, 200)
+  assert.match(res.headers['content-type'], /javascript/)
+  assert.equal(res.headers['cache-control'], 'public, max-age=31536000, immutable')
+})
+
+test('returns 404 for a missing file and 405 for non-GET methods', async () => {
+  assert.equal((await rawGet('/does-not-exist.js')).status, 404)
+  const post = await new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, path: '/', method: 'POST' }, (res) => resolve(res.statusCode))
+    req.on('error', reject)
+    req.end()
+  })
+  assert.equal(post, 405)
+})
+
+test('never serves files outside the dist directory', async () => {
+  // Several spellings of "go up one directory". Whatever the URL parser does
+  // with them, none may read package.json from the project root.
+  for (const attempt of ['/../package.json', '/%2e%2e/package.json', '/assets/..%5c..%5cpackage.json', '/assets/../../package.json']) {
+    const res = await rawGet(attempt)
+    assert.notEqual(res.status, 200, `${attempt} returned 200`)
+    assert.doesNotMatch(res.body, /"name": "nonzero"/, `${attempt} leaked package.json`)
+  }
+})
+
+test('accepts the game WebSocket on WS_PATH and refuses other upgrade paths', async () => {
+  const good = connectTestClient(`ws://127.0.0.1:${port}${WS_PATH}`)
+  const welcome = good.nextOfType('welcome')
+  await good.opened
+  assert.equal((await welcome).type, 'welcome')
+  good.close()
+  await good.closed
+
+  const bad = connectTestClient(`ws://127.0.0.1:${port}/elsewhere`)
+  await assert.rejects(bad.opened, /Unexpected server response: 404/)
+})
+
+test('exits with code 0 on SIGTERM', { skip: process.platform === 'win32' && 'Node cannot deliver signals on Windows; kill() terminates the process' }, async () => {
+  child.kill('SIGTERM')
+  const { code } = await exited
+  assert.equal(code, 0)
+})

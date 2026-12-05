@@ -102,7 +102,7 @@ export function getBasisFromQuaternion(quaternion) {
  * fly. `right` is recomputed from the horizontal forward so it stays
  * perpendicular and unit-length.
  *
- * This is what movement (inputToImpulse) consumes.
+ * This is what movement (inputToMoveDirection) consumes.
  *
  * @param {{x:number,y:number,z:number,w:number}|THREE.Quaternion} quaternion
  * @returns {{ forward: THREE.Vector3, right: THREE.Vector3 }}
@@ -185,7 +185,7 @@ export function getBasis(yaw, pitch = 0) {
  *   yaw = atan2(forward.x, forward.z)
  *
  * This is the inverse of orientationFromYawPitch for the yaw component and is
- * used to serialize the body's authoritative orientation as the single `rotY`
+ * used to serialize the body's authoritative orientation as the single `yaw`
  * field in state broadcasts. Reading it from the quaternion (rather than a
  * stored yaw float) keeps the body's quaternion the single source of truth.
  *

@@ -7,12 +7,14 @@
 	<style>
 		html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background-color: black; }
 		canvas.webgl { display: block; width: 100vw; height: 100vh; cursor: pointer; }
-		#fps-counter { position: fixed; top: 10px; right: 10px; color: white; font-family: monospace; z-index: 100; pointer-events: none; text-shadow: 2px 2px 5px purple; }
+		#hud { position: fixed; top: 10px; right: 10px; color: white; font-family: monospace; z-index: 100; pointer-events: none; text-shadow: 2px 2px 5px purple; }
+		#help { position: fixed; bottom: 10px; left: 10px; color: #ccc; font-family: monospace; z-index: 100; pointer-events: none; text-shadow: 2px 2px 5px purple; }
 	</style>
 </head>
 <body>
 	<canvas class="webgl"></canvas>
-	<div id="fps-counter"></div>
+	<div id="hud"></div>
+	<div id="help">click to look around &middot; WASD move &middot; R respawn &middot; Esc release mouse</div>
 
 	<script type="module" src="./src/client/main.js" ></script>
 </body>

@@ -1,21 +1,100 @@
 # nonzero
-Vite/Three.js frontend, Go backend
+
+A small multiplayer third-person sandbox in the browser, built as a readable
+reference for authoritative-server netcode:
+
+- **Three.js** renders, **Rapier** (`@dimforge/rapier3d-compat`) simulates
+  physics on both the browser and a **Node.js** server, and the two talk over
+  **WebSockets**.
+- Plain ES modules, no framework, no build step beyond Vite for the client.
+- Every module starts with a comment explaining what it does and, more
+  importantly, why. The code is meant to be learned from.
 
 ## Running
-`npm run dev`
 
-## Notes
-Three.js uses a right handed, Y is up, coordinate system. (OpenGL style)
-- X -> right, Y -> Up, Z-> toward the viewer (out of the screen)
+```bash
+npm ci              # install
+npm run dev         # game server on :8787 + Vite dev server on http://localhost:5173
+npm test            # unit, integration and acceptance tests (node --test, no extra dependency)
 
-Is 10hz frequent enough for network traffic?
-Get/send player yaw radians with int8? Instead of float? (~1.4° resolution)
+npm run build       # production client build into dist/
+npm run prod        # one process serving dist/ and the game on :8080 (PORT to change)
+```
 
-Free third person free camera like the Destiny tower? Would this work on mobile?
+Container (Podman or Docker):
 
+```bash
+podman build -t nonzero-prod .
+podman run --rm -p 8080:8080 localhost/nonzero-prod
+```
 
+Open two browser windows to see multiplayer. Controls: click the canvas to
+capture the mouse, **WASD** to move, mouse to look, **R** to respawn at your
+spawn point, **Esc** to release the mouse. Walking off the edge of the floor
+also respawns you. The top-right HUD shows frame rate, player count, ping,
+and two netcode diagnostics: how many times the server has corrected your
+predicted position, and how many of your inputs it has not acknowledged yet.
 
+## How it works
 
+The server owns the truth. Clients only ever send **inputs** ("during tick 812
+I held W and faced 1.3 rad"); the server applies them to its physics world and
+broadcasts everyone's position ten times a second.
 
+To make your own movement feel instant despite the round trip, the client runs
+the same movement code on its own copy of your body (**prediction**) and
+remembers every input it applied. Each input carries a sequence number; the
+server applies each exactly once and acknowledges the last one in every state
+message. The client compares its stored prediction for that exact input with
+the server's result. If they differ, it rewinds to the server's state and
+replays the inputs the server has not seen yet (**reconciliation**). Because
+both sides run identical code on identical inputs, they normally agree to the
+last bit, and corrections only happen for real causes: a late packet, or
+another player bumping into you. Small corrections are hidden by letting the
+drawn player glide for a few frames; physics itself is never fudged.
 
-Tax wealth not work
+Other players are not predicted. They are drawn 200 ms in the past,
+interpolated between the two server snapshots that bracket that moment
+(**entity interpolation**), so ten updates a second look like continuous
+motion.
+
+Read the modules in this order to follow the whole path:
+
+1. `src/shared/constants.js` – every tunable, with the reasoning for each value
+2. `src/shared/orientation.js`, `movement.js`, `rules.js` – what a tick does to a player, identically on both sides
+3. `src/server/input-queue.js`, `game.js` – how the server consumes inputs and acknowledges them
+4. `src/client/prediction.js` – prediction and replay reconciliation
+5. `src/client/smoothing.js`, `clock.js`, `remote-players.js` – what the viewer sees
+6. `src/client/loop.js`, `main.js`, `src/server/index.js`, `src/prod.js` – the wiring
+
+Three.js uses a right-handed, Y-up coordinate system: X right, Y up, Z toward
+the viewer. In this project yaw = 0 faces +Z, and `shared/orientation.js` is
+the only module allowed to turn an angle into a direction.
+
+## Tests
+
+`npm test` runs everything under `test/` with Node's built-in runner:
+
+- unit tests for orientation, movement, the gameplay rules, the input queue,
+  prediction, smoothing and the clock estimate, all against real Rapier worlds;
+- an end-to-end test that starts the real server in-process and talks to it
+  with real WebSocket clients, plus a test that runs `src/prod.js` as a child
+  process (static files, upgrade routing, shutdown);
+- `test/acceptance.test.js`, a whole-system simulation in virtual time:
+  real server and client stacks joined by a link with configurable delay,
+  seeded jitter and hitches. It asserts zero corrections on an ideal link,
+  only tiny and rare corrections under 80 ms +/- 60 ms, no frozen or jumping
+  remote players, bounded input backlogs, and that R and falling off the
+  world respawn on both sides without a correction.
+
+## Known limitations and follow-ups
+
+- No reconnect: if the connection drops the page must be reloaded.
+- The wire format is JSON. It is a few KB/s per player; a binary encoding is
+  the obvious next optimisation once that matters.
+- A client cannot predict collisions with other players (their bodies only
+  exist on the server), so bumping into someone causes a small correction.
+- The interpolation delay for remote players is fixed at 200 ms; a link with
+  more than ~100 ms of jitter will occasionally make them pause briefly.
+- There is no authentication or per-client rate limiting beyond the bounded
+  input queue and message size cap.
