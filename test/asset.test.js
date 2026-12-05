@@ -7,6 +7,8 @@ import { bakeAsset, buildAsset, meshAsset, DEFAULT_SEED } from '../src/bake/asse
 import { DEFAULT_CELL_SIZE } from '../src/bake/mesher.js'
 import { analyseMesh } from '../src/bake/report.js'
 import { box, custom, sphere, translate } from '../src/bake/sdf.js'
+import { materialIndex } from '../src/bake/palette.js'
+import { panel, tube } from '../src/bake/thin.js'
 
 const crate = { build: () => translate([0, 0.5, 0], box([2, 1, 1], 'wood')) }
 
@@ -66,4 +68,99 @@ test('bakeAsset is buildAsset and meshAsset in one call', () => {
   assert.deepEqual(baked.bounds, built.bounds)
   assert.deepEqual(baked.mesh, meshAsset(built).mesh)
   assert.deepEqual(baked.warnings, [])
+})
+
+// --- Direct geometry -----------------------------------------------------------
+
+// A wire from the crate's lid up to a point 3 m above the ground, and a sign beside it.
+const wire = () => tube([[0, 1, 0], [0, 3, 0]], 0.02, { material: 'rubber', sides: 4 })
+const sign = () => panel([[2, 0, 0], [3, 0, 0], [3, 1, 0], [2, 1, 0]], { material: 'paint.red' })
+
+test('build() may return thin meshes with the tree, and the visual mesh is both', () => {
+  const solid = bakeAsset(crate)
+  const baked = bakeAsset({ build: () => ({ tree: crate.build(), thin: [wire(), sign()] }) })
+  const added = wire().materials.length + sign().materials.length
+  assert.equal(baked.mesh.materials.length, solid.mesh.materials.length + added)
+  assert.deepEqual(baked.mesh.positions.subarray(0, solid.mesh.positions.length), solid.mesh.positions, 'the meshed tree comes first')
+  const tail = [...baked.mesh.materials.subarray(solid.mesh.materials.length)]
+  assert.deepEqual(new Set(tail), new Set([materialIndex('rubber'), materialIndex('paint.red')]), 'thin materials are palette names')
+  assert.deepEqual(baked.bounds.max, [3, 3, 0.5], 'the bounds contain the thin parts')
+  assert.ok(Math.abs(baked.bounds.min[0] - -1) < 1e-6)
+})
+
+test('an asset may be thin geometry only, as one mesh or a list', () => {
+  const cable = bakeAsset({ build: () => ({ thin: wire() }) })
+  assert.equal(cable.tree, null)
+  assert.deepEqual(cable.mesh, wire())
+  assert.equal(cable.collision, null, 'nothing to collide with')
+  assert.equal(cable.cacheable, true)
+  assert.deepEqual(bakeAsset({ build: () => ({ thin: [wire()] }) }).mesh, wire())
+})
+
+test('thin geometry is part of the hash', () => {
+  const withWire = (radius) => ({ build: () => ({ tree: crate.build(), thin: tube([[0, 1, 0], [0, 3, 0]], radius, { material: 'rubber' }) }) })
+  assert.equal(buildAsset(withWire(0.02)).hash, buildAsset(withWire(0.02)).hash)
+  assert.notEqual(buildAsset(withWire(0.02)).hash, buildAsset(withWire(0.03)).hash)
+  assert.notEqual(buildAsset(withWire(0.02)).hash, buildAsset(crate).hash)
+  const painted = { build: () => ({ tree: crate.build(), thin: tube([[0, 1, 0], [0, 3, 0]], 0.02, { material: 'metal' }) }) }
+  assert.notEqual(buildAsset(withWire(0.02)).hash, buildAsset(painted).hash, 'a thin material')
+})
+
+test('build() returning anything else is refused', () => {
+  const refused = /build\(\) must return an SDF tree, or \{ tree, thin \}/
+  assert.throws(() => buildAsset({ build: () => undefined }), refused)
+  assert.throws(() => buildAsset({ build: () => ({}) }), refused)
+  assert.throws(() => buildAsset({ build: () => ({ thin: [] }) }), refused)
+  assert.throws(() => buildAsset({ build: () => ({ tree: 'a box' }) }), refused)
+  assert.throws(() => buildAsset({ build: () => ({ thin: [{ positions: [0, 0, 0], materials: [0] }] }) }), refused)
+  assert.throws(() => buildAsset({ build: () => ({ tree: crate.build(), collisionTree: 'a box' }) }), /collisionTree must be an SDF tree/)
+})
+
+// --- Collision -------------------------------------------------------------------
+
+test('the default collision mesh is the meshed tree itself, without the thin parts', () => {
+  const baked = bakeAsset({ build: () => ({ tree: crate.build(), thin: wire() }) })
+  assert.deepEqual(baked.collision, bakeAsset(crate).mesh)
+  const once = meshAsset(buildAsset(crate))
+  assert.equal(once.collision, once.mesh, 'for a tree-only asset it is the same object: no second meshing pass')
+})
+
+test('collision: false gives no collision mesh', () => {
+  const baked = bakeAsset({ collision: false, build: crate.build })
+  assert.equal(baked.collision, null)
+  assert.ok(baked.mesh.materials.length > 0)
+  assert.notEqual(buildAsset({ collision: false, build: crate.build }).hash, buildAsset(crate).hash)
+})
+
+test('collisionCellSize meshes the collision on its own grid', () => {
+  const big = { build: () => translate([0, 2, 0], box([4, 4, 4], 'stone')) }
+  const coarse = bakeAsset({ collisionCellSize: 1, build: big.build })
+  const same = bakeAsset(big)
+  assert.deepEqual(coarse.mesh, same.mesh, 'the visual mesh is untouched')
+  assert.ok(coarse.collision.materials.length < same.collision.materials.length / 4, 'far fewer triangles to collide with')
+  assert.equal(analyseMesh(coarse.collision).closed, true)
+  assert.notEqual(buildAsset({ collisionCellSize: 1, build: big.build }).hash, buildAsset(big).hash)
+})
+
+test('collisionTree replaces the shape that is collided with, also for an asset that is thin only', () => {
+  const post = () => translate([0, 1, 0], box([0.5, 2, 0.5], 'metal'))
+  const ornate = bakeAsset({ build: () => ({ tree: crate.build(), collisionTree: post() }) })
+  assert.deepEqual(ornate.mesh, bakeAsset(crate).mesh)
+  assert.deepEqual(ornate.collision, bakeAsset({ build: post }).mesh)
+
+  const railing = bakeAsset({ build: () => ({ thin: wire(), collisionTree: post() }) })
+  assert.deepEqual(railing.mesh, wire())
+  assert.deepEqual(railing.collision, bakeAsset({ build: post }).mesh)
+
+  const hash = (collisionTree) => buildAsset({ build: () => ({ tree: crate.build(), collisionTree }) }).hash
+  assert.notEqual(hash(post()), hash(translate([0, 1, 0], box([0.5, 2, 1], 'metal'))), 'the collision tree is part of the hash')
+  const blob = custom((x, y, z) => Math.hypot(x, y - 1, z) - 1, { min: [-1, 0, -1], max: [1, 2, 1] }, 'stone')
+  assert.equal(buildAsset({ build: () => ({ tree: crate.build(), collisionTree: blob }) }).cacheable, false)
+})
+
+test('a collision tree too thin for its grid gets its own warning', () => {
+  const thinPost = { build: () => ({ tree: crate.build(), collisionTree: translate([0, 1, 0], box([0.1, 2, 0.1], 'metal')) }) }
+  const { warnings } = meshAsset(buildAsset(thinPost))
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /^collision: 1 box of 'metal' 0\.100 m thick/)
 })

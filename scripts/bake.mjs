@@ -21,12 +21,14 @@
 // -------------------------
 // (plus one file for the whole directory, assets.txt, see "Deleted and
 // renamed assets")
-//   <name>.mesh.bin   the triangles (src/shared/mesh-format.js)
+//   <name>.mesh.bin   the triangles that are drawn (src/shared/mesh-format.js)
 //   <name>.png        four views of the mesh with a 2 m figure for scale
 //                     (src/bake/preview.js explains how to read the sheet)
-//   <name>.json       the cache hash, the cell size, the tree's bounds, the
-//                     thin-feature warnings, and `report`: what
-//                     src/bake/report.js measured on the finished mesh
+//   <name>.json       the cache hash, the cell size, the bounds, the
+//                     thin-feature warnings, `collisionTriangles` (the size
+//                     of the mesh a player collides with, 0 for none), and
+//                     `report`: what src/bake/report.js measured on the
+//                     finished mesh
 //
 // The picture and the report are the feedback loop of design.md A6: asset
 // code is written without seeing the shape, so the bake shows it. A file
@@ -45,6 +47,13 @@
 //     },
 //   }
 //
+// - build() may also return { tree, thin, collisionTree }, any of them left
+//   out. `thin` is direct geometry from src/bake/thin.js (a mesh or an array
+//   of meshes) for what the grid cannot hold: cables, railings, signs. It is
+//   drawn and never collided with. `collisionTree` is a simpler shape to
+//   collide with instead of `tree`. On the module, `collision: false` means
+//   nothing collides and `collisionCellSize` meshes the collision on its own
+//   grid. The header of src/bake/asset.js explains all of this.
 // - `params` is an object of options for variants of the asset. This script
 //   passes {}, so build() must supply its own defaults; scene placements
 //   (design.md A5) will pass real values later.
@@ -199,14 +208,15 @@ async function bakeFile(file, outDir) {
     return { name, skipped: true, triangles: previous.triangles, seconds: 0, warnings: previous.warnings }
   }
 
-  const { mesh, warnings } = meshAsset(built)
+  const { mesh, collision, warnings } = meshAsset(built)
   const triangles = mesh.materials.length
+  const collisionTriangles = collision ? collision.materials.length : 0
 
   // The mesh and its picture go first and the hash last, so a bake that is
   // interrupted in between is redone instead of being trusted.
   await writeFile(meshFile, encodeMesh(mesh))
   await writeFile(previewFile, renderViews(mesh, { paletteRGB: paletteRGB() }))
-  const info = { name, hash, cellSize: built.cellSize, triangles, bounds: built.bounds, warnings, report: analyseMesh(mesh) }
+  const info = { name, hash, cellSize: built.cellSize, triangles, collisionTriangles, bounds: built.bounds, warnings, report: analyseMesh(mesh) }
   await writeFile(infoFile, JSON.stringify(info, null, 2) + '\n')
   return { name, skipped: false, triangles, seconds: (performance.now() - started) / 1000, warnings }
 }
