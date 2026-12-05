@@ -16,7 +16,7 @@
 // computed. Nothing a client sends can move its body directly; it can only
 // send input, which this world interprets.
 
-import { initRapier, createPhysicsWorld, getCharacterState } from '../shared/physics.js'
+import { initRapier, createPhysicsWorld, getCharacterState, FLAT_FLOOR } from '../shared/physics.js'
 import { applyPlayerInput, settleAfterStep } from '../shared/rules.js'
 import { yawFromQuaternion } from '../shared/orientation.js'
 import { buildStateMessage } from '../shared/protocol.js'
@@ -48,14 +48,15 @@ const OPEN = 1 // WebSocket.readyState for an open socket
  * @param {(line: string) => void} [options.log] defaults to console.log
  * @param {() => number} [options.random] source for colors and spawn points;
  *   defaults to Math.random, tests inject a deterministic one
- * @param {import('../shared/physics.js').Level} [options.level] static geometry;
- *   defaults to the flat floor. Every client must build its world from the same level.
+ * @param {import('../shared/physics.js').Level} [options.level] static geometry
+ *   and, if it has any, the spawn points; defaults to the flat floor. Every
+ *   client must build its world from the same level.
  * @returns {Promise<Game>}
  */
-export async function createGame({ now = () => performance.now() / 1000, log = console.log, random = Math.random, level } = {}) {
+export async function createGame({ now = () => performance.now() / 1000, log = console.log, random = Math.random, level = FLAT_FLOOR } = {}) {
   await initRapier() // idempotent: safe even if another world was already created
   const world = createPhysicsWorld(level)
-  const players = createPlayersRegistry(world, { log, random })
+  const players = createPlayersRegistry(world, { log, random, spawns: level.spawns })
   let tickCount = 0
   // The day/night cycle (design.md D14) needs no simulation: the time of day
   // is a pure function of the clock and of when a day began
