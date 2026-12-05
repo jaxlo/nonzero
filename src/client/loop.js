@@ -57,7 +57,10 @@ export function startClientLoop({
       prevPos = { ...playerBody.translation() }
 
       const snapshot = input.sample(acc.tick)
-      predictor.step(snapshot)
+      const teleported = predictor.step(snapshot)
+      // A respawn moves the body far in one tick. Interpolating from the old
+      // position would draw a one-tick glide across the map; snap instead.
+      if (teleported) prevPos = { ...playerBody.translation() }
       // Only talk to the server once it has told us who we are (welcome).
       if (isReady()) network.send(buildInputMessage(snapshot))
 

@@ -57,13 +57,18 @@ export function readBodyState(body) {
 export function createPredictor({ world, body, spawn = { x: 0, y: SPAWN_HEIGHT, z: 0 } }) {
   /** @type {{ seq: number, input: object, state: ReturnType<typeof readBodyState> }[]} oldest first */
   let history = []
-  const stats = { corrections: 0, largestCorrection: 0, largestMismatch: 0 }
+  const stats = { corrections: 0, largestCorrection: 0, totalCorrection: 0, largestMismatch: 0 }
 
-  /** One simulated tick for this body, identical to the server's per-player sequence. */
+  /**
+   * One simulated tick for this body, identical to the server's per-player
+   * sequence. Returns true if the body was teleported (a reset or a respawn),
+   * so the renderer can snap instead of interpolating across the jump.
+   */
   function simulate(input) {
     applyPlayerInput(body, input, spawn)
     world.step()
-    settleAfterStep(body, spawn)
+    const respawned = settleAfterStep(body, spawn)
+    return input.reset === true || respawned
   }
 
   return {
@@ -71,11 +76,13 @@ export function createPredictor({ world, body, spawn = { x: 0, y: SPAWN_HEIGHT, 
      * Predict one tick: apply the input through the shared rules, step the
      * world, remember the result.
      * @param {import('../shared/input.js').InputSnapshot & { seq: number }} input
+     * @returns {boolean} true if this tick teleported the body (reset/respawn)
      */
     step(input) {
-      simulate(input)
+      const teleported = simulate(input)
       history.push({ seq: input.seq, input, state: readBodyState(body) })
       if (history.length > PREDICTION_HISTORY_MAX) history.shift()
+      return teleported
     },
 
     /** The spawn point the reset and fall rules use. Comes from the welcome message. */
@@ -125,8 +132,10 @@ export function createPredictor({ world, body, spawn = { x: 0, y: SPAWN_HEIGHT, 
         dz: after.z - presentBefore.z,
         mismatch,
       }
+      const size = Math.hypot(correction.dx, correction.dy, correction.dz)
       stats.corrections++
-      stats.largestCorrection = Math.max(stats.largestCorrection, Math.hypot(correction.dx, correction.dy, correction.dz))
+      stats.largestCorrection = Math.max(stats.largestCorrection, size)
+      stats.totalCorrection += size
       return correction
     },
 
