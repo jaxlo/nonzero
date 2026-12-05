@@ -24,7 +24,7 @@ npm run build       # vite build -> dist/
 npm run prod        # node src/prod.js: dist/ and the WebSocket on one port ($PORT, default 8080); build first
 ```
 
-Single file or test: `node --test test/prediction.test.js`, or `node --test --test-name-pattern="respawn" "test/**/*.test.js"`.
+Single file: `node --test test/prediction.test.js`. To filter by name, combine `--test-name-pattern` with a single file only. Across the whole glob, a file whose tests are all filtered out still runs its top-level `before` hook (an in-process server) but never its `after`, so the command never exits.
 
 Container: `podman build -t nonzero-prod .` then `podman run --rm -p 8080:8080 localhost/nonzero-prod` (the Containerfile runs the build and `src/prod.js`).
 
@@ -34,7 +34,7 @@ Production knobs: `PORT`, and `NONZERO_DIST_DIR` to serve built files from anoth
 
 ### Layers under `src/`
 
-- `shared/` is imported by both sides and is the point of the design: anything that affects a body's motion lives here so client prediction and server authority run the same code. `constants.js` (every tunable, with reasoning), `physics.js` (world factory), `orientation.js`, `movement.js`, `rules.js` (the per-tick sequence), `input.js`, `protocol.js`, `timestep.js`.
+- `shared/` is imported by both sides and is the point of the design: anything that affects a body's motion lives here so client prediction and server authority run the same code. `constants.js` (every shared tunable, with reasoning; the render-only tunables for correction smoothing and the clock estimate sit at the top of `client/smoothing.js` and `client/clock.js`), `physics.js` (world factory), `orientation.js`, `movement.js`, `rules.js` (the per-tick sequence), `input.js`, `protocol.js`, `timestep.js`.
 - `server/`: `game.js` is the transport-free simulation (`createGame()` with a plain `tick()`), `loop.js` the stoppable timer, `network.js` wires any `ws.WebSocketServer` to the game, `input-queue.js` the per-player input policy, `players.js` the registry. `index.js` is the dev entry (standalone WebSocket server on `WS_PORT`).
 - `src/prod.js` is the production entry: one HTTP server for `dist/` plus WebSocket upgrades on `WS_PATH`, reusing the same three server modules. Only static serving and shutdown live here.
 - `client/`: `main.js` wires everything; `loop.js` runs fixed ticks inside requestAnimationFrame; `prediction.js`, `smoothing.js`, `clock.js`, `remote-players.js`, `input.js`, `network.js`, `renderer.js`, `hud.js`, `physics.js`, `player.js`.
@@ -70,7 +70,7 @@ All under `test/`, run by `npm test`:
 - `server.test.js` starts the real server in-process on a free port and talks to it with `ws` clients (`test/helpers/ws-client.js` has promise helpers). `prod.test.js` runs `src/prod.js` as a child process with `PORT=0` and a temporary dist directory.
 - `acceptance.test.js` is the whole-system simulation in **virtual time**: real server and client stacks over a simulated link with seeded jitter and hitches. It encodes what "no jitter" means (zero corrections on an ideal link, one-tick corrections at most under jitter, no frozen or jumping remotes, bounded backlogs, respawns without corrections). Add a scenario there when changing netcode behaviour; its client reproduces `client/loop.js` logic, so keep the two in step.
 
-Gotchas: Rapier vectors are class instances, so compare fields rather than `assert.deepEqual` against a plain object. Node cannot deliver signals on Windows, so the prod exit-code test is skipped there. Server tests pass `log: () => {}` to `createGame` to keep output quiet.
+Gotchas: Rapier vectors are class instances, so compare fields rather than `assert.deepEqual` against a plain object. Node cannot deliver signals on Windows, so the prod exit-code test is skipped there. Server tests pass `log: () => {}` to `createGame` to keep output quiet. `PORT=0` means "any free port" and `prod.js` logs the real one; parse the variable explicitly, never with `Number(x) || default`, which turns 0 into the default. On Windows a wildcard bind on a port can succeed while another process already holds `127.0.0.1` on it, so a "Listening" line does not prove the port is yours.
 
 ## History
 

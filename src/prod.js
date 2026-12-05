@@ -11,7 +11,8 @@
 //   - graceful shutdown on SIGINT/SIGTERM (what `podman stop` sends).
 //
 // Environment:
-//   PORT              port to listen on (default 8080)
+//   PORT              port to listen on (default 8080); 0 asks the OS for any
+//                     free port, which the tests use, and the real port is logged
 //   NONZERO_DIST_DIR  directory of built client files (default ../dist)
 //
 // Run `npm run build` before `npm run prod`, or use the Containerfile, which
@@ -31,7 +32,24 @@ import {
 } from './shared/constants.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const PORT = Number(process.env.PORT) || 8080
+
+/**
+ * Read a port from an environment variable. An unset or empty variable means
+ * the default. Note the obvious `Number(value) || fallback` is WRONG here:
+ * PORT=0 ("any free port") is falsy and would silently become the default,
+ * which once made the test suite bind the real 8080 and talk to whatever else
+ * was listening there.
+ */
+function portFromEnv(value, fallback) {
+  if (value === undefined || value === '') return fallback
+  const port = Number(value)
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error(`PORT must be an integer between 0 and 65535, got "${value}"`)
+  }
+  return port
+}
+
+const PORT = portFromEnv(process.env.PORT, 8080)
 const DIST_DIR = path.resolve(process.env.NONZERO_DIST_DIR || path.join(here, '..', 'dist'))
 
 // ---------------------------------------------------------------------------

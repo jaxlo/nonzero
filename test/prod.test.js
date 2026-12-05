@@ -2,7 +2,9 @@
 // static file serving, the WebSocket route, and shutdown behaviour.
 //
 // It runs with PORT=0 (any free port) and a temporary dist directory, so no
-// Vite build and no fixed port are needed.
+// Vite build and no fixed port are needed. (PORT=0 only works because prod.js
+// parses the variable explicitly; `Number(x) || 8080` would turn 0 into 8080
+// and make this file collide with whatever else listens on that port.)
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -100,10 +102,15 @@ test('never serves files outside the dist directory', async () => {
 test('accepts the game WebSocket on WS_PATH and refuses other upgrade paths', async () => {
   const good = connectTestClient(`ws://127.0.0.1:${port}${WS_PATH}`)
   const welcome = good.nextOfType('welcome')
-  await good.opened
-  assert.equal((await welcome).type, 'welcome')
-  good.close()
-  await good.closed
+  try {
+    await good.opened
+    assert.equal((await welcome).type, 'welcome')
+  } finally {
+    // Always close, even when the assertion fails: an open socket would keep
+    // this file's process alive and turn one failure into a hung test run.
+    good.close()
+    await good.closed
+  }
 
   const bad = connectTestClient(`ws://127.0.0.1:${port}/elsewhere`)
   await assert.rejects(bad.opened, /Unexpected server response: 404/)
