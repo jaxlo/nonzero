@@ -11,8 +11,9 @@
 // never collided with. Overlapping sheets are stacked 2 mm apart so they
 // never fight for the same depth.
 //
-// Puddles are jittered quads: a damp patch of `concrete.wet` with small
-// pools of the darkest ground colour (`asphalt.wet`) in it; then dead
+// Puddles are jittered quads with a diamond over each (an eight-cornered
+// blot): a damp patch of `concrete.wet` with small pools of sky-coloured
+// water (`glass`) in it; then dead
 // leaves, a strip of wet moss at each long edge, and one drain grating in
 // the middle of the run.
 
@@ -47,6 +48,14 @@ export default {
         [x + w / 2 + j() * w, h, z - d / 2 + j() * d],
         [x - w / 2 + j() * w, h, z - d / 2 + j() * d],
       ], { material, doubleSided: false }))
+      // Big blobs get a diamond on top at the same height, so the outline
+      // is an eight-cornered blot rather than a tile. Same material, same
+      // plane: the two cannot fight.
+      if (w > 0.3) {
+        parts.push(panel([
+          [x, h, z + 0.55 * d], [x + 0.55 * w, h, z], [x, h, z - 0.55 * d], [x - 0.55 * w, h, z],
+        ], { material, doubleSided: false }))
+      }
     }
 
     // Wet moss along both long edges (where the walls are).
@@ -55,15 +64,18 @@ export default {
 
     // Puddles: a damp patch of wet concrete a metre or two across, with two
     // or three small pools of standing water in it. Sizes are absolute, not
-    // a share of the patch: a puddle is a puddle in a yard or an alley, and
-    // the darkest colour over a big area reads as a hole, not as water.
+    // a share of the patch: a puddle is a puddle in a yard or an alley. The
+    // pools are `glass` (the colour of glass catching the sky): standing
+    // water is the sky seen in the ground, and the darkest ground colour
+    // there read as a hole, not as water (it was tried; in the game every
+    // pool was a black pit).
     for (let p = 0; p < puddles; p++) {
       const cx = rng.range(-hw * 0.5, hw * 0.5)
       const cz = rng.range(-hd * 0.8, hd * 0.8)
       blob(cx, cz, rng.range(1, 1.75), rng.range(1.25, 2.25), 'concrete.wet')
       const n = 2 + Math.floor(rng.next() * 2)
       for (let k = 0; k < n; k++) {
-        blob(cx + rng.range(-0.3, 0.3), cz + rng.range(-0.5, 0.5), rng.range(0.35, 0.7), rng.range(0.45, 0.9), 'asphalt.wet')
+        blob(cx + rng.range(-0.3, 0.3), cz + rng.range(-0.5, 0.5), rng.range(0.35, 0.7), rng.range(0.45, 0.9), 'glass')
       }
     }
 
