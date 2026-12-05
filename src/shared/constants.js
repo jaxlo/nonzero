@@ -26,10 +26,14 @@ export const BROADCAST_EVERY_TICKS = Math.round(TICK_RATE_HZ / BROADCAST_RATE_HZ
 // server/input-queue.js and client/prediction.js for why that matters.
 
 // Remote players are rendered this far in the past (seconds) so that there is
-// always a pair of received snapshots to interpolate between. At 10 Hz
-// broadcasts (100 ms apart), 150 ms leaves 1.5 snapshots of cushion against
-// network jitter, at the price of seeing others 150 ms late.
-export const INTERPOLATION_DELAY = 0.15
+// always a pair of received snapshots to interpolate between. The clock
+// estimate (client/clock.js) is anchored to the fastest-arriving packets, so
+// this delay has to cover one broadcast interval (100 ms at 10 Hz) plus the
+// jitter of a slow packet. 200 ms = two snapshots of cushion, the usual choice
+// in Quake/Source-style netcode, tolerating about 100 ms of jitter before a
+// remote player has to pause and catch up. The price is seeing others 200 ms
+// late, which the player cannot perceive without a reference.
+export const INTERPOLATION_DELAY = 0.2
 
 // --- Client-side prediction and reconciliation -------------------------------
 // Position mismatch (units) between the client's prediction and the server's
