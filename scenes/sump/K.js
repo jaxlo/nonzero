@@ -108,6 +108,23 @@ const masts = [
   // On the balcony's rim, north, east and south of the Root (+X is west).
   [0, 6.5, 180 * DEG, null], [-6.5, 0, 90 * DEG, 'neon.cyan'], [0, -6.5, 0, null],
 ]
+// Planter troughs hung outside the railing, vines spilling down: [x, z, yaw
+// (as for masts), hang]. Over a lane (the market lane west of the market
+// run, the alley's terrace south of k-terrace) the vines stop at 1.4 m, so
+// they stay above 4.5 m; over the void, the court and the market's stalls
+// they hang longer.
+const planters = [
+  [29.75, -22, 0, 2], // the landing, over the void: the first green on the way up
+  [31.5, -9, -90 * DEG, 1.4], [29, 19, 90 * DEG, 2],
+  [21, 25.5, 0, 1.4], [5, 25.5, 0, 1.4],
+  // On the balcony's rim, on the far side from the spur, either side of the
+  // cyan sign.
+  ...[0.75, 1.25].map((t) => {
+    const a = t * Math.PI
+    return [6.5 * Math.cos(a), 6.5 * Math.sin(a), Math.atan2(-Math.cos(a), -Math.sin(a)), 2]
+  }),
+]
+
 const mastTop = ([x, z, yaw]) => [x - 0.1 * Math.sin(yaw), DECK + MAST_TOP, z - 0.1 * Math.cos(yaw)]
 
 // Cables between mast tops, in chains along the runs.
@@ -139,6 +156,7 @@ export default {
     ...brackets,
     ...masts.map(([x, z, yaw, sign], i) => ({ asset: 'catwalk/mast', at: [x, DECK, z], yaw, params: { sign }, seed: i })),
     ...cables,
+    ...planters.map(([x, z, yaw, hang], i) => ({ asset: 'catwalk/planter', at: [x, DECK, z], yaw, params: { hang }, seed: 40 + i })),
   ],
   points: {
     'catwalk-stairs-head': { x: -24, y: 9, z: 37.75 },
