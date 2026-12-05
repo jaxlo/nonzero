@@ -67,8 +67,10 @@ const WIREFRAME_MATERIAL = new THREE.MeshBasicMaterial({ color: 0x33ff88, wirefr
  * bookkeeping. The price is twofold. The override replaces each object's own
  * shader, so anything a custom vertex shader does (moving vertices, posing an
  * avatar) is not shown; such an object appears as its untransformed geometry.
- * And THREE.Line objects (the players' forward markers) disappear: Three.js
- * builds a wireframe from an object's triangles, and a line has none.
+ * The avatars (client/avatars.js) therefore stand in their bind pose, each
+ * where it is and facing its way. And a THREE.Line would disappear (the
+ * scene has none at present): Three.js builds a wireframe from an object's
+ * triangles, and a line has none.
  *
  * @param {THREE.Scene} scene
  * @param {boolean} on
