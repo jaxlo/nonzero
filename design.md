@@ -10,14 +10,16 @@ Implemented so far (2026-12-05): the profiler, feature registry and dynamic
 resolution (D3, D13, D15); the SDF library, the bake with sharp-edge
 meshing and planar simplification, and the preview and report loop (D5, D6,
 D7, D8, A1, A2, A6); thin geometry in assets (A3); scenes as data, baked
-into one world mesh and one collision mesh with their checks, and a test
-scene, `scenes/testyard.js` (A5, D9, D10); the kinematic controller without
-player-to-player collision (D19, D20). Merged as modules with tests, but
-not yet called by the bake or the client: the rig and the avatar's skeleton
-and clips (D12, A4), the colormap (D4), the time of day with `dayStart` in
-the welcome message (D14, D22), and the measured blockout of the Sump with
-its layout rules (A5, section 6). No baked mesh is drawn or collided with
-yet. Everything else is still design.
+into one world mesh and one collision mesh with their checks (A5, D9, D10);
+the kinematic controller without player-to-player collision (D19, D20); the
+physics world built from the baked collision mesh on both sides, and camera
+collision (D9, D18); the world shader with the colormap, the sky and the
+server-synchronised time of day (D1, D2, D4, D14, D16, D22); instanced,
+animated avatars (D12, A4); the bake under Node's permission model, in part
+(A8). All of it runs together on a test scene, `scenes/testyard.js`, which
+is the level (`LEVEL_NAME`). Not built: the plaza itself (section 6 exists
+only as a measured blockout with its layout rules), neon halos (D17), the
+authoring guide as one document (A7), and the measurements of section 9.
 The change log at the end lists what differed from the plan.
 
 **Status legend**
@@ -384,6 +386,14 @@ Design rules that follow:
   The scene's collision file is the placed assets' collision meshes moved
   and concatenated: one mesh, so one collider, but not a union. Surfaces
   inside other solids (the ground under a wall) are still in it.
+  With the sharp mesher and planar simplification merged (D6), both
+  meshes are small: the test yard is 5 146 triangles to draw and 3 136 to
+  collide with, where surface nets gave 41 486 and 43 256. A separate
+  `collisionTree` is meshed with the asset's own `soft` and `simplify`.
+  The cost per player follows the triangles under the capsule (measured on
+  the unsimplified yard: about 17 ms a tick for 200 players, against
+  1.5 ms on boxes), so merged floors are also what keeps the server cheap;
+  it has not been measured again on the simplified yard.
 - **Revisit when (added):** collision triangles dominate the server's step
   time. Then give the large flat assets a `collisionCellSize`, or mesh the
   scene's collision as one union so that buried surfaces disappear.
@@ -463,8 +473,14 @@ Design rules that follow:
   mid-fade); the instance carries one row of the pose texture, worked out
   on the CPU, instead of a clip and a phase; and the grounded state comes
   from the vertical velocity the wire already carries, not from the drawn
-  velocity. The shading is a fixed light in the avatar's own shader until
-  it joins the world shader (D1, D4).
+  velocity. The parts are meshed soft (surface nets), because the
+  rounding of every edge is the figure's bevel; meshed sharp like the
+  world they are plain boxes and 180 triangles. The shading is still a
+  fixed light in the avatar's own shader, with no time of day, so figures
+  are as bright at midnight as at noon. Joining the world shader (D1, D4)
+  was looked at when the branches were merged and left alone: the world's
+  light selects a colormap row for a palette entry, and a player's colour
+  is free RGB, so it needs a decision first (open question Q10).
 
 ### D13. Crowd size: design for 200, fall back to 50 `DECIDED`
 
@@ -943,6 +959,15 @@ utility carts and kei trucks, which are parked props in this version.
   - Alleys are at least 3.5 m wide and open to the sky.
   - Nothing roofs a walkable area below 6 m. The catwalk crosses the alley
     and the trench at +6 m above the walking surface or higher.
+    As implemented (2026-12-05, `src/bake/blockout-check.js`): one
+    exemption. The footbridge is a 0.25 m deck at plaza level over the
+    -3 m trench, which leaves 2.75 m; 6 m of clearance there would need a
+    pit. A volume marked `underpass: true` may roof a walkway if it is at
+    most 3 m long on the plan and leaves at least 2.5 m under it (the deck
+    hides the player for under 0.4 s at 10 m/s). The rule measures the
+    roof's shorter plan side, so a long lid along a walkway would pass if
+    someone marked it; the footbridge is the only volume marked, and a
+    test pins that.
   - Catwalks and the footbridge have railings, not walls, so the camera
     can hang outside them.
   - The market's awnings are above 4.5 m or on the stall side only.
@@ -1057,6 +1082,19 @@ To be filled in during phase 8, on the reference machine at 1080p.
   beside the body would remove the extra collider update per player per
   tick. It would also end "the body's quaternion is the source of truth"
   (CLAUDE.md, Orientation).
+- **Q10.** How is a player's colour lit? The world looks every colour up
+  in the colormap by palette entry, which is what gives night its tone. A
+  player's colour comes from the server as free RGB, so the avatar has its
+  own fixed light and glows at night (D12). Either the player colours
+  become palette entries (the server then hands out an index), or the
+  avatar shader derives a tint from how the colormap treats one reference
+  entry and multiplies the free colour by it (approximate, no wire
+  change).
+- **Q11.** A server starts its day at fraction 0, the moment the sun
+  hands over to the moon, when the directional light is 0 (D22). The
+  first minute after every restart is therefore the dimmest of the day.
+  Start the day at noon instead (`dayStart` a quarter of a day in the
+  past)?
 
 Closed on 2026-12-04: Q1 (kinematic controller, D19), Q2 (speed kept,
 D21), Q3 (layout accepted), Q4 (amendments accepted), Q5 (both lighting
@@ -1177,3 +1215,19 @@ lookups built behind a toggle, D4).
   `src/client/avatars.js`. The palette gained `player`. The differences
   from the plan are listed under D12. The wireframe capsules remain as the
   `avatars` feature's other value.
+- 2026-12-05: the six branches above (blockout, mesher, scenes, collision,
+  shader, avatar) merged on `overnight/integration` and wired together:
+  the scene bake uses the sharp mesher and its simplified output for the
+  drawn mesh and the collision mesh alike; `LEVEL_NAME` names the one
+  scene that the server collides with, the page predicts on and the world
+  shader draws; `npm run build` bakes the colormap, the avatar, the assets
+  and the scenes. Changes made while merging:
+  - The avatar's parts are meshed soft, to keep the bevels the figure was
+    designed with (D12).
+  - The ramp's platform owns the strip where the ramp's block ends inside
+    it (it was a light band across the platform in the game).
+  - The `collisionMesh` view is drawn a hair in front of the world, which
+    otherwise hid it wherever the two are the same triangles.
+  - Not done: the avatar still has its own fixed light (D12, Q10).
+  - Section 6 now records the underpass exemption of the blockout's
+    clearance rule. Q10 and Q11 are new.
