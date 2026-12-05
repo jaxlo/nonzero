@@ -15,7 +15,8 @@
 //   - green climbs the wall between the windows from the garden up;
 //   - from the fifth floor up (+17.5 m, so well over 6 m above the garden
 //     walk) seeded windows have a balcony with a planter and a railing;
-//   - a mast with a red light on the roof, for the skyline.
+//   - on the roof, for the skyline: a lift house, a water tank on legs
+//     and a mast with a red light.
 // The big sign on this face is its own asset (hab/sign) and placed by the
 // fragment.
 //
@@ -85,18 +86,23 @@ export default {
       climbers.push(panel([[x - 0.625, top - 1, FRONT + 0.11], [x + 0.625, top - 1, FRONT + 0.11], [x + 0.375, top + 0.5, FRONT + 0.11], [x - 0.375, top + 0.5, FRONT + 0.11]], { material: 'leaf.lime', thickness: 0.04 }))
     }
 
-    // The roof: a water tank and a mast with a warning light.
+    // The roof: a lift house, a water tank up on legs and a mast with a
+    // warning light, so the skyline the whole plaza sees is not one flat
+    // line (the tank alone hid behind the parapet from the court).
     const roof = FLOORS * STOREY
-    const tank = translate([-7, roof + 1, -0.5], box([3, 2.5, 2.5], 'metal.galvanised'))
+    const liftHouse = translate([2, roof + 1.5, 0.5], box([4, 3.5, 4], 'plaster.white'))
+    const tank = translate([-7, roof + 3.75, -0.5], box([3, 2.5, 2.5], 'metal.galvanised'))
+    const legs = [[-8.25, -1.5], [-5.75, -1.5], [-8.25, 0.5], [-5.75, 0.5]].map(([x, z]) =>
+      tube([[x, roof - 0.25, z], [x, roof + 2.5, z]], 0.1, { material: 'metal.dark' }))
     const mast = [
       tube([[8, roof - 0.5, 0], [8, roof + 7, 0]], 0.1, { material: 'metal.dark' }),
       tube([[8, roof + 7, 0], [8, roof + 7.25, 0]], 0.18, { material: 'led.red' }),
     ]
 
-    const tree = union(lamp, doorLeaf, subtract(union(shellTree, fill), doorCut), ...balconies, tank)
+    const tree = union(lamp, doorLeaf, subtract(union(shellTree, fill), doorCut), ...balconies, liftHouse, tank)
     return {
       tree,
-      thin: mergeMeshes([...(lights ?? []), ...balconyThin, ...climbers, ...mast]),
+      thin: mergeMeshes([...(lights ?? []), ...balconyThin, ...climbers, ...legs, ...mast]),
       collisionTree,
     }
   },
