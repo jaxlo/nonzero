@@ -18,7 +18,6 @@ test('one triangle becomes three vertices that all carry its normal and its pale
   // Counter-clockwise seen from above, so it faces up.
   const mesh = { positions: new Float32Array([0, 1, 0, 0, 1, 2, 3, 1, 0]), materials: new Uint8Array([42]) }
   const attributes = buildWorldAttributes(mesh)
-  assert.equal(attributes.vertices, 3)
   assert.equal(attributes.position, mesh.positions, 'positions are used as they are, not copied')
   assert.ok(attributes.normal instanceof Int8Array && attributes.normal.length === 9)
   assert.ok(attributes.face instanceof Uint8Array && attributes.face.length === 6)
@@ -95,7 +94,7 @@ test('a triangle without area gets no normal instead of NaN, and an empty mesh i
   assert.equal(attributes.face[0], 9)
 
   const empty = buildWorldAttributes({ positions: new Float32Array(0), materials: new Uint8Array(0) })
-  assert.equal(empty.vertices, 0)
+  assert.equal(empty.face.length, 0)
   assert.equal(empty.normal.length, 0)
 })
 

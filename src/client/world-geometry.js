@@ -46,7 +46,7 @@ function hashByte(a, b, c, d) {
 
 /**
  * @param {{positions: Float32Array, materials: Uint8Array}} mesh  a baked mesh
- * @returns {{position: Float32Array, normal: Int8Array, face: Uint8Array, vertices: number}}
+ * @returns {{position: Float32Array, normal: Int8Array, face: Uint8Array}}
  *   `position` is the mesh's own array (3 per vertex), `normal` has 3 and
  *   `face` has 2 numbers per vertex, as described in the header.
  */
@@ -85,5 +85,5 @@ export function buildWorldAttributes({ positions, materials }) {
       face[f + 1] = random
     }
   }
-  return { position: positions, normal, face, vertices: triangles * 3 }
+  return { position: positions, normal, face }
 }
