@@ -117,7 +117,12 @@ the only module allowed to turn an angle into a direction.
 - There is no jump. The game plays on a baked triangle-mesh level when one
   has been baked into `baked/scenes/` (the server and the page load the same
   collision file, and the page checks that they did); without one, both fall
-  back to a flat floor and the HUD says so.
+  back to a flat floor and the HUD says so. The level is the Sump
+  (`scenes/sump.js`, design.md section 6), a plaza of about 90 by 70 m on
+  four levels around a dead cooling stack with a fig grown through it.
+- With 200 players moving the server's tick takes about as long as the tick
+  itself (measured with bots: design.md section 6, "As implemented"); state
+  is still serialised once per recipient.
 - In a tight wedge between the floor and a steep surface above it (under a
   ramp, where its underside meets the floor) the character controller can
   press the capsule a few centimetres into the floor. The player is not

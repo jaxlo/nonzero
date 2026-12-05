@@ -16,10 +16,11 @@ physics world built from the baked collision mesh on both sides, and camera
 collision (D9, D18); the world shader with the colormap, the sky and the
 server-synchronised time of day (D1, D2, D4, D14, D16, D22); instanced,
 animated avatars (D12, A4); the bake under Node's permission model, in part
-(A8). All of it runs together on a test scene, `scenes/testyard.js`, which
-is the level (`LEVEL_NAME`). Not built: the plaza itself (section 6 exists
-only as a measured blockout with its layout rules), neon halos (D17), the
-authoring guide as one document (A7), and the measurements of section 9.
+(A8); neon halos (D17); the authoring guide (A7, `docs/authoring.md`);
+and the plaza itself, the Sump of section 6, which is the level
+(`LEVEL_NAME`, since 2026-12-05). The test scene `scenes/testyard.js` is
+still baked, to try things on. Not done: the measurements of section 9 on
+the reference machine.
 The change log at the end lists what differed from the plan.
 
 **Status legend**
@@ -975,6 +976,22 @@ utility carts and kei trucks, which are parked props in this version.
   silhouette skyline: non-walkable, a few hundred triangles, no collision.
 - **B1 to B3.** Buildings of 20 to 40 m. Facades only; not enterable.
 
+As implemented (2026-12-05, `overnight/integration`): every zone is built,
+one fragment per zone in `scenes/sump/`, plus `props.js` (the blockout's
+props) and `foliage.js` (263 plants over every zone), on the greybox
+ground slabs of `site`. The Sump bakes to 284 000 triangles to draw (the
+budget is 300 000) and 13 200 to collide with; `sump.mesh.bin` is 10.5 MB
+(2.6 MB gzipped). A scripted walk of the whole loop (court, market, trench
+end to end, R2 to the garden, the stairs, round the catwalk, R1 down to
+the overlook, the service lane, the footbridge, the alley to the yard)
+ends where the same script ends in Node, with 0 corrections. Server cost,
+measured with 200 bots that walk and turn at random (a worst case: a
+quarter of them are pushing against a wall at any moment): about 26 ms of
+physics per tick against 2 ms on the flat floor and 16 ms on the greybox,
+plus about 9 ms per tick of state broadcast, so about 35 ms in all against
+the 33 ms tick. A walking player costs 0.08 ms a tick on the Sump, one
+pushing into a wall 0.27 ms. See the change log.
+
 ### Third-person camera rules applied
 
 - The camera rides about 4 m above the ground and 8 m back, so narrow or
@@ -1259,3 +1276,10 @@ colours are palette entries, the figure is lit by the world's code; D12).
   dawn and dusk is dim, not darker than at midnight (D22); `worldNoise`
   and `fog` are compile-time switches; the wireframe view counts its
   triangles.
+- 2026-12-05: the Sump assembled on `overnight/integration`: the thirteen
+  `overnight/w3-*` branches merged (look, props, foliage, then the zones C,
+  B12, B3, K, TF, A1P, M, D, G, SO), none left out, no conflicts. `sump`
+  is the level. Fixes made by the combination: a soft asset's own
+  `collisionTree` is meshed sharp (the fig's and the great roots' collision
+  went from 3 456 to 572 triangles), B1's awnings no longer fill the camera
+  on the terrace catwalk, the trench curtains lie no leaves on the lanes.
