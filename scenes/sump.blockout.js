@@ -88,8 +88,8 @@
 //   of market stalls instead of above the lane, which keeps the lane open
 //   to the sky, and then along the face of B1.
 // - Catwalk decks are 0.25 m thick with the walking surface at +6 m, so the
-//   underside is at 5.75 m. The 6 m rule is measured to the deck level, as
-//   design.md words it.
+//   underside is at 5.75 m. For catwalk decks, and only for them, the 6 m
+//   rule is measured to the deck level, as design.md words it.
 // - The basin has a 12 m wall on its west and east sides, and the buildings
 //   close the north, so the only way off the site is the overlook.
 

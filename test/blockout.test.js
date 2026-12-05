@@ -148,11 +148,20 @@ test('camera clearance: a roof lower than 6 m over a walkable place is reported'
     checkClearance(broken((s) => { volume(s, 'solar-canopy').centre[1] -= 1 })),
     ['solar-canopy roofs b3-podium with 5 m of clearance; the minimum is 6']
   )
-  // A deck at plaza level across the trench: the reason the footbridge is a causeway.
+  // A deck at plaza level across the trench: the reason the footbridge is a
+  // causeway. It is a floor, not a catwalk, so the 3 m from trench floor to
+  // deck level is measured to the 0.25 m deck's underside.
   const decked = broken((s) => {
     s.volumes.push({ name: 'deck', zone: 'F', kind: 'floor', level: 'plaza', centre: [10, -0.125, 21], size: [3, 0.25, 6], yaw: 0, walkable: true })
   })
-  assert.deepEqual(checkClearance(decked), ['deck roofs trench-floor-west with 3 m of clearance; the minimum is 6'])
+  assert.deepEqual(checkClearance(decked), ['deck roofs trench-floor-west with 2.75 m of clearance; the minimum is 6'])
+})
+
+test('camera clearance: only a catwalk deck is measured to its walking surface', () => {
+  // A terrace slab 6 m thick with its top at +9 m. It is walkable, but it is
+  // not a thin deck: its underside hangs 3 m over the alley terrace.
+  const slab = { name: 'slab', zone: 'G', kind: 'floor', level: 'roof', centre: [-40, 6, 26], size: [6, 6, 4], yaw: 0, walkable: true }
+  assert.deepEqual(checkClearance(broken((s) => { s.volumes.push(slab) })), ['slab roofs north-floor with 3 m of clearance; the minimum is 6'])
 })
 
 test('catwalk deck: a deck off the +6 m level or under 2 m wide is reported', () => {

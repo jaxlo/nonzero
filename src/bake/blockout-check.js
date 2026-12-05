@@ -15,7 +15,7 @@
 // Most rules are questions about what is above and below a spot on the map.
 // So the site is cut into square cells of 0.5 m, and for each cell the checker
 // records its COLUMN: every solid thing whose outline contains the cell's
-// centre, as a vertical interval { name, bottom, top, walkable }. A building is
+// centre, as a vertical interval { name, bottom, top, walkable, deck }. A building is
 // one tall interval; the ground is an interval from -4 m up to 0; a catwalk
 // deck is a thin interval at +6 m; a ramp is an interval whose top depends on
 // where along the ramp the cell is. Props count as solid boxes of their
@@ -141,6 +141,7 @@ function solids(scene) {
       bottom: v.centre[1] - v.size[1] / 2,
       topAt: () => top,
       walkable: v.walkable === true,
+      deck: v.kind === 'catwalk',
     })
   }
   for (const r of scene.ramps) {
@@ -196,7 +197,7 @@ function gridOf(scene, cell = RULES.cell) {
       for (let i = i0; i <= i1; i++) {
         const [x, z] = centre(i, j)
         if (!contains(s.outline, x, z) || s.holes.some((h) => contains(h, x, z))) continue
-        columns[i + j * nx].push({ name: s.name, bottom: s.bottom, top: s.topAt(x, z), walkable: s.walkable })
+        columns[i + j * nx].push({ name: s.name, bottom: s.bottom, top: s.topAt(x, z), walkable: s.walkable, deck: s.deck === true })
       }
     }
   }
@@ -379,9 +380,12 @@ export function checkLaneWidths(scene) {
 
 /**
  * Nothing roofs a place where a player can stand with less than 6 m of
- * clearance. The clearance is measured from the feet to the DECK LEVEL of a
- * walkable thing overhead (design.md: "the catwalk crosses ... at +6 m above
- * the walking surface"), and to the underside of anything else.
+ * clearance. The clearance is measured from the feet to the underside of
+ * whatever is overhead, with one exception: a catwalk deck is measured to its
+ * DECK LEVEL (design.md: "the catwalk crosses ... at +6 m above the walking
+ * surface"). The exception is for `catwalk` volumes only, not for everything
+ * walkable, or a thick terrace with its top at +9 m could hang 3 m over an
+ * alley and pass.
  */
 export function checkClearance(scene) {
   const grid = gridOf(scene)
@@ -392,7 +396,7 @@ export function checkClearance(scene) {
       for (const floor of standable(column)) {
         for (const roof of column) {
           if (roof.bottom < floor.top + RULES.playerHeight - EPS) continue // not overhead
-          const clearance = (roof.walkable ? roof.top : roof.bottom) - floor.top
+          const clearance = (roof.deck ? roof.top : roof.bottom) - floor.top
           const key = `${roof.name} roofs ${floor.name}`
           if (clearance < RULES.minClearance - EPS && !(worst.get(key) <= clearance)) worst.set(key, clearance)
         }
