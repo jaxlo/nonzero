@@ -17,7 +17,7 @@
 // send input, which this world interprets.
 
 import { initRapier, createPhysicsWorld } from '../shared/physics.js'
-import { applyMovementInput } from '../shared/movement.js'
+import { applyPlayerInput, settleAfterStep } from '../shared/rules.js'
 import { yawFromQuaternion } from '../shared/orientation.js'
 import { buildStateMessage } from '../shared/protocol.js'
 import { BROADCAST_EVERY_TICKS } from '../shared/constants.js'
@@ -91,10 +91,12 @@ export async function createGame({ now = () => performance.now() / 1000, log = c
    *
    * The order mirrors the client's prediction step exactly, which is what
    * makes prediction reproducible:
-   *   1. take one input per player from their queue and apply it (a player
-   *      whose queue is still buffering its first inputs stays frozen),
+   *   1. take one input per player from their queue and apply it through the
+   *      shared rules (a player whose queue is still buffering its first
+   *      inputs stays frozen),
    *   2. step the physics world once,
-   *   3. every BROADCAST_EVERY_TICKS ticks, publish the result together with
+   *   3. apply the after-step rules (respawn anyone who fell off the world),
+   *   4. every BROADCAST_EVERY_TICKS ticks, publish the result together with
    *      each player's ack.
    */
   function tick() {
@@ -102,9 +104,12 @@ export async function createGame({ now = () => performance.now() / 1000, log = c
       const input = p.inputs.next()
       if (input === null) continue // still buffering: body stays disabled at spawn
       if (!p.body.isEnabled()) p.body.setEnabled(true)
-      applyMovementInput(p.body, input)
+      applyPlayerInput(p.body, input, p.spawn)
     }
     world.step()
+    for (const p of players.all()) {
+      if (p.body.isEnabled()) settleAfterStep(p.body, p.spawn)
+    }
     tickCount++
     if (tickCount % BROADCAST_EVERY_TICKS === 0) broadcast()
   }

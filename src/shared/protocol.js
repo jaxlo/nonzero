@@ -7,10 +7,11 @@
 // yet. Correctness first; compactness is a later optimisation.
 //
 // Client -> Server
-//   input  { type:'input', seq, forward, backward, left, right, yaw }
+//   input  { type:'input', seq, forward, backward, left, right, yaw, reset }
 //          One per client tick. `seq` is the client's tick index and strictly
 //          increases. The server applies each input exactly once and reports
 //          the last one it applied in state.ack (see server/input-queue.js).
+//          `reset` is true only on the tick R was pressed (shared/rules.js).
 //   ping   { type:'ping', t }
 //          t is the client's clock; the server echoes it so the client can
 //          measure round-trip time.
@@ -42,8 +43,8 @@ export const MSG = Object.freeze({
 
 // --- Builders (plain objects; callers JSON.stringify them) -------------------
 
-export const buildInputMessage = ({ seq, forward, backward, left, right, yaw }) =>
-  ({ type: MSG.INPUT, seq, forward, backward, left, right, yaw })
+export const buildInputMessage = ({ seq, forward, backward, left, right, yaw, reset }) =>
+  ({ type: MSG.INPUT, seq, forward, backward, left, right, yaw, reset: reset === true })
 
 export const buildPingMessage = (t) => ({ type: MSG.PING, t })
 
@@ -74,7 +75,7 @@ export const buildPongMessage = (t) => ({ type: MSG.PONG, t })
  * when they are literally `true`, so "true" or 1 does not count.
  *
  * @param {string} raw
- * @returns {{type:'input', seq:number, forward:boolean, backward:boolean, left:boolean, right:boolean, yaw:number}
+ * @returns {{type:'input', seq:number, forward:boolean, backward:boolean, left:boolean, right:boolean, yaw:number, reset:boolean}
  *         | {type:'ping', t:number} | null}
  */
 export function parseClientMessage(raw) {
@@ -99,6 +100,7 @@ export function parseClientMessage(raw) {
         left: msg.left === true,
         right: msg.right === true,
         yaw,
+        reset: msg.reset === true,
       }
     }
     case MSG.PING:

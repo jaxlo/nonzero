@@ -24,6 +24,7 @@
  * @property {boolean} left      A
  * @property {boolean} right     D
  * @property {number} yaw        horizontal facing angle in radians (0 faces +Z)
+ * @property {boolean} reset     R was pressed this tick: respawn at the spawn point (one-shot)
  * @property {number} [pitch]    vertical look angle; client-only, never sent or applied to the body
  */
 
@@ -40,6 +41,7 @@ export function createEmptyInput(tick = 0) {
     left: false,
     right: false,
     yaw: 0,
+    reset: false,
     pitch: 0,
   }
 }

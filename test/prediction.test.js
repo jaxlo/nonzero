@@ -5,6 +5,7 @@ import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { initRapier, createPhysicsWorld, createPlayerBody } from '../src/shared/physics.js'
 import { applyMovementInput } from '../src/shared/movement.js'
+import { applyPlayerInput, settleAfterStep } from '../src/shared/rules.js'
 import { createEmptyInput } from '../src/shared/input.js'
 import { createPredictor, readBodyState } from '../src/client/prediction.js'
 import { SPAWN_HEIGHT, RECONCILE_POSITION_EPSILON, PREDICTION_HISTORY_MAX } from '../src/shared/constants.js'
@@ -93,6 +94,28 @@ test('history entries older than the ack are discarded; an ack we no longer hold
   const ackSeq = PREDICTION_HISTORY_MAX + 5
   c.predictor.reconcile(readBodyState(c.body), ackSeq)
   assert.equal(c.predictor.pending, PREDICTION_HISTORY_MAX + 10 - ackSeq - 1)
+})
+
+test('a predicted reset matches the server exactly, so pressing R causes no correction', () => {
+  const c = makeClient()
+  const s = makeServer()
+  const spawn = { x: 1.5, y: SPAWN_HEIGHT, z: -2.5 }
+  c.predictor.setSpawn(spawn)
+  const script = (seq) => input(seq, { forward: true, yaw: 0.4, reset: seq === 12 })
+  for (let seq = 0; seq < 30; seq++) {
+    c.predictor.step(script(seq))
+    // Server lags by 3 ticks and applies the same rules.
+    if (seq >= 3) {
+      const sseq = seq - 3
+      applyPlayerInput(s.body, script(sseq), spawn); s.world.step(); settleAfterStep(s.body, spawn)
+      if (sseq % 3 === 0) assert.equal(c.predictor.reconcile(readBodyState(s.body), sseq), null, `correction at ack ${sseq}`)
+    }
+    if (seq === 12) {
+      const t = c.body.translation()
+      assert.ok(Math.abs(t.x - spawn.x) < 0.5 && Math.abs(t.z - spawn.z) < 0.5, 'the local player respawned at once')
+    }
+  }
+  assert.equal(c.predictor.stats.corrections, 0)
 })
 
 test('reset() forgets all predictions', () => {

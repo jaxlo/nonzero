@@ -38,8 +38,8 @@
 // Corrections return the shift they caused so the renderer can hide small ones
 // (see client/loop.js); physics is never smoothed, only what is drawn.
 
-import { applyMovementInput } from '../shared/movement.js'
-import { RECONCILE_POSITION_EPSILON, PREDICTION_HISTORY_MAX } from '../shared/constants.js'
+import { applyPlayerInput, settleAfterStep } from '../shared/rules.js'
+import { RECONCILE_POSITION_EPSILON, PREDICTION_HISTORY_MAX, SPAWN_HEIGHT } from '../shared/constants.js'
 
 /** Copy a body's position and velocity into a plain object. */
 export function readBodyState(body) {
@@ -52,22 +52,35 @@ export function readBodyState(body) {
  * @param {object} deps
  * @param {import('@dimforge/rapier3d-compat').World} deps.world  the client's world (only the floor and this body)
  * @param {import('@dimforge/rapier3d-compat').RigidBody} deps.body  the local player's body
+ * @param {{x:number,y:number,z:number}} [deps.spawn]  this player's spawn point (set from the welcome message)
  */
-export function createPredictor({ world, body }) {
+export function createPredictor({ world, body, spawn = { x: 0, y: SPAWN_HEIGHT, z: 0 } }) {
   /** @type {{ seq: number, input: object, state: ReturnType<typeof readBodyState> }[]} oldest first */
   let history = []
   const stats = { corrections: 0, largestCorrection: 0, largestMismatch: 0 }
 
+  /** One simulated tick for this body, identical to the server's per-player sequence. */
+  function simulate(input) {
+    applyPlayerInput(body, input, spawn)
+    world.step()
+    settleAfterStep(body, spawn)
+  }
+
   return {
     /**
-     * Predict one tick: apply the input, step the world, remember the result.
+     * Predict one tick: apply the input through the shared rules, step the
+     * world, remember the result.
      * @param {import('../shared/input.js').InputSnapshot & { seq: number }} input
      */
     step(input) {
-      applyMovementInput(body, input)
-      world.step()
+      simulate(input)
       history.push({ seq: input.seq, input, state: readBodyState(body) })
       if (history.length > PREDICTION_HISTORY_MAX) history.shift()
+    },
+
+    /** The spawn point the reset and fall rules use. Comes from the welcome message. */
+    setSpawn(point) {
+      spawn = { x: point.x, y: point.y, z: point.z }
     },
 
     /**
@@ -101,8 +114,7 @@ export function createPredictor({ world, body }) {
       body.setTranslation({ x: serverState.x, y: serverState.y, z: serverState.z }, true)
       body.setLinvel({ x: serverState.vx, y: serverState.vy, z: serverState.vz }, true)
       for (const entry of history) {
-        applyMovementInput(body, entry.input)
-        world.step()
+        simulate(entry.input)
         entry.state = readBodyState(body) // so later comparisons use the corrected prediction
       }
 

@@ -123,6 +123,29 @@ test('inputs move the player at a bounded speed and are acknowledged by seq', as
   }
 })
 
+test('an input with reset puts the player back at its spawn point', async () => {
+  const { client, welcome } = await join()
+  try {
+    let seq = 0
+    for (; seq < 20; seq++) { // walk away for two thirds of a second
+      client.send(inputMessage(seq, { forward: true }))
+      await new Promise((r) => setTimeout(r, 1000 / 30))
+    }
+    const away = await client.next((m) => m.type === 'state' && m.ack >= 15, 'walked')
+    assert.ok(Math.hypot(away.players[welcome.playerId].x - welcome.spawn.x, away.players[welcome.playerId].z - welcome.spawn.z) > 2)
+
+    client.send({ ...inputMessage(seq, {}), reset: true })
+    const resetSeq = seq++
+    client.send(inputMessage(seq++, {})) // fills the queue so the reset is applied
+    const back = await client.next((m) => m.type === 'state' && m.ack >= resetSeq, 'reset acked')
+    const me = back.players[welcome.playerId]
+    assert.ok(Math.abs(me.x - welcome.spawn.x) < 1e-6 && Math.abs(me.z - welcome.spawn.z) < 1e-6, `back at spawn (${me.x}, ${me.z})`)
+    assert.ok(me.y <= SPAWN_HEIGHT + 1e-6, 'dropped in from spawn height')
+  } finally {
+    await leave({ client })
+  }
+})
+
 test('when a client disconnects the others get playerLeft and later states omit it', async () => {
   const a = await join()
   const b = await join()

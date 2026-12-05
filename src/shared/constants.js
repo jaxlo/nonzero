@@ -111,6 +111,10 @@ export const SPAWN_HEIGHT = 2
 // Spawn points are random within +/- this distance of the origin on x and z,
 // so newcomers do not land inside each other.
 export const SPAWN_SPREAD = 4
+// A player whose body falls below this height has left the floor and would
+// otherwise fall forever; they are put back at their spawn point. Enforced in
+// shared/rules.js by both sides, so the client predicts it without a jolt.
+export const FALL_RESET_Y = -20
 
 // --- Player colors (distinct bright colors for visibility) -------------------
 export const PLAYER_COLORS = [

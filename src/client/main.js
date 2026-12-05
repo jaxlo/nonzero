@@ -48,6 +48,7 @@ network.onWelcome((msg) => {
   // the body has been sitting at the origin since page load.
   playerBody.setTranslation(msg.spawn, true)
   playerBody.setLinvel({ x: 0, y: 0, z: 0 }, true)
+  predictor.setSpawn(msg.spawn)
   predictor.reset()
 
   remotePlayers.clear()

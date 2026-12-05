@@ -31,6 +31,9 @@ const KEY_BINDINGS = Object.freeze({
   KeyD: 'right',
 })
 
+// One-shot actions: fire once per key press, on the tick after the press.
+const RESET_KEY = 'KeyR'
+
 // Keep the camera from flipping over the top or bottom. The small margin keeps
 // the forward vector away from exactly vertical, where "right" is undefined.
 const MAX_PITCH = Math.PI / 2 - 0.1
@@ -48,6 +51,9 @@ export function createInput({ canvas, win = globalThis.window, doc = globalThis.
   let yaw = 0
   let pitch = 0
   let pointerLocked = false
+  // Set by pressing R, consumed by the next sample(). Being part of the sampled
+  // input means the reset is predicted, sent and replayed like any movement.
+  let resetRequested = false
 
   /**
    * Forget every held key. A `keyup` is never delivered for a key that was
@@ -60,6 +66,13 @@ export function createInput({ canvas, win = globalThis.window, doc = globalThis.
   }
 
   function onKeyDown(e) {
+    if (e.code === RESET_KEY) {
+      // e.repeat is true for the auto-repeat events of a key that is held
+      // down; a held R must respawn once, not thirty times a second.
+      if (!e.repeat) resetRequested = true
+      e.preventDefault()
+      return
+    }
     const action = KEY_BINDINGS[e.code]
     if (!action) return
     keys[action] = true
@@ -107,10 +120,12 @@ export function createInput({ canvas, win = globalThis.window, doc = globalThis.
      * Sample the input for one fixed tick. `seq` is the tick index; it becomes
      * the sequence number the server acknowledges.
      * @param {number} seq
-     * @returns {{ seq: number, forward: boolean, backward: boolean, left: boolean, right: boolean, yaw: number }}
+     * @returns {{ seq: number, forward: boolean, backward: boolean, left: boolean, right: boolean, yaw: number, reset: boolean }}
      */
     sample(seq) {
-      return { seq, ...keys, yaw }
+      const reset = resetRequested
+      resetRequested = false // one-shot: only the first sample after the press carries it
+      return { seq, ...keys, yaw, reset }
     },
 
     /** Live yaw for rendering (camera and local mesh); updates on every mouse move. */
