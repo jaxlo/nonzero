@@ -3,8 +3,8 @@
 // everything else rests on: a client that has only its own character predicts
 // bit for bit what a server full of other players computes. Every test runs
 // on the level as boxes and again on the same geometry as a triangle mesh,
-// plain and finely cut (test/helpers/mesh-level.js); the last two tests are
-// about tessellation alone.
+// plain and finely cut (test/helpers/mesh-level.js); the tests after that
+// loop are about tessellation alone, and about ground that is not boxes.
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import RAPIER from '@dimforge/rapier3d-compat'
