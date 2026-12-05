@@ -1,8 +1,10 @@
 // Client-side Three.js renderer setup.
 //
 // Encapsulates the Three.js boilerplate: scene, camera, renderer, resize
-// handling and the floor grid. The render loop itself (fixed-timestep
-// accumulation and interpolation) lives in client/loop.js.
+// handling, the floor grid and the wireframe-only view (the `wireframe`
+// feature, registered by registerWireframe at the bottom). The render loop
+// itself (fixed-timestep accumulation and interpolation) lives in
+// client/loop.js.
 
 import * as THREE from 'three'
 import { FLOOR_SIZE } from '../shared/constants.js'
@@ -71,6 +73,17 @@ const WIREFRAME_MATERIAL = new THREE.MeshBasicMaterial({ color: 0x33ff88, wirefr
  * @param {THREE.Scene} scene
  * @param {boolean} on
  */
-export function setWireframeOnly(scene, on) {
+function setWireframeOnly(scene, on) {
   scene.overrideMaterial = on ? WIREFRAME_MATERIAL : null
+}
+
+/**
+ * Register the `wireframe` feature: the wireframe-only view, off by default.
+ *
+ * @param {object} context  see "Registering features" in client/features.js
+ * @param {ReturnType<import('./features.js').createFeatures>} context.features
+ * @param {THREE.Scene} context.scene
+ */
+export function registerWireframe({ features, scene }) {
+  features.boolean('wireframe', false, (on) => setWireframeOnly(scene, on))
 }

@@ -12,10 +12,12 @@
 // Anything that can be switched or tuned while the game runs is registered
 // in the feature registry (client/features.js) and shows up in the profiler
 // panel (client/profiler.js, press P). `?set=name:value,...` presets features
-// and `?panel` opens the panel, with or without `?debug`.
+// and `?panel` opens the panel, with or without `?debug`. The modules register
+// their own features: each exports one register function, and this file calls
+// them, one per line, under "Features" below.
 
 import { initClientPhysics } from './physics.js'
-import { createRenderer, createFloor, setWireframeOnly } from './renderer.js'
+import { createRenderer, createFloor, registerWireframe } from './renderer.js'
 import { createInput } from './input.js'
 import { startClientLoop } from './loop.js'
 import { createNetwork } from './network.js'
@@ -25,8 +27,8 @@ import { createRemotePlayers } from './remote-players.js'
 import { createHud } from './hud.js'
 import { createFeatures } from './features.js'
 import { createProfiler } from './profiler.js'
-import { createResolutionController, SCALE_STEPS } from './resolution.js'
-import { createFakePlayers } from './fake-players.js'
+import { registerResolution } from './resolution.js'
+import { registerFakePlayers } from './fake-players.js'
 import { createGpuTimer } from './gpu-timer.js'
 import { parseDebugParams, createScriptedInput } from './debug.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
@@ -110,40 +112,33 @@ const pingInterval = setInterval(() => {
   if (network.isConnected()) network.send(buildPingMessage(performance.now() / 1000))
 }, 1000)
 
-// --- Features and profiler ---------------------------------------------------
+// --- Features ----------------------------------------------------------------
 
-// Resolution scale (design.md D3). 'auto' lets the controller in
-// client/resolution.js lower the scale when frames are slow and raise it
-// again when they are fast; a number pins it, which is what a measurement
-// wants. A scale of 1 is one rendered pixel per CSS pixel, as before.
-let pinnedScale = null
-let resolutionController = createResolutionController()
-features.choice('resolution', ['auto', ...SCALE_STEPS.map(String).reverse()], 'auto', (mode) => {
-  pinnedScale = mode === 'auto' ? null : Number(mode)
-  resolutionController = createResolutionController() // auto starts over from full resolution
-})
-
-/** Called at the start of every frame, before drawing: resizing clears the canvas. */
-function applyResolution(frameMs) {
-  const scale = pinnedScale ?? resolutionController.frame(frameMs)
-  // Three.js reallocates the drawing buffer on every setPixelRatio call, even
-  // for an unchanged value, so only call it on a real change.
-  if (scale !== renderer.getPixelRatio()) renderer.setPixelRatio(scale)
+// What a module needs to register its features, as one object; each register
+// function takes the fields it wants. "Registering features" in
+// client/features.js describes every field. Add a field here when a new
+// module needs something else.
+const frameListeners = []
+const context = {
+  features, scene, camera, renderer, clock, remotePlayers,
+  onFrame: (listener) => { frameListeners.push(listener) },
 }
 
-features.boolean('wireframe', false, (on) => setWireframeOnly(scene, on))
+// One line per module that has features. The order is the order of the
+// controls in the profiler panel. To add a module: import its register
+// function above and add its line at the end of this list.
+registerResolution(context)
+registerWireframe(context)
+registerFakePlayers(context)
 
-// A crowd that exists only in this browser, to measure what drawing one costs
-// (design.md D13). Nothing is sent to the server.
-const fakePlayers = createFakePlayers({ remotePlayers, clock })
-features.range('fakePlayers', { min: 0, max: 1000, step: 10 }, 0, fakePlayers.setCount)
-
-// Register features above this line (or in the modules created above), so
-// that the check for misspelt names in `?set=` sees all of them.
+// Every feature is registered above this line, so that the check for misspelt
+// names in `?set=` sees all of them.
 const unknownFeatures = features.unknownOverrides()
 if (unknownFeatures.length > 0) {
   console.error(`[client] ?set= names no feature: ${unknownFeatures.join(', ')}`)
 }
+
+// --- Profiler ----------------------------------------------------------------
 
 const gpuTimer = createGpuTimer(renderer.getContext()) // null in browsers without the timer extension
 const profiler = createProfiler({
@@ -164,7 +159,7 @@ const loop = startClientLoop({
   gpuTimer,
   onFrame: (timings) => {
     profiler.frame(timings)
-    applyResolution(timings.frameMs)
+    for (const listener of frameListeners) listener(timings)
     hud.frame()
     hud.update(() => ({
       connected: localPlayerId !== null,

@@ -7,10 +7,12 @@
 // width and height; CSS stretches the result back to the window, so a scale
 // of 0.5 shades a quarter of the pixels.
 //
-// This module is only the decision: frame durations go in, a scale comes out.
-// It touches no DOM and no renderer, which is what lets test/resolution.test.js
-// drive it with made-up frame times. main.js applies the result with
-// renderer.setPixelRatio().
+// The controller is only the decision: frame durations go in, a scale comes
+// out. It touches no DOM and no renderer, which is what lets
+// test/resolution.test.js drive it with made-up frame times.
+// registerResolution(), at the bottom, is the wiring: it registers the
+// `resolution` feature (auto, or a pinned scale) and applies the result every
+// frame with renderer.setPixelRatio().
 //
 // How it decides
 // --------------
@@ -106,4 +108,33 @@ export function createResolutionController() {
       return SCALE_STEPS[step]
     },
   }
+}
+
+/**
+ * Register the `resolution` feature and apply it every frame. 'auto' lets a
+ * controller lower the scale when frames are slow and raise it again when
+ * they are fast; a number pins the scale, which is what a measurement wants.
+ * A scale of 1 is one rendered pixel per CSS pixel.
+ *
+ * @param {object} context  see "Registering features" in client/features.js
+ * @param {ReturnType<import('./features.js').createFeatures>} context.features
+ * @param {{ getPixelRatio: () => number, setPixelRatio: (scale: number) => void }} context.renderer
+ * @param {(listener: (timings: { frameMs: number }) => void) => void} context.onFrame
+ */
+export function registerResolution({ features, renderer, onFrame }) {
+  let pinnedScale = null
+  let controller = createResolutionController()
+  features.choice('resolution', ['auto', ...SCALE_STEPS.map(String).reverse()], 'auto', (mode) => {
+    pinnedScale = mode === 'auto' ? null : Number(mode)
+    controller = createResolutionController() // auto starts over from full resolution
+  })
+
+  // Frame listeners run at the start of a frame, before drawing, which is
+  // where this must happen: resizing the drawing buffer clears the canvas.
+  onFrame(({ frameMs }) => {
+    const scale = pinnedScale ?? controller.frame(frameMs)
+    // Three.js reallocates the drawing buffer on every setPixelRatio call, even
+    // for an unchanged value, so only call it on a real change.
+    if (scale !== renderer.getPixelRatio()) renderer.setPixelRatio(scale)
+  })
 }

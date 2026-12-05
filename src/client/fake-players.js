@@ -18,6 +18,9 @@
 // one per axis) across the floor, facing the way it moves. Its position is a
 // pure function of its index and the time, so there is no per-fake state to
 // keep and tests can check the path directly.
+//
+// How many there are is the `fakePlayers` feature, registered by
+// registerFakePlayers at the bottom.
 
 import { BROADCAST_RATE_HZ, FLOOR_SIZE, PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT } from '../shared/constants.js'
 
@@ -101,4 +104,17 @@ export function createFakePlayers({ remotePlayers, clock }) {
     /** One snapshot now. The timer calls this; tests call it directly. */
     feed,
   }
+}
+
+/**
+ * Register the `fakePlayers` feature: how many fakes there are, 0 by default.
+ *
+ * @param {object} context  see "Registering features" in client/features.js
+ * @param {ReturnType<import('./features.js').createFeatures>} context.features
+ * @param {ReturnType<import('./remote-players.js').createRemotePlayers>} context.remotePlayers
+ * @param {{ serverNow: () => number, isSynced: () => boolean }} context.clock
+ */
+export function registerFakePlayers({ features, remotePlayers, clock }) {
+  const fakePlayers = createFakePlayers({ remotePlayers, clock })
+  features.range('fakePlayers', { min: 0, max: 1000, step: 10 }, 0, fakePlayers.setCount)
 }

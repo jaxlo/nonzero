@@ -42,10 +42,43 @@
 // a headless screenshot (scripts/shot.mjs) asks for a configuration. A bad
 // value throws at registration; a misspelt NAME cannot be noticed until every
 // module has registered, so main.js reports unknownOverrides() once it has
-// wired everything up.
+// called every register function.
 //
 // There is deliberately no persistence (localStorage) and no "subscribe"
 // besides the one callback: nothing has needed them yet.
+//
+// Registering features
+// --------------------
+// A module that has features exports ONE function that registers all of them,
+// and main.js calls it on a line of its own:
+//
+//   // client/fog.js
+//   export function registerFog({ features, scene }) {
+//     features.boolean('fog', true, (on) => { ... })
+//   }
+//
+//   // client/main.js, in the list under "Features"
+//   registerFog(context)
+//
+// `context` is one plain object, built in main.js, that every such function
+// receives; each takes what it needs from it by destructuring:
+//
+//   features        this registry
+//   scene, camera, renderer   the Three.js objects (client/renderer.js)
+//   clock           the server-time estimate (client/clock.js)
+//   remotePlayers   the other players (client/remote-players.js)
+//   onFrame(fn)     have fn({ frameMs, simMs, sceneMs, renderMs }) called at
+//                   the start of every frame, before anything is drawn, with
+//                   the timings of the frame that just ended. For work that
+//                   must happen every frame (a uniform that follows time, the
+//                   dynamic resolution). Listeners run in registration order.
+//
+// The reason for the pattern is that main.js then holds one line per module
+// instead of each module's wiring, so two people adding features do not edit
+// the same lines. If a module needs something that is not in the context, add
+// the field in main.js and to this list. The existing ones to copy from:
+// registerResolution (client/resolution.js, uses onFrame), registerWireframe
+// (client/renderer.js), registerFakePlayers (client/fake-players.js).
 
 const BOOLEAN_WORDS = { 1: true, true: true, 0: false, false: false }
 
