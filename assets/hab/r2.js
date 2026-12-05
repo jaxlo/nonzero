@@ -16,7 +16,8 @@
 // The south side, which a player walks past at eye level:
 //   - the ramp is a sloping slab (pale, 0.75 m deep on edge) over a solid
 //     base, so nobody walks under it; the base is cut into recessed panels
-//     between piers every 3 m, with a store-room shutter in one of them;
+//     between piers every 3 m, with a store-room shutter in one of them
+//     and a sodium lamp on each upper pier;
 //   - the wing has the podium's columns, deck edge and set-back wall
 //     (assets/hab/_hab.js), with a roller shutter at ground level;
 //   - an open railing (thin) runs the whole length, up the slope and along
@@ -97,6 +98,18 @@ export default {
     // Moss and stain along the foot of the south side.
     const moss = [[0.5, 4], [7, 9.5], [12.5, 16], [19, 21]].map(([z0, z1]) =>
       panel([[SIDE - 0.03, -0.1, z1], [SIDE - 0.03, -0.1, z0], [SIDE - 0.03, 0.4, z0 + 0.25], [SIDE - 0.03, 0.4, z1 - 0.25]], { material: 'moss.wet', thickness: 0.02 }))
+    // A sodium lamp on each pier, tucked a metre under the slope, under a
+    // small dark hood: at night a row of amber points climbs the ramp, the
+    // one thing that draws its line from the court. Thin slabs (too small
+    // for the grid); the first pier, at ankle height, has none.
+    const lamps = [6, 9, 12, 15].flatMap((z) => {
+      const top = TAN * z - 1
+      const face = (x, y0, y1, half) => [[x, y0, z + half], [x, y0, z - half], [x, y1, z - half], [x, y1, z + half]]
+      return [
+        panel(face(SIDE - 0.05, top - 0.25, top, 0.25), { material: 'lamp.sodium', thickness: 0.1 }),
+        panel(face(SIDE - 0.1, top, top + 0.1, 0.35), { material: 'metal.dark', thickness: 0.2 }),
+      ]
+    })
 
     // Collision: the ramp and the wing as solids, and a 1.1 m wall 0.25 m
     // thick where the railing is. The wall starts where the railing does,
@@ -111,6 +124,6 @@ export default {
       underSlope(1.1),
     )
 
-    return { tree, thin: mergeMeshes([rail, ...moss]), collisionTree: union(solid, railWall) }
+    return { tree, thin: mergeMeshes([rail, ...moss, ...lamps]), collisionTree: union(solid, railWall) }
   },
 }
