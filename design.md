@@ -1252,7 +1252,8 @@ colours are palette entries, the figure is lit by the world's code; D12).
   through the colormap from the palette's player entries (Q10 closed,
   D12); a moving figure faces its way; neon halos (D17); the sky has a
   ground fog at the horizon and a darker depth below it, and the horizon
-  is exactly the fog colour; the surface noise has 4 cm cells, half
+  is exactly the fog colour, and distant geometry fades into the colour
+  of the sky behind it (darker when seen from above); the surface noise has 4 cm cells, half
   strength near the camera and fades out between 10 and 22 m (D2); the
   sky fill grows while the directional light is weak, so the ground at
   dawn and dusk is dim, not darker than at midnight (D22); `worldNoise`
