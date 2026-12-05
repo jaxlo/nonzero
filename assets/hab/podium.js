@@ -20,7 +20,8 @@
 // The structure (assets/hab/_hab.js): columns with stepped capitals carry a
 // 1.25 m deck, and the walls stand 0.5 m back between them. Vines hang off
 // the deck edge (thin geometry, never collided with); over the ramp they
-// stop 5 m above its surface, clear of the camera.
+// are a fringe of at most 1.5 m, clear of the camera that follows a player
+// up it.
 //
 // The player collides with a plain box of the whole footprint (12
 // triangles): nothing on the facade can be climbed or snagged on.
@@ -38,10 +39,15 @@ const HALF_D = DEPTH / 2
 // RAMP_FOOT and RAMP_TOP (9 m in 18 m), and the landing wing is east of it.
 const RAMP_FOOT = 9.5
 const RAMP_TOP = -8.5
-// Vines over the ramp stop this far above it: the camera rides 3 m over the
-// player's feet and should never have to look through them.
-const CAMERA_CLEAR = 5
+// Vines over the ramp are only a fringe this long under the deck's top. The
+// camera rides 8 m behind and 3 m over a player climbing R2, so it is 7 m
+// over the ramp below it and 1.5 m from this face: longer strips filled a
+// third of the picture all the way up (seen in a scripted climb).
+const RAMP_FRINGE = 1.5
 const rampY = (x) => (x > RAMP_FOOT ? -Infinity : x < RAMP_TOP ? DECK_TOP : (RAMP_FOOT - x) / 2)
+// The floor `vines` keeps strips above: none over the landing wing (it would
+// hide them), a fringe over the slope, free east of the foot.
+const vineFloor = (x) => (x > RAMP_FOOT ? -Infinity : x < RAMP_TOP ? Infinity : DECK_TOP - RAMP_FRINGE)
 
 // Windows, as [face, centre along the face, bottom, width, height]. Face 's'
 // is the south face (along x), 'w' the west face (along z).
@@ -145,7 +151,7 @@ export default {
       tube([[6.85, DECK_BOTTOM, -HALF_D + SETBACK + 0.15], [6.85, rampY(6.85) - 0.2, -HALF_D + SETBACK + 0.15]], 0.1, { material: 'copper.patina' }),
     ]
     const hanging = [
-      ...vines({ spans: [[-HALF_W, HALF_W]], face: (u, y) => [u, y, -HALF_D - 0.05], rng, floor: rampY, clearance: CAMERA_CLEAR, longest: 4.5 }),
+      ...vines({ spans: [[-HALF_W, HALF_W]], face: (u, y) => [u, y, -HALF_D - 0.05], rng, floor: vineFloor, clearance: 0, longest: 4.5 }),
       ...vines({ spans: [[-HALF_D, 0.25], [3.25, HALF_D]], face: (u, y) => [HALF_W + 0.05, y, u], rng, longest: 4.5 }),
     ]
 
