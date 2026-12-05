@@ -155,6 +155,10 @@ export default {
     ...portals,
     ...brackets,
     ...masts.map(([x, z, yaw, sign], i) => ({ asset: 'catwalk/mast', at: [x, DECK, z], yaw, params: { sign }, seed: i })),
+    // A mast on the plaza at R1's foot, on its north (plaza) side, its lamp
+    // over the bottom of the ramp and its sign in the loop's cyan: the way
+    // up, marked from the court by day and lit at night.
+    { asset: 'catwalk/mast', at: [13.5, 0, -19], yaw: 180 * DEG, params: { sign: 'neon.cyan' }, seed: 30 },
     ...cables,
     ...planters.map(([x, z, yaw, hang], i) => ({ asset: 'catwalk/planter', at: [x, DECK, z], yaw, params: { hang }, seed: 40 + i })),
   ],
