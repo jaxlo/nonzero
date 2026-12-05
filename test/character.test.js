@@ -46,6 +46,21 @@ function run(character, keys, seconds) {
 }
 
 const position = (character) => character.body.translation()
+
+/**
+ * A standing player with no input must not change by a single bit, tick
+ * after tick. Checked every tick on purpose: a height that cycles through
+ * two or three values (which the ground sweep used to cause) also looks
+ * unchanged when it is only compared after a round number of ticks.
+ */
+function assertAtRest(character, where) {
+  const resting = getCharacterState(character)
+  for (let t = 0; t < 10 * TICK_RATE_HZ; t++) {
+    tick(character, IDLE, t)
+    assert.deepEqual(getCharacterState(character), resting, `${where}: changed on idle tick ${t}`)
+  }
+  assert.ok(isGrounded(character), `${where}: not standing`)
+}
 const near = (actual, expected, tolerance, what) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `${what}: expected ${expected} +/- ${tolerance}, got ${actual}`)
 
@@ -59,10 +74,23 @@ test('walks up a 30 degree ramp, and stands still on it when the keys are releas
   // The capsule's centre sits a little further out than on flat ground, hence the tolerance.
   near(stopped.y - STANDING, (stopped.z - OBSTACLE_Z) * Math.tan(Math.PI / 6), 0.1, 'height on the ramp')
 
-  const airborne = run(c, IDLE, 10)
-  assert.equal(airborne, 0)
-  assert.deepEqual(getCharacterState(c), stopped, 'ten seconds later it has not moved by a single bit')
+  assertAtRest(c, 'on the ramp')
   c.world.free()
+})
+
+test('a player at rest is a fixed point: on the floor after a diagonal walk, and on top of the kerb', () => {
+  const onFloor = createCharacter(createPhysicsWorld(), 0, STANDING, 0) // the game's flat floor
+  run(onFloor, { forward: true, yaw: 0.7 }, 1.5)
+  run(onFloor, IDLE, 1)
+  assertAtRest(onFloor, 'on the floor')
+  onFloor.world.free()
+
+  const onKerb = standingIn(KERB_X)
+  run(onKerb, FORWARD, 1)
+  run(onKerb, IDLE, 1)
+  near(position(onKerb).y, KERB_HEIGHT + STANDING, 1e-3, 'standing on the kerb')
+  assertAtRest(onKerb, 'on the kerb')
+  onKerb.world.free()
 })
 
 test('cannot climb a 60 degree slope', () => {

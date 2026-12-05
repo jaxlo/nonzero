@@ -139,6 +139,14 @@ export const CHARACTER_STEP_MIN_WIDTH = PLAYER_CAPSULE_RADIUS
 // 30 degree ramp is a 0.19 m drop; 0.3 m covers that with margin. A larger
 // drop is a ledge, and the player falls.
 export const CHARACTER_SNAP_DISTANCE = 0.3
+// A player who was already standing keeps their height while it is within
+// this of the hover height. The sweep that measures the distance to the
+// ground is not exact: started from two heights a hair apart, it reports
+// distances that differ by up to 0.4 mm (measured on the floor, a ramp and a
+// kerb). Correcting the height by that every tick made an idle player's y
+// cycle through two or three values forever. 1 mm is above the noise and far
+// below anything visible.
+export const CHARACTER_SNAP_TOLERANCE = 0.001
 
 // Level geometry. The floor is a box of half-extent FLOOR_SIZE whose top
 // surface is at y = 0 (shared/physics.js lowers it by its half-thickness).

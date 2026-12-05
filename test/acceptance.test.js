@@ -400,7 +400,10 @@ test('ideal link on a ramp and a kerb: climbing, falling off the ramp, stepping 
     assert.equal(c.predictor.stats.largestMismatch, 0, `${c.name} saw a nonzero mismatch`)
     const server = serverPlayers.get(c.id).position
     const client = c.body.translation()
-    assert.ok(Math.hypot(client.x - server.x, client.y - server.y, client.z - server.z) < 1e-6, `client and server agree where ${c.name} ended up`)
+    // Both scripts end standing still, and standing still is a fixed point
+    // (shared/movement.js), so the client being a few ticks ahead of the
+    // server makes no difference: the two positions are the same bits.
+    assert.deepEqual({ x: client.x, y: client.y, z: client.z }, { x: server.x, y: server.y, z: server.z }, `client and server agree where ${c.name} ended up`)
   }
   // The scenario only means something if the obstacles were really used.
   assert.ok(highest.A > 2.5, `A never climbed the ramp (highest y = ${highest.A})`)

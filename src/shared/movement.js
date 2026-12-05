@@ -42,6 +42,16 @@
 // stays grounded; otherwise they have walked off a ledge and start to fall.
 // An airborne player lands when the ground is within one extra skin.
 //
+// Standing still is a fixed point: with no input, not one bit of the state
+// changes from tick to tick. That is not automatic, because the downward
+// sweep is slightly inexact, and re-placing the player by its answer every
+// tick made the height cycle through two or three values 0.02 to 0.4 mm
+// apart. So a player who was already standing is only moved when the height
+// is off by more than CHARACTER_SNAP_TOLERANCE. It matters to the netcode:
+// the server sometimes applies an input twice (a held input, see
+// server/input-queue.js), and for a standing player that must change nothing.
+// A landing is always placed exactly.
+//
 // Why not the usual recipe (apply gravity every tick and let the controller
 // stop it, with Rapier's snap-to-ground)? Both were measured on this floor:
 //   - pushing a walking capsule into the floor every tick made it bob by up
@@ -80,7 +90,7 @@ import {
 import { inputToMoveDirection } from './input.js'
 import {
   MOVEMENT_SPEED, MOVEMENT_ACCELERATION, FIXED_DT, GRAVITY,
-  CHARACTER_SKIN, CHARACTER_SNAP_DISTANCE,
+  CHARACTER_SKIN, CHARACTER_SNAP_DISTANCE, CHARACTER_SNAP_TOLERANCE,
 } from './constants.js'
 
 const LEVEL_ONLY = RAPIER.QueryFilterFlags.ONLY_FIXED
@@ -155,11 +165,15 @@ export function applyMovementInput(character, input) {
   //    player is placed exactly one skin above the ground: lowered after
   //    walking downhill, raised by a few millimetres after the controller
   //    slid it along a slope, which it does at a smaller gap (physics.js).
+  //    A player who was already standing within CHARACTER_SNAP_TOLERANCE of
+  //    that height is left where they are, which makes standing still a
+  //    fixed point (see "Staying on the ground").
   const reach = wasGrounded ? CHARACTER_SNAP_DISTANCE : CHARACTER_SKIN
   const ground = world.castShape(next, rotation, DOWN, collider.shape, 0, CHARACTER_SKIN + reach, true, LEVEL_ONLY)
   if (ground) {
     velocity.y = 0
-    next.y += CHARACTER_SKIN - ground.time_of_impact
+    const lift = CHARACTER_SKIN - ground.time_of_impact
+    if (!wasGrounded || Math.abs(lift) > CHARACTER_SNAP_TOLERANCE) next.y += lift
   }
 
   // 7. world.step() moves the body (and its collider) to this position.
