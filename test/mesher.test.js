@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import { bakeAsset } from '../src/bake/asset.js'
 import { DEFAULT_CELL_SIZE, meshTree } from '../src/bake/mesher.js'
 import { materialIndex } from '../src/bake/palette.js'
+import { createRng } from '../src/bake/random.js'
 import { analyseMesh } from '../src/bake/report.js'
 import {
   box, capsule, custom, cylinder, distanceAt, halfSpace, rotateX, rotateY, rotateZ, smoothUnion, sphere, subtract,
@@ -522,10 +523,66 @@ test('flat areas are merged by default for a sharp mesh, and not for a soft one'
   assert.equal(meshTree(tree).materials.length, 12, 'a box is two triangles per face')
   assert.equal(unsimplified(tree).materials.length, 908, 'the grid needs 908')
   assert.equal(soft(tree).materials.length, 908, 'soft keeps its facets')
-  // The merged box is still the box.
+  // The merged box is still the box: closed, and its corners are the box's
+  // eight corners and nothing else.
   const mesh = meshTree(tree)
   assert.equal(countOpenEdges(mesh), 0)
   assert.ok(Math.abs(signedVolume(mesh) - 2.1 * 1.3 * 3.2) < 1e-4)
+  const corners = boxCorners([2.1, 1.3, 3.2], (corner) => corner.map((v, axis) => v + [0.1, 0.07, 0.33][axis]))
+  for (const corner of corners) assert.ok(distanceToNearestVertex(mesh, corner) < MICROMETRE, `no vertex at the corner ${corner}`)
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    const vertex = [...mesh.positions.subarray(i, i + 3)]
+    assert.ok(distanceToNearestVertex({ positions: corners.flat() }, vertex) < MICROMETRE, `a vertex at ${vertex}, which is not a corner`)
+  }
+})
+
+test('corners are as sharp and boxes as few triangles at other cell sizes', () => {
+  // The lamp post bakes at 5 cm. Every length in the mesher is a fraction
+  // of the cell, so nothing should depend on its size.
+  for (const cellSize of [0.05, 0.1, 0.5]) {
+    const size = [12 * cellSize, 8 * cellSize, 8 * cellSize]
+    const centre = [0.13, 1.02, -0.21]
+    for (const degrees of [0, 30]) {
+      const angle = (degrees * Math.PI) / 180
+      const [c, s] = [Math.cos(angle), Math.sin(angle)]
+      const mesh = meshTree(translate(centre, rotateY(angle, box(size))), { cellSize })
+      assert.equal(mesh.materials.length, 12, `${cellSize} m cells, turned ${degrees} degrees`)
+      for (const corner of boxCorners(size, ([x, y, z]) => [c * x + s * z + centre[0], y + centre[1], -s * x + c * z + centre[2]])) {
+        assert.ok(distanceToNearestVertex(mesh, corner) < cellSize / 1000, `${cellSize} m cells, turned ${degrees} degrees: no vertex at ${corner}`)
+      }
+    }
+  }
+})
+
+test('random piles of turned boxes are closed before and after merging, and merging moves nothing', () => {
+  // Not one of these twelve is a special case anyone thought of, which is
+  // the point: boxes of any size, turned by any angle about the vertical,
+  // overlapping however they fall, half of the piles with a hole cut
+  // through. Corners of one box inside another, walls meeting at shallow
+  // angles and creases sharing a cell all occur.
+  const rng = createRng(5)
+  const turnedBox = (size) =>
+    translate([rng.range(-3, 3), rng.range(0, 3), rng.range(-3, 3)], rotateY(rng.range(0, Math.PI), box(size)))
+  for (let pile = 0; pile < 12; pile++) {
+    const boxes = []
+    for (let n = 1 + Math.floor(rng.range(0, 4)); n > 0; n--) boxes.push(turnedBox([rng.range(1, 5), rng.range(1, 4), rng.range(1, 5)]))
+    const tree = pile % 2 ? subtract(union(...boxes), turnedBox([rng.range(1, 3), rng.range(1, 3), rng.range(1, 3)])) : union(...boxes)
+
+    const before = unsimplified(tree)
+    const after = meshTree(tree)
+    // "Closed" as the report means it: where two sheets share a cell, an
+    // edge may be used by four triangles, but never left open.
+    assert.equal(analyseMesh(before).openEdges, 0, `pile ${pile}`)
+    assert.equal(analyseMesh(after).openEdges, 0, `pile ${pile}, merged`)
+    assert.ok(Math.abs(signedVolume(after) - signedVolume(before)) < 1e-3, `pile ${pile}: merging changed the volume`)
+    assert.ok(after.materials.length < before.materials.length / 5, `pile ${pile}: ${before.materials.length} triangles became ${after.materials.length}`)
+    // A vertex is never worse placed than a soft one would be, which is
+    // within a cell of the surface (measured over 150 such piles: 16 cm).
+    assert.ok(farthestVertexFromSurface(tree, before) < DEFAULT_CELL_SIZE, `pile ${pile}: a vertex is a cell or more off the surface`)
+    // The volume is that of the soft mesh plus the edges soft rounds off.
+    const softVolume = signedVolume(soft(tree))
+    assert.ok(signedVolume(before) > softVolume && signedVolume(before) < softVolume * 1.1, `pile ${pile}: volume ${signedVolume(before)}, soft ${softVolume}`)
+  }
 })
 
 test('buildings end as the triangles their faces need, wherever they stand', () => {
