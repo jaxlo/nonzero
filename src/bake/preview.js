@@ -235,8 +235,12 @@ function figureTriangles(x, z) {
 /**
  * Draw four views of a mesh (see the header) and return them as one PNG.
  * `width` and `height` are the size of the whole sheet in pixels.
+ * `backFace` is the colour of faces seen from behind, [r, g, b]: magenta by
+ * default, because there it is a fault; a picture of a mesh that was cut on
+ * purpose (scripts/look.mjs) passes a dark grey, so the cut reads as a
+ * section instead of an alarm.
  */
-export function renderViews(mesh, { paletteRGB, width = 1024, height = 768 }) {
+export function renderViews(mesh, { paletteRGB, width = 1024, height = 768, backFace = BACK_FACE }) {
   const { positions, materials } = mesh
   if (positions.length % 9 !== 0 || materials.length !== positions.length / 9) {
     throw new Error(
@@ -305,7 +309,7 @@ export function renderViews(mesh, { paletteRGB, width = 1024, height = 768 }) {
       // Light the side of the triangle that the camera sees: for a face seen
       // from behind that is the opposite of its normal.
       const fromBehind = dot(normal, view.toCamera) < 0
-      const base = fromBehind ? BACK_FACE : paletteRGB.subarray(materials[triangle] * 3, materials[triangle] * 3 + 3)
+      const base = fromBehind ? backFace : paletteRGB.subarray(materials[triangle] * 3, materials[triangle] * 3 + 3)
       const brightness = shade(fromBehind ? normal.map((v) => -v) : normal)
       return [base[0] * brightness, base[1] * brightness, base[2] * brightness]
     })

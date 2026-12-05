@@ -132,6 +132,13 @@ test('an inside-out cube is drawn entirely in the back-face colour', () => {
   }
 })
 
+test('the back-face colour can be chosen, for a mesh that was cut open on purpose', () => {
+  const section = [20, 200, 90]
+  const image = decodePNG(renderViews(cube({ insideOut: true }), { paletteRGB, width: WIDTH, height: HEIGHT, backFace: section }))
+  assert.equal(pixelsOf(image, FRONT, BACK_FACE).length, 0)
+  assert.ok(pixelsOf(image, FRONT, section).length > 500)
+})
+
 test('a box without its lid shows back faces only where the camera can look inside', () => {
   const image = render(cube({ skipFace: FACE.PLUS_Y }))
   assert.equal(pixelsOf(image, FRONT, BACK_FACE).length, 0)
