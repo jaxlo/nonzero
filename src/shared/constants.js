@@ -42,7 +42,18 @@ export const SNAP_ROTATION_THRESHOLD = 0.1 // radians
 export const PREDICTION_HISTORY_MAX = 90
 
 // --- WebSocket transport ---
+// Port the standalone development game server listens on. In production the
+// game shares the HTTP port instead (see src/prod.js), so this is dev-only.
 export const WS_PORT = 8787
+// URL path WebSocket upgrades are accepted on, in both dev and prod. The Vite
+// dev server proxies this path to WS_PORT (vite.config.js); the production
+// server handles it on the same port as the static files.
+export const WS_PATH = '/ws'
+// Upper bound on a single client->server message. A real input message is
+// ~120 bytes of JSON; anything far larger is a bug or an abuse attempt, and
+// the ws library closes the connection (code 1009) instead of buffering it.
+// The library default is 100 MiB, which is far too generous for a game.
+export const MAX_CLIENT_MESSAGE_BYTES = 1024
 
 // --- Movement configuration ---
 export const MOVEMENT_SPEED = 10 // units per second

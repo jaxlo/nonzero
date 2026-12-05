@@ -1,164 +1,168 @@
-// Production entry point — combines the static-file server and the game server
-// so the browser connects to the same origin for both HTTP and WebSocket.
+// Production entry point: static files and the game server on ONE port.
+//
+// Serving both from the same origin means the browser needs no configuration
+// to find the WebSocket (it is always <same host>/ws) and a reverse proxy
+// such as Caddy or nginx can terminate TLS in front of a single upstream.
+// The game logic itself is shared with the development server; see
+// src/server/game.js, loop.js and network.js. This file adds only:
+//
+//   - a small static file server for the Vite build output (dist/),
+//   - routing of WebSocket upgrade requests on WS_PATH to the game,
+//   - graceful shutdown on SIGINT/SIGTERM (what `podman stop` sends).
+//
+// Environment:
+//   PORT              port to listen on (default 8080)
+//   NONZERO_DIST_DIR  directory of built client files (default ../dist)
+//
+// Run `npm run build` before `npm run prod`, or use the Containerfile, which
+// does both.
+
 import { createServer } from 'node:http'
-import fs from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { extname } from 'node:path'
-import { URL } from 'node:url'
 import { WebSocketServer } from 'ws'
 
-import { initServerPhysics } from './server/physics.js'
-import { createPlayersRegistry } from './server/players.js'
-import { startServerLoop } from './server/loop.js'
-import { buildWelcomeMessage, MSG, buildPlayerLeftMessage, buildPongMessage } from './shared/protocol.js'
-import { FIXED_DT, TICK_RATE_HZ, BROADCAST_RATE_HZ } from './shared/constants.js'
+import { createGame } from './server/game.js'
+import { attachGameNetwork } from './server/network.js'
+import { startGameLoop } from './server/loop.js'
+import {
+  FIXED_DT, TICK_RATE_HZ, BROADCAST_RATE_HZ, WS_PATH, MAX_CLIENT_MESSAGE_BYTES,
+} from './shared/constants.js'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const DIST_DIR = path.join(__dirname, '..', 'dist')
+const here = path.dirname(fileURLToPath(import.meta.url))
+const PORT = Number(process.env.PORT) || 8080
+const DIST_DIR = path.resolve(process.env.NONZERO_DIST_DIR || path.join(here, '..', 'dist'))
 
-// ── MIME types ──────────────────────────────────────────────
+// ---------------------------------------------------------------------------
+// Static files
+// ---------------------------------------------------------------------------
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
-  '.js':   'application/javascript; charset=utf-8',
-  '.css':  'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.wasm': 'application/wasm',
-  '.png':  'image/png',
-  '.jpg':  'image/jpeg',
-  '.gif':  'image/gif',
-  '.svg':  'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
 }
 
-// ── Static file handler ─────────────────────────────────────
-function serveStatic(req, res) {
-  const pathname = new URL(req.url, `http://${req.headers.host}`).pathname
-  const filepath = path.join(DIST_DIR, pathname === '/' ? 'index.html' : pathname.slice(1))
+/**
+ * Map a URL pathname to an absolute file inside DIST_DIR, or null if the
+ * request tries to escape it.
+ *
+ * The URL parser already collapses "/../" segments, but percent-encoded or
+ * backslash variants can survive it, so after decoding we resolve to an
+ * absolute path and check that it still starts with DIST_DIR. This is the one
+ * check that keeps "/..%5c..%5cpackage.json" from reading arbitrary files.
+ */
+function resolveStaticPath(pathname) {
+  let decoded
+  try {
+    decoded = decodeURIComponent(pathname)
+  } catch {
+    return null // malformed percent-encoding
+  }
+  const relative = decoded.replace(/^\/+/, '')
+  const absolute = path.resolve(DIST_DIR, relative === '' ? 'index.html' : relative)
+  const inside = absolute === DIST_DIR || absolute.startsWith(DIST_DIR + path.sep)
+  return inside ? absolute : null
+}
 
-  // Directory-traversal protection
-  if (!filepath.startsWith(DIST_DIR)) {
-    res.writeHead(403); return res.end()
+async function serveStatic(req, res) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { Allow: 'GET, HEAD' })
+    return res.end()
   }
 
-  fs.readFile(filepath, (err, data) => {
-    if (err) {
-      res.writeHead(404)
-      return res.end('Not found')
-    }
-    res.setHeader('Content-Type', MIME[extname(filepath)] || 'application/octet-stream')
-    res.writeHead(200)
-    res.end(data)
+  // A fixed base URL: we only want the path, and we must not trust the Host
+  // header to build it.
+  const { pathname } = new URL(req.url, 'http://localhost')
+  const filePath = resolveStaticPath(pathname)
+  if (filePath === null) {
+    res.writeHead(403)
+    return res.end('Forbidden')
+  }
+
+  let data
+  try {
+    data = await readFile(filePath) // a directory fails here too (EISDIR)
+  } catch {
+    res.writeHead(404)
+    return res.end('Not found')
+  }
+
+  // Vite puts a content hash in every asset filename, so assets can be cached
+  // forever; index.html is the one file that must always be re-validated so
+  // a new deploy is picked up.
+  const immutable = pathname.startsWith('/assets/')
+  res.writeHead(200, {
+    'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream',
+    'Content-Length': data.length,
+    'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
   })
+  res.end(req.method === 'HEAD' ? undefined : data)
 }
 
-// ── Bootstrap game server internals ─────────────────────────
-const { world } = await initServerPhysics()
-const players = createPlayersRegistry(world)
+// ---------------------------------------------------------------------------
+// Game + HTTP + WebSocket on one port
+// ---------------------------------------------------------------------------
 
-// ── Single HTTP server ──────────────────────────────────────
-const httpServer = createServer((req, res) => serveStatic(req, res))
+const game = await createGame()
+const httpServer = createServer(serveStatic)
 
-// Shared WebSocket server — multiplexes on the same port
-const wss = new WebSocketServer({ noServer: true })
+// `noServer` because the HTTP server is ours: we decide which upgrade requests
+// become game connections (only WS_PATH) and refuse everything else.
+const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_CLIENT_MESSAGE_BYTES })
 
-httpServer.on('upgrade', (request, socket, head) => {
-  // Only accept WebSocket upgrades on the game-server path
-  const url = new URL(request.url, `http://${request.headers.host}`)
-  if (url.pathname === '/ws') {
-    wss.handleUpgrade(request, socket, head, (ws) => {
-      wss.emit('connection', ws, request)
-    })
-  } else {
+httpServer.on('upgrade', (req, socket, head) => {
+  const { pathname } = new URL(req.url, 'http://localhost')
+  if (pathname !== WS_PATH) {
+    socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
     socket.destroy()
+    return
   }
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req))
 })
 
-// ── Connect game server modules to our shared transports ────
-// We patch createServerNetwork and startServerLoop to use our shared instances.
-// Instead of importing those functions, we inline the registration here so
-// there's no module-level side-effect double-starting.
+const detach = attachGameNetwork(wss, game)
+const stop = startGameLoop(game)
 
-const HEARTBEAT_INTERVAL_MS = 5000
-
-wss.on('connection', (ws) => {
-  const player = players.add(ws)
-
-  ws.isAlive = true
-  ws.on('pong', () => { ws.isAlive = true })
-
-  ws.send(JSON.stringify(buildWelcomeMessage({
-    playerId: player.id, color: player.color,
-    spawnX: player.spawn.x, spawnZ: player.spawn.z,
-  })))
-
-  ws.on('message', (data) => {
-    ws.isAlive = true
-    let msg
-    try { msg = JSON.parse(data.toString()) } catch { return }
-
-    const input = player.input
-    if (msg.type === MSG.INPUT) {
-      input.forward = !!msg.forward
-      input.backward = !!msg.backward
-      input.left = !!msg.left
-      input.right = !!msg.right
-      if (typeof msg.yaw === 'number' && Number.isFinite(msg.yaw)) input.yaw = msg.yaw
-    }
-    else if (msg.type === MSG.PING) {
-      ws.send(JSON.stringify(buildPongMessage(msg.t)))
-    }
-  })
-
-  ws.on('close', () => {
-    players.remove(player.id)
-    broadcastPlayerLeft(player.id)
-  })
-
-  ws.on('error', (err) => {
-    console.error(`[server] Player ${player.id} socket error:`, err.message)
-  })
+httpServer.listen(PORT, () => {
+  const { port } = httpServer.address() // the real port, also when PORT=0 asked for any free one
+  console.log(`[prod] Listening on http://0.0.0.0:${port} (WebSocket on ${WS_PATH}, static files from ${DIST_DIR})`)
+  console.log(
+    `[prod] Simulating at ${TICK_RATE_HZ}Hz (FIXED_DT=${FIXED_DT.toFixed(4)}s), ` +
+    `broadcasting state at ${BROADCAST_RATE_HZ}Hz`
+  )
 })
 
-function broadcastPlayerLeft(playerId) {
-  const msg = JSON.stringify(buildPlayerLeftMessage({ playerId }))
-  for (const p of players.all()) {
-    if (p.id !== playerId && p.ws.readyState === 1) p.ws.send(msg)
-  }
-}
+// ---------------------------------------------------------------------------
+// Graceful shutdown
+// ---------------------------------------------------------------------------
 
-const heartbeatInterval = setInterval(() => {
-  for (const ws of wss.clients) {
-    if (ws.readyState !== 1) continue
-    if (ws.isAlive === false) { ws.terminate(); continue }
-    ws.isAlive = false
-    ws.ping()
-  }
-}, HEARTBEAT_INTERVAL_MS)
+let shuttingDown = false
+function shutdown(signal) {
+  if (shuttingDown) return
+  shuttingDown = true
+  console.log(`[prod] ${signal} received, shutting down`)
 
-wss.on('close', () => clearInterval(heartbeatInterval))
-
-// Start the fixed-timestep simulation loop
-startServerLoop(world, players)
-
-// ── Boot ────────────────────────────────────────────────────
-httpServer.listen(process.env.PORT || 8080, () => {
-  console.log(`[prod] Serving static files + game server on http://0.0.0.0:${process.env.PORT || 8080}`)
-  console.log(`[prod] WebSocket endpoint: ws://0.0.0.0:${process.env.PORT || 8080}/ws`)
-  console.log(`[prod] Starting fixed-timestep loop at ${TICK_RATE_HZ}Hz (FIXED_DT=${FIXED_DT.toFixed(4)}s), broadcasting at ${BROADCAST_RATE_HZ}Hz`)
-})
-
-// ── Graceful shutdown ───────────────────────────────────────
-async function shutdown() {
-  console.log('[prod] Shutting down…')
-  clearInterval(heartbeatInterval)
-
-  httpServer.close()
+  stop()                            // no more ticks or broadcasts
+  detach()                          // terminate game sockets, stop heartbeat
   wss.close()
-  try { world.signalStepStart() } catch { /* already disposed */ }
-  try { world.dispose() } catch { /* ignore dispose errors */ }
+  httpServer.closeAllConnections()  // drop idle keep-alive connections too
+  httpServer.close(() => {
+    game.destroy()
+    process.exit(0)                 // 0: this was a clean, requested stop
+  })
 
-  setTimeout(() => process.exit(1), 2000)
+  // Safety net: if something refuses to close, do not hang the container
+  // forever. unref() so this timer alone cannot keep the process alive.
+  setTimeout(() => process.exit(1), 3000).unref()
 }
-
-process.on('SIGINT', shutdown)
-process.on('SIGTERM', shutdown)
+process.on('SIGINT', () => shutdown('SIGINT'))
+process.on('SIGTERM', () => shutdown('SIGTERM'))

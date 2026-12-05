@@ -1,66 +1,79 @@
-// Server-side fixed-timestep game loop.
+// Server-side fixed-timestep driver.
 //
-// Each tick: apply every player's latest input, step the authoritative Rapier
-// world, and broadcast state at the lower rate (10Hz). Uses the accumulator
-// pattern so world.step() is always called with FIXED_DT.
+// This file owns *when* the game ticks; src/server/game.js owns *what* a tick
+// does. Both the server and the client use the same accumulator pattern
+// (shared/timestep.js): real elapsed time is added to an accumulator and the
+// simulation is stepped in whole FIXED_DT chunks, never with a variable dt.
+// A physics engine stepped with a varying dt produces different results for
+// the same inputs, which would make client prediction impossible to
+// reconcile against the server.
+//
+// Node has no requestAnimationFrame, so the loop re-arms a setTimeout for the
+// remainder of the current tick. setTimeout fires late by up to a millisecond
+// or so; the accumulator absorbs that lateness by occasionally stepping twice
+// in one wake-up, so the long-run tick rate stays exact.
 
 import { FixedTimestepAccumulator } from '../shared/timestep.js'
-import { FIXED_DT, BROADCAST_EVERY_TICKS, BROADCAST_RATE_HZ } from '../shared/constants.js'
-import { applyMovementInput } from '../shared/movement.js'
-import { yawFromQuaternion } from '../shared/orientation.js'
-import { buildStateMessage } from '../shared/protocol.js'
+import { FIXED_DT } from '../shared/constants.js'
 
-// Prevent spiral-of-death: clamp the per-frame delta and cap steps per iteration.
-const MAX_FRAME_DELTA = 0.1
-const MAX_STEPS_PER_FRAME = 5
+// Guards against the "spiral of death": if one wake-up is late by more than
+// the simulation can catch up on (GC pause, machine suspended, debugger
+// break), stepping to catch up makes the next wake-up even later. Instead we
+// clamp how much real time one wake-up may add, cap the steps per wake-up,
+// and if still behind, drop the remainder. Dropping time means the server
+// ran slightly slow for that instant, which is far better than a runaway
+// loop that never catches up.
+export const MAX_FRAME_DELTA = 0.1 // seconds
+export const MAX_STEPS_PER_FRAME = 5
 
-export function startServerLoop(world, players, onTick) {
+/**
+ * Start ticking `game` at TICK_RATE_HZ. Returns a function that stops it.
+ *
+ * The timing primitives are injectable so tests can drive the loop with a
+ * virtual clock; the defaults are the real ones.
+ *
+ * @param {{ tick: () => void }} game
+ * @param {object} [options]
+ * @param {() => number} [options.now]       milliseconds, monotonic
+ * @param {typeof setTimeout} [options.schedule]
+ * @param {typeof clearTimeout} [options.cancel]
+ * @returns {() => void} stop
+ */
+export function startGameLoop(game, {
+  now = () => performance.now(),
+  schedule = setTimeout,
+  cancel = clearTimeout,
+} = {}) {
   const acc = new FixedTimestepAccumulator()
-  let lastTime = performance.now()
+  let lastTime = now()
+  let timer = null
+  let stopped = false
 
-  function broadcastState(tick) {
-    const playersObj = {}
-    for (const p of players.all()) {
-      const t = p.body.translation()
-      const v = p.body.linvel()
-      playersObj[p.id] = {
-        x: t.x, y: t.y, z: t.z,
-        vx: v.x, vy: v.y, vz: v.z,
-        rotY: yawFromQuaternion(p.body.rotation()),
-        color: p.color,
-      }
-    }
-    const msg = JSON.stringify(buildStateMessage({
-      serverTime: performance.now() / 1000, tick, players: playersObj,
-    }))
-    for (const p of players.all()) {
-      if (p.ws.readyState === 1) p.ws.send(msg)
-    }
-  }
-
-  function loop() {
-    const now = performance.now()
-    acc.update(Math.min((now - lastTime) / 1000, MAX_FRAME_DELTA))
-    lastTime = now
+  function wakeUp() {
+    if (stopped) return
+    const t = now()
+    acc.update(Math.min((t - lastTime) / 1000, MAX_FRAME_DELTA))
+    lastTime = t
 
     let steps = 0
     while (acc.shouldStep() && steps < MAX_STEPS_PER_FRAME) {
-      for (const p of players.all()) applyMovementInput(p.body, p.input)
-      world.step()
-
-      const tick = acc.tick
-      if (tick % BROADCAST_EVERY_TICKS === 0) broadcastState(tick)
-
+      game.tick()
       acc.consume()
-      if (onTick) onTick(tick)
       steps++
     }
+    // Still behind after the cap: shed the backlog rather than carry it over.
+    if (acc.shouldStep()) acc.reset()
 
-    const sleepMs = Math.max(0, (FIXED_DT - acc.accumulator) * 1000 - 1)
-    setTimeout(loop, sleepMs)
+    // Sleep until the next tick is due. Never negative; 0 means "as soon as
+    // the event loop is free", which also lets socket messages be processed.
+    const sleepMs = Math.max(0, (FIXED_DT - acc.accumulator) * 1000)
+    timer = schedule(wakeUp, sleepMs)
   }
 
-  setTimeout(loop, 0)
-}
+  timer = schedule(wakeUp, 0)
 
-export { BROADCAST_RATE_HZ }
+  return function stop() {
+    stopped = true
+    cancel(timer)
+  }
+}

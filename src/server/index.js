@@ -1,29 +1,45 @@
-// Server entry point — authoritative multiplayer server.
+// Development entry point: a standalone WebSocket game server.
 //
-// Wires together the authoritative Rapier world, the player registry, the
-// WebSocket transport, and the fixed-timestep loop. There is no networking
-// "yet" no longer — this is the real server: clients connect, send input, and
-// receive state snapshots at the broadcast rate.
+// In development the browser gets index.html and the JS modules from Vite
+// (port 5173) while the game runs here on WS_PORT. Vite proxies the WS_PATH
+// WebSocket route to this process (see vite.config.js), so the browser only
+// ever talks to one origin. In production, src/prod.js serves both from one
+// port instead. Both entry points share game.js, loop.js and network.js;
+// this file only wires them to a port.
+//
+// Run with `npm run server`, or `npm run dev` to start Vite alongside it.
 
-import { initServerPhysics } from './physics.js'
-import { createPlayersRegistry } from './players.js'
-import { createServerNetwork } from './network.js'
-import { startServerLoop } from './loop.js'
-import { FIXED_DT, TICK_RATE_HZ, BROADCAST_RATE_HZ, WS_PORT } from '../shared/constants.js'
+import { WebSocketServer } from 'ws'
+import { createGame } from './game.js'
+import { attachGameNetwork } from './network.js'
+import { startGameLoop } from './loop.js'
+import {
+  FIXED_DT, TICK_RATE_HZ, BROADCAST_RATE_HZ, WS_PORT, WS_PATH, MAX_CLIENT_MESSAGE_BYTES,
+} from '../shared/constants.js'
 
-// --- Bootstrap ---
+const game = await createGame()
 
-const { world } = await initServerPhysics()
+// `path` makes ws reject upgrades on any other URL, matching production.
+const wss = new WebSocketServer({ port: WS_PORT, path: WS_PATH, maxPayload: MAX_CLIENT_MESSAGE_BYTES })
+const detach = attachGameNetwork(wss, game)
+const stop = startGameLoop(game)
 
-// The authoritative player registry, bound to the world.
-const players = createPlayersRegistry(world)
+wss.on('listening', () => {
+  console.log(`[server] WebSocket listening on ws://0.0.0.0:${WS_PORT}${WS_PATH}`)
+  console.log(
+    `[server] Simulating at ${TICK_RATE_HZ}Hz (FIXED_DT=${FIXED_DT.toFixed(4)}s), ` +
+    `broadcasting state at ${BROADCAST_RATE_HZ}Hz`
+  )
+})
 
-// WebSocket transport — assigns ids/colors, receives input, handles disconnect.
-createServerNetwork({ port: WS_PORT, players })
-
-console.log(
-  `[server] Starting fixed-timestep loop at ${TICK_RATE_HZ}Hz ` +
-  `(FIXED_DT=${FIXED_DT.toFixed(4)}s), broadcasting state at ${BROADCAST_RATE_HZ}Hz`
-)
-
-startServerLoop(world, players)
+function shutdown(signal) {
+  console.log(`[server] ${signal} received, shutting down`)
+  stop()
+  detach()
+  wss.close(() => {
+    game.destroy()
+    process.exit(0)
+  })
+}
+process.on('SIGINT', () => shutdown('SIGINT'))
+process.on('SIGTERM', () => shutdown('SIGTERM'))
