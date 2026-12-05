@@ -9,6 +9,7 @@ import {
 } from '../src/shared/physics.js'
 import { applyMovementInput } from '../src/shared/movement.js'
 import { createEmptyInput } from '../src/shared/input.js'
+import { createLevel } from '../src/shared/level.js'
 import { meshLevelFromBoxes } from './helpers/mesh-level.js'
 import { PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT, CHARACTER_SKIN, TICK_RATE_HZ, FIXED_DT, GRAVITY } from '../src/shared/constants.js'
 
@@ -92,6 +93,42 @@ test('createPhysicsWorld builds a triangle-mesh level, as one collider', () => {
   const standing = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
   assert.ok(Math.abs(onBox.body.translation().y - (2 + standing)) < 1e-4, `on the box: y = ${onBox.body.translation().y}`)
   assert.ok(besideBox.body.translation().y < 0, 'there is no floor beside the box')
+  world.free()
+})
+
+test('a mesh with untidy triangles still builds: no area, a duplicate, its mirror image, a fin on a shared edge', () => {
+  // A mesher can leave any of these behind, and Rapier is asked to work out
+  // which triangles are neighbours (FIX_INTERNAL_EDGES). When Rapier cannot
+  // digest a mesh, createPhysicsWorld fails with a WebAssembly trap
+  // ("unreachable") and the server does not start, so this is checked here
+  // and not found out on the first run after a new bake.
+  const floor = [-20, 0, -20, -20, 0, 20, 20, 0, 20, -20, 0, -20, 20, 0, 20, 20, 0, -20] // two triangles, top at y = 0
+  const level = createLevel({
+    name: 'untidy',
+    mesh: {
+      positions: new Float32Array([
+        ...floor,
+        -10, 0, -10, 0, 0, 0, 10, 0, 10, // three corners on one line: no area, but three different vertices
+        ...floor.slice(0, 9),            // the first triangle a second time
+        -20, 0, -20, 20, 0, 20, -20, 0, 20, // and once more, facing down
+        -20, 0, -20, 20, 0, 20, 0, -5, 0,   // a third triangle on the floor's diagonal, hanging below it
+      ]),
+    },
+  })
+  assert.equal(level.indices.length / 3, 6, 'welding keeps all of them: none uses a vertex twice')
+  const world = createPhysicsWorld(level)
+  // Dropped onto the diagonal that all of the extra triangles share, then walked along it and across it.
+  const character = createCharacter(world, 1, 3, 1)
+  idle(character, TICK_RATE_HZ * 2)
+  const standing = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
+  for (const yaw of [Math.PI / 4, -Math.PI / 2]) {
+    for (let i = 0; i < TICK_RATE_HZ; i++) {
+      applyMovementInput(character, { ...createEmptyInput(i), forward: true, yaw })
+      world.step()
+      assert.ok(Math.abs(character.body.translation().y - standing) < 1e-3, `walking at yaw ${yaw}: y = ${character.body.translation().y}`)
+      assert.equal(character.velocity.y, 0, 'on the ground')
+    }
+  }
   world.free()
 })
 
