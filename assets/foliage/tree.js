@@ -33,6 +33,7 @@ export default {
   cellSize: 0.4,
   collisionCellSize: 0.25,
   soft: true,
+  simplify: true, // merges the trunk post's flat sides; the round crown has none to merge
 
   build({ height = 5, palette = 'green', paving = true, trunk = 'bark' } = {}, rng) {
     check('tree', 'height', height, 3, 9)
