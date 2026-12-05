@@ -57,8 +57,10 @@ export default {
     // The shrine round the three vending machines on the podium wall
     // (the machines are the props fragment's, at x -23.6, z 33 to 35.4).
     { asset: 'alley/vending-shrine', at: [-23.4, 0, 34.2], yaw: FACING.west, seed: 3 },
-    // Puddle-dark ground over the whole yard.
-    { asset: 'alley/wet-ground', at: [-19, 0, 34], params: { width: 9.5, depth: 9.5, puddles: 6 }, seed: 4 },
+    // Puddle-dark ground over the whole yard. Turned so its two moss
+    // strips lie along the yard wall and the rear block; unturned, one ran
+    // across the yard's open side.
+    { asset: 'alley/wet-ground', at: [-19, 0, 34], yaw: FACING.west, params: { width: 9.5, depth: 9.5, puddles: 6 }, seed: 4 },
     // Vines over the yard wall: down to 1 m on the yard side, which is a
     // prop area; on the terrace side they stop at 4.5 m, over the lane.
     { asset: 'alley/vine-curtain', at: [-18.5, 1, 29.3], yaw: FACING.north, params: { width: 3.5, height: 7.25 }, seed: 5 },
@@ -95,8 +97,10 @@ export default {
     // Cables strung between B1 and B2, far above the catwalk.
     { asset: 'kit/cable', at: [2, 11, 30], params: { to: [-4, -0.25, 2], sag: 0.6, count: 3 }, seed: 20 },
     { asset: 'kit/cable', at: [2, 13.5, 35], params: { to: [-4, 0.5, -2], sag: 0.5, count: 2 }, seed: 21 },
-    // Wet ground the length of the leg, strip included.
-    { asset: 'alley/wet-ground', at: [0, 0, 33.5], params: { width: 4, depth: 10.5, puddles: 5 }, seed: 22 },
+    // Wet ground the leg's length between B1 and the front block, strip
+    // included (z 28.25..35): further north the moss strip at x = -2 would
+    // run across the open floor of the bend.
+    { asset: 'alley/wet-ground', at: [0, 0, 31.625], params: { width: 4, depth: 6.75, puddles: 3 }, seed: 22 },
 
     // --- A1: the east leg ------------------------------------------------
     // Pipes in the strip on the rear block's wall, under the catwalk, and a
@@ -114,7 +118,9 @@ export default {
     { asset: 'kit/neon-sign', at: [-0.5, 5, 39], yaw: FACING.south, params: { width: 1.25, height: 0.5, glow: 'neon.amber', lines: 1 }, seed: 28 },
     { asset: 'kit/neon-sign', at: [-6.5, 5.75, 35], yaw: FACING.north, params: { width: 2, height: 0.625, glow: 'neon.pink' }, seed: 29 },
     { asset: 'kit/cable', at: [-5, 12, 35], params: { to: [-1, 0, 4], sag: 0.5, count: 3 }, seed: 30 },
-    { asset: 'alley/wet-ground', at: [-7.25, 0, 37], yaw: FACING.west, params: { width: 4, depth: 12.5, puddles: 5, drain: false }, seed: 31 },
+    // Wet ground from the bend (x = -2) to the yard, its moss strips along
+    // the two walls (z 35 and 39).
+    { asset: 'alley/wet-ground', at: [-7.75, 0, 37], yaw: FACING.west, params: { width: 4, depth: 11.5, puddles: 5, drain: false }, seed: 31 },
   ],
 
   points: {
