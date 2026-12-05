@@ -63,10 +63,13 @@
 // ----------
 // --watch re-runs the same bake when a file directly in assets/ changes; the
 // cache makes that re-mesh only what changed. Limits, both solved by
-// restarting it: an edit to the bake code under src/bake/ is not noticed,
+// restarting it: an edit to the bake code under src/bake/ is not picked up,
 // and neither is an edit to a helper module that an asset imports (Node
 // caches imported modules; this script only knows how to reload the asset
-// files themselves). An asset that throws is reported and the watch goes on.
+// files themselves). After an edit to the bake code the watch goes on baking
+// with the code it started with and stamps its output accordingly (see
+// TOOL_HASH), so the next fresh run sees an old stamp and bakes everything
+// again. An asset that throws is reported and the watch goes on.
 
 import { createHash } from 'node:crypto'
 import { watch } from 'node:fs'
@@ -88,6 +91,12 @@ const USAGE = 'usage: node scripts/bake.mjs [--watch]'
 // each instance its own; a fixed one keeps a lone bake reproducible.
 const DEFAULT_SEED = 1
 
+// The hash of the bake code, taken once, when this process loads that code.
+// Not per bake: in watch mode the files can change on disk while the process
+// keeps running the modules it loaded at the start, and its output must
+// carry the hash of the code that really made it.
+const TOOL_HASH = await hashBakeCode()
+
 /**
  * Bake every asset module in `assetsDir` into `outDir`, skipping the ones
  * whose hash is unchanged. Returns one result per asset, in name order:
@@ -102,14 +111,13 @@ export async function bakeAll({
   outDir = path.join(ROOT, 'public', 'baked'),
   onResult = () => {},
 } = {}) {
-  const toolHash = await hashBakeCode()
   await mkdir(outDir, { recursive: true })
   const files = (await readdir(assetsDir)).filter((file) => file.endsWith('.js')).sort()
   const results = []
   for (const file of files) {
     let result
     try {
-      result = await bakeAsset(path.join(assetsDir, file), outDir, toolHash)
+      result = await bakeAsset(path.join(assetsDir, file), outDir)
     } catch (error) {
       throw new Error(`${file}: ${error.message}`, { cause: error })
     }
@@ -119,7 +127,7 @@ export async function bakeAll({
   return results
 }
 
-async function bakeAsset(file, outDir, toolHash) {
+async function bakeAsset(file, outDir) {
   const started = performance.now()
   const name = path.basename(file, '.js')
 
@@ -132,7 +140,7 @@ async function bakeAsset(file, outDir, toolHash) {
   }
   const cellSize = asset.cellSize ?? DEFAULT_CELL_SIZE
   const tree = asset.build({}, createRng(DEFAULT_SEED))
-  const hash = sha256(JSON.stringify([toolHash, cellSize, hashTree(tree)]))
+  const hash = sha256(JSON.stringify([TOOL_HASH, cellSize, hashTree(tree)]))
 
   const meshFile = path.join(outDir, `${name}.mesh.bin`)
   const previewFile = path.join(outDir, `${name}.png`)

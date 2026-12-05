@@ -6,9 +6,11 @@
 // directly), or `npm test` would write into the working tree.
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bakeAll } from '../scripts/bake.mjs'
 import { decodeMesh } from '../src/shared/mesh-format.js'
 import { signedVolume } from './helpers/mesh-topology.js'
@@ -160,6 +162,30 @@ test('a changed asset is re-baked and its neighbours are not', async () => {
 
   rmSync(path.join(outDir, 'ball.png'))
   assert.deepEqual(await skipped(), { ball: false, crate: true }, 'and so is a missing preview')
+})
+
+test('a running bake stamps its output with the bake code it loaded, so a later run redoes it after an edit', async () => {
+  // A private copy of the tool, because the test has to edit the bake code.
+  const root = tempDir()
+  const repo = fileURLToPath(new URL('..', import.meta.url))
+  for (const part of ['scripts/bake.mjs', 'src/bake', 'src/shared/mesh-format.js']) {
+    cpSync(path.join(repo, part), path.join(root, part), { recursive: true })
+  }
+  mkdirSync(path.join(root, 'assets'))
+  writeFileSync(path.join(root, 'assets', 'ball.js'), `import { sphere } from '../src/bake/sdf.js'\nexport default { build: () => sphere(1, 'stone') }\n`)
+  const script = path.join(root, 'scripts', 'bake.mjs')
+  const { bakeAll: bakeCopy } = await import(pathToFileURL(script).href)
+  assert.equal((await bakeCopy())[0].skipped, false)
+
+  // What happens while "bake --watch" runs and someone works on the mesher:
+  // the file on disk changes, the process still has the old mesher in memory.
+  appendFileSync(path.join(root, 'src', 'bake', 'mesher.js'), '\n// edited\n')
+  assert.equal((await bakeCopy())[0].skipped, true, 'the running process has nothing new to bake with')
+
+  // A new process loads the edited code and must not trust the old output.
+  const output = execFileSync(process.execPath, [script], { encoding: 'utf8' })
+  assert.match(output, /ball\s+\d+ triangles\s+\d+\.\d+ s/, `baked again: ${output}`)
+  assert.match(execFileSync(process.execPath, [script], { encoding: 'utf8' }), /ball\s+\d+ triangles\s+unchanged/)
 })
 
 test('build() receives an empty params object and a seeded generator', async () => {
