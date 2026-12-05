@@ -19,9 +19,10 @@
 // building is one tall interval; the ground is an interval from -4 m up to
 // 0; a catwalk deck is a thin interval at +6 m (and the only kind with
 // `deck` set); a ramp is an interval whose top depends on where along the
-// ramp the cell is. Props count as solid boxes of their kind's nominal size.
-// Volumes of kind `lane` and `prop-area` are air and do not appear in
-// columns.
+// ramp the cell is (`top` is the height at the cell's centre; `topAt(x, z)`
+// gives it at any other point). Props count as solid boxes of their kind's
+// nominal size. Volumes of kind `lane` and `prop-area` are air and do not
+// appear in columns.
 //
 // With columns in hand the rules are short:
 //   - two intervals in one column that overlap vertically are two solids in
@@ -67,6 +68,10 @@ const AIR_KINDS = ['lane', 'prop-area']
 
 // Slack for comparing heights that were computed with floating point.
 const EPS = 1e-6
+
+// Slack for a height that a person typed: half a centimetre, which is what two
+// decimal places can say. A point on a ramp is rarely at a round height.
+const TYPED_EPS = 0.005
 
 // ---------------------------------------------------------------------------
 // Outlines: the shape of a thing seen from above
@@ -198,7 +203,7 @@ function gridOf(scene, cell = RULES.cell) {
       for (let i = i0; i <= i1; i++) {
         const [x, z] = centre(i, j)
         if (!contains(s.outline, x, z) || s.holes.some((h) => contains(h, x, z))) continue
-        columns[i + j * nx].push({ name: s.name, bottom: s.bottom, top: s.topAt(x, z), walkable: s.walkable, deck: s.deck })
+        columns[i + j * nx].push({ name: s.name, bottom: s.bottom, top: s.topAt(x, z), topAt: s.topAt, walkable: s.walkable, deck: s.deck })
       }
     }
   }
@@ -238,15 +243,21 @@ function fits(grid, i, j, floor) {
   return true
 }
 
-/** The height of the surface a player could occupy at a point, or undefined. */
-function surfaceAt(grid, [x, y, z]) {
+/**
+ * Where a player at a point stands: the cell and the walkable item of its
+ * column, or undefined if there is no surface there with room for the
+ * capsule. The surface's height is taken AT THE POINT (`topAt`), not at the
+ * cell's centre: on a 30 degree ramp the two differ by up to 0.2 m.
+ */
+function standingAt(grid, [x, y, z]) {
   const [i, j] = grid.cellAt(x, z)
-  const floor = grid.column(i, j).find((f) => f.walkable && Math.abs(f.top - y) <= RULES.stepHeight && fits(grid, i, j, f))
-  return floor?.top
+  const floor = grid.column(i, j).find((f) => f.walkable && Math.abs(f.topAt(x, z) - y) <= RULES.stepHeight && fits(grid, i, j, f))
+  return floor && { i, j, floor }
 }
 
 const FOUR_NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 const at = ([x, y, z]) => `(${x}, ${y}, ${z})`
+const notStanding = (p) => `${p.name} at ${at(p.position)} is not on a walkable surface with room to stand`
 const round2 = (n) => Math.round(n * 100) / 100
 
 // ---------------------------------------------------------------------------
@@ -436,14 +447,18 @@ export function checkCatwalk(scene) {
   return problems
 }
 
-/** Every spawn point is on a walkable surface with room for the capsule. */
+/**
+ * Every spawn point is on a walkable surface with room for the capsule, and
+ * its y is the height of that surface at the point itself.
+ */
 export function checkSpawns(scene) {
   const grid = gridOf(scene)
   const problems = []
   for (const s of scene.spawns) {
-    const surface = surfaceAt(grid, s.position)
-    if (surface === undefined) problems.push(`${s.name} at ${at(s.position)} is not on a walkable surface with room to stand`)
-    else if (Math.abs(surface - s.position[1]) > EPS) problems.push(`${s.name} is at y ${s.position[1]} but the surface there is at ${round2(surface)}`)
+    const [x, y, z] = s.position
+    const surface = standingAt(grid, s.position)?.floor.topAt(x, z)
+    if (surface === undefined) problems.push(notStanding(s))
+    else if (Math.abs(surface - y) > TYPED_EPS) problems.push(`${s.name} is at y ${y} but the surface there is at ${round2(surface)}`)
   }
   return problems
 }
@@ -468,9 +483,9 @@ export function checkReachable(scene) {
     queue.push([i, j, y])
   }
   const start = scene.spawns[0]
-  const startY = surfaceAt(grid, start.position)
-  if (startY === undefined) return [`${start.name}, where the flood fill starts, is not on a walkable surface`]
-  visit(...grid.cellAt(start.position[0], start.position[2]), startY)
+  const from = standingAt(grid, start.position)
+  if (!from) return [`${start.name}, where the flood fill starts, is not on a walkable surface`]
+  visit(from.i, from.j, from.floor.top)
 
   while (queue.length > 0) {
     const [i, j, y] = queue.pop()
@@ -482,9 +497,9 @@ export function checkReachable(scene) {
   }
 
   for (const p of [...scene.spawns, ...scene.landmarks]) {
-    const y = surfaceAt(grid, p.position)
-    if (y === undefined) problems.push(`${p.name} at ${at(p.position)} is not on a walkable surface with room to stand`)
-    else if (!visited.has(key(...grid.cellAt(p.position[0], p.position[2]), y))) problems.push(`${p.name} at ${at(p.position)} cannot be walked to from ${start.name}`)
+    const here = standingAt(grid, p.position)
+    if (!here) problems.push(notStanding(p))
+    else if (!visited.has(key(here.i, here.j, here.floor.top))) problems.push(`${p.name} at ${at(p.position)} cannot be walked to from ${start.name}`)
   }
   return problems
 }

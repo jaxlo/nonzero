@@ -261,6 +261,15 @@ test('spawns: a spawn inside the stack, off the floor or hard against a wall is 
   assert.match(checkSpawns(broken((s) => { s.spawns[0].position = [0, -1, 4.25] })).join('\n'), /spawn-n .* room to stand/)
 })
 
+test('spawns: on a ramp, the surface is the ramp\'s height at the spawn itself, not at the cell centre', () => {
+  // R1 climbs 6 m in 15 m from x = 13, so at x = 20.1 it is 0.4 * 7.1 = 2.84 m
+  // up. The centre of that cell is at x = 20.25, where the ramp is at 2.9.
+  assert.deepEqual(checkSpawns(broken((s) => { s.spawns[0].position = [20.1, 2.84, -20.5] })), [])
+  assert.deepEqual(checkSpawns(broken((s) => { s.spawns[0].position = [20.1, 2.9, -20.5] })), ['spawn-n is at y 2.9 but the surface there is at 2.84'])
+  // And a landmark typed to two decimals on the same ramp is still walked to.
+  assert.deepEqual(checkReachable(broken((s) => { s.landmarks[0].position = [20.1, 2.84, -20.5] })), [])
+})
+
 test('reachable: walling off the alley mouth cuts off the alley and the yard, and nothing else', () => {
   const walled = broken((s) => {
     s.volumes.push({ name: 'plug', zone: 'A1', kind: 'wall', level: 'plaza', centre: [0, 2, 28.5], size: [4, 4, 1], yaw: 0 })
