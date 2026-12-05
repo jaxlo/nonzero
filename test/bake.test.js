@@ -437,7 +437,7 @@ test('the repository\'s scenes bake, the same bytes every time, and the test yar
   const yard = results.find((result) => result.name === 'testyard')
   assert.ok(yard, 'scenes/testyard.js is baked; scenes/sump.blockout.js is not a scene')
   assert.ok(results.every((result) => !result.name.includes('.')))
-  assert.ok(yard.triangles > 10_000 && yard.collisionTriangles > 10_000)
+  assert.ok(yard.triangles > 1000 && yard.collisionTriangles > 1000)
 
   const files = readdirSync(first).sort()
   assert.deepEqual(readdirSync(second).sort(), files)

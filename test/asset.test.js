@@ -133,7 +133,9 @@ test('collision: false gives no collision mesh', () => {
 })
 
 test('collisionCellSize meshes the collision on its own grid', () => {
-  const big = { build: () => translate([0, 2, 0], box([4, 4, 4], 'stone')) }
+  // A ball, not a box: its triangle count follows the grid however cleverly
+  // the mesher merges flat areas.
+  const big = { build: () => translate([0, 2, 0], sphere(2, 'stone')) }
   const coarse = bakeAsset({ collisionCellSize: 1, build: big.build })
   const same = bakeAsset(big)
   assert.deepEqual(coarse.mesh, same.mesh, 'the visual mesh is untouched')

@@ -176,18 +176,18 @@ test('the collision mesh keeps placement order', () => {
 })
 
 test('the visual mesh is sorted into chunks: every triangle in exactly one run, inside the run\'s box', () => {
-  // 40 m of floor, so there are several chunks, with a crate in two of them.
+  // A floor, and nine crates 24 m apart: each crate is in a chunk of its own
+  // (several, for the one that straddles the origin), listed out of order.
   const scene = {
     placements: [
-      { asset: 'floor', at: [0, 0, 0], params: { size: 40 } },
-      { asset: 'crate', at: [10, 0, 10] },
-      { asset: 'crate', at: [-10, 0, -10] },
+      { asset: 'floor', at: [0, 0, 0], params: { size: 60 } },
+      ...[24, -24, 0].flatMap((x) => [0, 24, -24].map((z) => ({ asset: 'crate', at: [x, 0, z] }))),
     ],
   }
   const { mesh, info } = bake(scene)
   const { size, ranges } = info.chunks
   assert.equal(size, CHUNK_SIZE)
-  assert.ok(ranges.length >= 9, `a 40 m floor spans at least 3 x 3 chunks, got ${ranges.length}`)
+  assert.ok(ranges.length >= 9, `nine crates in nine chunks, got ${ranges.length} runs`)
 
   let next = 0
   const cells = new Set()
@@ -342,7 +342,7 @@ test('the test yard passes its checks and has every feature where the scene says
   const baked = meshScene(built)
   assert.deepEqual(checkScene(testyard, baked), [])
   assert.deepEqual(checkBudget(baked.info), [])
-  assert.ok(baked.info.triangles > 10_000, 'it is more than a floor')
+  assert.ok(baked.info.triangles > 1000, 'it is more than a floor')
 
   const { info, collision } = baked
   assert.equal(info.name, 'testyard')
