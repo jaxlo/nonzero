@@ -15,6 +15,8 @@ import { simplifyPlanar } from '../src/bake/simplify-planar.js'
 //   closed:  every edge is used by exactly two triangles, once in each
 //            direction. This is false for a hole, a T-junction, a flipped
 //            triangle or an edge shared by more than two triangles.
+//   loose:   the directed edges that break that rule, sorted. A mesh that is
+//            not closed must come out with exactly the loose edges it had.
 //   volume:  signed volume (divergence theorem); positive for outward winding
 //   area:    surface area per material index, and in total
 //   thinnest: the smallest height of any triangle over its longest side
@@ -40,17 +42,57 @@ function inspect(mesh) {
     areaByMaterial[materials[t]] = (areaByMaterial[materials[t]] ?? 0) + doubleArea / 2
     thinnest = Math.min(thinnest, doubleArea / longest)
   }
-  let closed = true
+  const loose = []
   for (const [key, count] of edges) {
     const [from, to] = key.split('>')
-    if (count !== 1 || edges.get(`${to}>${from}`) !== 1) closed = false
+    if (count !== 1 || edges.get(`${to}>${from}`) !== 1) loose.push(key)
   }
-  return { triangles: materials.length, closed, volume, area, areaByMaterial, thinnest }
+  loose.sort()
+  return { triangles: materials.length, closed: loose.length === 0, loose, volume, area, areaByMaterial, thinnest }
 }
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+// How far simplification moved the surface: the largest distance from a
+// corner of `before` to the nearest triangle of `after` that has the same
+// material. Corners are what simplification removes, so they are where the
+// old surface is farthest from the new one, and asking for the same material
+// also catches a border between two materials that slid along a flat face.
+// Every corner is tried against every triangle, so keep `after` small.
+function moved(before, after) {
+  const point = (mesh, i) => Array.from(mesh.positions.subarray(3 * i, 3 * i + 3))
+  const triangles = Array.from(after.materials, (m, t) => [m, point(after, 3 * t), point(after, 3 * t + 1), point(after, 3 * t + 2)])
+  const seen = new Set()
+  let worst = 0
+  for (let i = 0; i < before.positions.length / 3; i++) {
+    const p = point(before, i), material = before.materials[Math.floor(i / 3)]
+    if (seen.has(`${material}:${p}`)) continue
+    seen.add(`${material}:${p}`)
+    let nearest = Infinity
+    for (const [m, a, b, c] of triangles) {
+      if (m === material) nearest = Math.min(nearest, distanceToTriangle(p, a, b, c))
+    }
+    worst = Math.max(worst, nearest)
+  }
+  return worst
+}
+
+// Over the triangle the nearest point is straight down on its plane;
+// everywhere else it is on one of the three sides.
+function distanceToTriangle(p, a, b, c) {
+  const n = cross(sub(b, a), sub(c, a))
+  const over = [[a, b], [b, c], [c, a]].every(([u, v]) => dot(cross(sub(v, u), sub(p, u)), n) >= 0)
+  if (over) return Math.abs(dot(sub(p, a), n)) / Math.hypot(...n)
+  return Math.min(distanceToSegment(p, a, b), distanceToSegment(p, b, c), distanceToSegment(p, c, a))
+}
+
+function distanceToSegment(p, a, b) {
+  const e = sub(b, a), d = sub(p, a)
+  const t = Math.min(1, Math.max(0, dot(d, e) / dot(e, e)))
+  return Math.hypot(d[0] - t * e[0], d[1] - t * e[1], d[2] - t * e[2])
+}
 
 function close(actual, expected, relative, message) {
   assert.ok(Math.abs(actual - expected) <= relative * Math.abs(expected), `${message}: ${actual} vs ${expected}`)
@@ -275,9 +317,11 @@ test('a 40 m wall turned to an odd angle, far from the origin, still collapses t
     wall.positions[i + 1] = cb * y - sb * z1 + 12.5 // pitch
     wall.positions[i + 2] = sb * y + cb * z1 - 50
   }
-  const after = inspect(simplifyPlanar(wall))
+  const out = simplifyPlanar(wall)
+  const after = inspect(out)
   assert.ok(after.closed)
   assert.equal(after.triangles, 12)
+  assert.ok(moved(wall, out) <= 0.001)
   close(after.volume, 40 * 30 * 0.5, 1e-5, 'volume')
   close(after.area, 2 * (40 * 30 + 40 * 0.5 + 30 * 0.5), 1e-5, 'area')
 })
@@ -293,9 +337,11 @@ test('a block that is rough at a tenth of the tolerance still collapses to 12', 
     if (!moves.has(key)) moves.set(key, [next(), next(), next()].map((r) => (r - 0.5) * 0.0002))
     moves.get(key).forEach((d, k) => { block.positions[i + k] += d })
   }
-  const after = inspect(simplifyPlanar(block))
+  const out = simplifyPlanar(block)
+  const after = inspect(out)
   assert.ok(after.closed)
   assert.equal(after.triangles, 12)
+  assert.ok(moved(block, out) <= 0.001)
   close(after.volume, 12 * 12 * 12, 1e-3, 'volume')
 })
 
@@ -333,6 +379,54 @@ test('a new triangle is never thinner than half the tolerance', () => {
   close(after.area, inspect(sheet).area, 1e-9, 'area')
 })
 
+test('a new triangle faces the way its region does', () => {
+  // The same pentagon, but corner m now sticks out by 0.6 mm and is lifted by
+  // 0.2 mm. The five triangles round the centre barely notice the lift, so
+  // they are one flat region. The ear (v0, m, v1) is thick enough to pass,
+  // but it is 0.6 mm wide and climbs 0.2 mm: a facet tilted by 18 degrees.
+  const v0 = [0, 0, 0], m = [1, -0.0006, 0.0002], v1 = [2, 0, 0], v2 = [2, 2, 0], v3 = [0, 2, 0], centre = [1, 1, 0]
+  const sheet = toMesh([[centre, m, v1, 0], [centre, v1, v2, 0], [centre, v2, v3, 0], [centre, v3, v0, 0], [centre, v0, m, 0]])
+  const out = simplifyPlanar(sheet)
+  assert.equal(out.materials.length, 3)
+  for (let t = 0; t < 3; t++) {
+    const [a, b, c] = [0, 3, 6].map((i) => Array.from(out.positions.subarray(9 * t + i, 9 * t + i + 3)))
+    const n = cross(sub(b, a), sub(c, a))
+    assert.ok(n[2] / Math.hypot(...n) > Math.cos(Math.PI / 180), `triangle ${t} is tilted`)
+  }
+})
+
+test('a gently curving border is not straightened', () => {
+  // A flat strip, 10 m long and 2 m wide, of two materials. The border
+  // between them bulges by 5 cm in the middle. Each border vertex is only
+  // 0.1 mm off the line through its two neighbours, so a rule that looked at
+  // one vertex at a time would remove them all and move the border by 5 cm.
+  const n = 40
+  const low = (i) => [i / 4, 0, 0], high = (i) => [i / 4, 2, 0]
+  const border = (i) => [i / 4, 1 + 0.05 * (1 - (i / 20 - 1) ** 2), 0]
+  const triangles = []
+  for (let i = 0; i < n; i++) {
+    triangles.push([low(i), low(i + 1), border(i + 1), 1], [low(i), border(i + 1), border(i), 1])
+    triangles.push([border(i), border(i + 1), high(i + 1), 2], [border(i), high(i + 1), high(i), 2])
+  }
+  const strip = toMesh(triangles)
+  const out = simplifyPlanar(strip)
+  assert.ok(out.materials.length < strip.materials.length - 20, 'the straighter stretches lose vertices')
+  assert.ok(moved(strip, out) <= 0.001)
+})
+
+test('triangles without area or with a broken coordinate pass through untouched', () => {
+  // Three points on a line, and a triangle with a NaN in it, next to a cube.
+  const cube = voxels(4, () => true)
+  const junk = toMesh([[[5, 0, 0], [6, 0, 0], [7, 0, 0], 3], [[5, 1, 0], [NaN, 1, 0], [5, 2, 0], 4]])
+  const both = {
+    positions: new Float32Array([...cube.positions, ...junk.positions]),
+    materials: new Uint8Array([...cube.materials, ...junk.materials]),
+  }
+  const out = simplifyPlanar(both)
+  assert.equal(out.materials.length, 12 + 2)
+  assert.deepEqual(sortedTriangles(out).slice(-2), sortedTriangles(junk))
+})
+
 test('a bump smaller than the tolerance is flattened, a larger one is kept', () => {
   const bumped = (lift) => {
     const cube = voxels(8, () => true)
@@ -342,7 +436,9 @@ test('a bump smaller than the tolerance is flattened, a larger one is kept', () 
     }
     return cube
   }
-  const flat = inspect(simplifyPlanar(bumped(0.0002)))
+  const out = simplifyPlanar(bumped(0.0002))
+  const flat = inspect(out)
+  assert.ok(moved(bumped(0.0002), out) <= 0.001)
   assert.ok(flat.closed)
   assert.equal(flat.triangles, 12)
   close(flat.volume, 8, 1e-4, 'volume without the bump')
@@ -363,9 +459,11 @@ test('tolerances can be widened', () => {
   // Default: the two slopes stay separate (2 triangles each); the two gable
   // walls gain the ridge vertex (3 triangles each).
   assert.equal(simplifySolid(ridged).triangles, 4 + 2 * 3 + 2 * 2 + 2)
-  const loose = inspect(simplifyPlanar(ridged, { distanceTolerance: 0.1, angleTolerance: 0.05 }))
+  const out = simplifyPlanar(ridged, { distanceTolerance: 0.1, angleTolerance: 0.05 })
+  const loose = inspect(out)
   assert.ok(loose.closed)
   assert.equal(loose.triangles, 12)
+  assert.ok(moved(ridged, out) <= 0.1)
 })
 
 test('an open sheet keeps its border exactly', () => {
@@ -384,6 +482,7 @@ test('an open sheet keeps its border exactly', () => {
   // 32 border vertices stay, 49 inner ones go: a 32-gon is 30 triangles.
   assert.equal(out.materials.length, 30)
   close(inspect(out).area, 4, 1e-9, 'area')
+  assert.deepEqual(inspect(out).loose, inspect(sheet).loose)
 })
 
 test('geometry that is not a proper surface is left valid', () => {
@@ -393,6 +492,7 @@ test('geometry that is not a proper surface is left valid', () => {
   assert.equal(before.closed, false)
   const after = inspect(simplifyPlanar(touching))
   assert.ok(after.triangles < before.triangles / 10)
+  assert.deepEqual(after.loose, before.loose)
   close(after.volume, before.volume, 1e-9, 'volume')
   close(after.area, before.area, 1e-9, 'area')
 })
