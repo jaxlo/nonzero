@@ -4,7 +4,8 @@
 // bit for bit what a server full of other players computes.
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { initRapier, createPhysicsWorld, createCharacter, removeCharacter, getCharacterState } from '../src/shared/physics.js'
+import RAPIER from '@dimforge/rapier3d-compat'
+import { initRapier, createPhysicsWorld, createCharacter, removeCharacter, getCharacterState, setCharacterState } from '../src/shared/physics.js'
 import { isGrounded } from '../src/shared/movement.js'
 import { applyPlayerInput, settleAfterStep } from '../src/shared/rules.js'
 import { createEmptyInput } from '../src/shared/input.js'
@@ -127,6 +128,43 @@ test('does not step onto a 1 m wall', () => {
   assert.ok(p.z < OBSTACLE_Z, `stopped in front of the wall, z = ${p.z}`)
   near(p.y, STANDING, 1e-3, 'still at floor height')
   c.world.free()
+})
+
+test('cannot push through a ramp from underneath, where its underside comes down to the floor', () => {
+  const world = createPhysicsWorld(TEST_LEVEL)
+  // Under the 30 degree ramp at z = 9 the underside is 2.66 m up: room to
+  // stand. Toward the foot of the ramp (-Z) it comes down to the floor, and
+  // it reaches the top of a standing capsule just below z = 8.
+  const c = createCharacter(world, RAMP_X, STANDING, 9)
+  const overlapsLevel = () =>
+    world.intersectionWithShape(position(c), c.body.rotation(), c.collider.shape, RAPIER.QueryFilterFlags.ONLY_FIXED) !== null
+  for (let t = 0; t < 4 * TICK_RATE_HZ; t++) {
+    tick(c, { forward: true, yaw: Math.PI }, t)
+    assert.ok(!overlapsLevel(), `tick ${t}: the capsule is inside the level at z = ${position(c).z}`)
+    assert.ok(position(c).z > 8, `tick ${t}: pushed into the wedge, z = ${position(c).z}`)
+    assert.ok(isGrounded(c), `tick ${t}: left the ground`)
+  }
+  // Being wedged is not being stuck: the way back out is free.
+  run(c, FORWARD, 1)
+  assert.ok(position(c).z > 14, `walked back out, z = ${position(c).z}`)
+  near(position(c).y, STANDING, 1e-3, 'at floor height again')
+  world.free()
+})
+
+test('a capsule that overlaps the side of the floor is not standing on it', () => {
+  const world = createPhysicsWorld() // the flat floor: 0.2 m thick, its +Z edge at z = 20
+  const c = createCharacter(world, 0, STANDING, 0)
+  // Falling beside the edge, 12 cm closer to it than the capsule's radius.
+  // Rapier's controller put a player there in one tick of a random walk; a
+  // downward sweep from inside the level reports a hit at distance 0, whose
+  // normal points sideways.
+  setCharacterState(c, { x: 0, y: -0.337, z: 20.38, vx: 0, vy: -4.578, vz: 0 })
+  for (let t = 0; t < TICK_RATE_HZ; t++) {
+    tick(c, { forward: true, yaw: Math.PI }, t) // pressing toward the floor
+    assert.ok(!isGrounded(c), `tick ${t}: standing on the side of the floor at y = ${position(c).y}`)
+  }
+  assert.ok(position(c).y < -3, `kept falling, y = ${position(c).y}`)
+  world.free()
 })
 
 test('stays grounded over the top of a ramp, in both directions', () => {

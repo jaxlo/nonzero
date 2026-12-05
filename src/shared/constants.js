@@ -147,6 +147,13 @@ export const CHARACTER_SNAP_DISTANCE = 0.3
 // cycle through two or three values forever. 1 mm is above the noise and far
 // below anything visible.
 export const CHARACTER_SNAP_TOLERANCE = 0.001
+// What the downward sweep hits counts as ground only if the surface there
+// faces upward: the y part of its normal is above this. Real ground is far
+// above it (1 on a floor, 0.87 on a 30 degree ramp, 0.5 on a 60 degree
+// slope). The value only has to reject a capsule that overlaps a wall, for
+// which the sweep reports a sideways normal (y of 0.000002 measured); 0.1 is
+// a face 84 degrees steep.
+export const CHARACTER_GROUND_MIN_NORMAL_Y = 0.1
 
 // Level geometry. The floor is a box of half-extent FLOOR_SIZE whose top
 // surface is at y = 0 (shared/physics.js lowers it by its half-thickness).

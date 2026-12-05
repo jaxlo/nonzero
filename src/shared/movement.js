@@ -52,6 +52,20 @@
 // server/input-queue.js), and for a standing player that must change nothing.
 // A landing is always placed exactly.
 //
+// Two things the ground check must not do, both found by walking into
+// corners of the test level:
+//   - Take any hit for ground. A capsule that overlaps the level (Rapier's
+//     controller occasionally leaves it a few centimetres inside an edge)
+//     gets a hit at distance 0 from the sweep, whatever it overlaps. Counted
+//     as ground, the side of the floor slab held a falling player up and
+//     lifted them 2 cm per tick. Only a surface that faces upward is ground.
+//   - Raise the player into a ceiling. Where the underside of a ramp comes
+//     down to the floor, the controller slides the capsule down along the
+//     ceiling to its own, smaller gap above the floor. Raising it back to
+//     one skin every tick pushed it into the ramp, 3.5 cm per tick, until it
+//     came out on the other side. So the player is raised only when there is
+//     room above (hasRoomAbove), and otherwise stands a few millimetres low.
+//
 // Why not the usual recipe (apply gravity every tick and let the controller
 // stop it, with Rapier's snap-to-ground)? Both were measured on this floor:
 //   - pushing a walking capsule into the floor every tick made it bob by up
@@ -90,15 +104,30 @@ import {
 import { inputToMoveDirection } from './input.js'
 import {
   MOVEMENT_SPEED, MOVEMENT_ACCELERATION, FIXED_DT, GRAVITY,
-  CHARACTER_SKIN, CHARACTER_SNAP_DISTANCE, CHARACTER_SNAP_TOLERANCE,
+  CHARACTER_SKIN, CHARACTER_SNAP_DISTANCE, CHARACTER_SNAP_TOLERANCE, CHARACTER_GROUND_MIN_NORMAL_Y,
 } from './constants.js'
 
 const LEVEL_ONLY = RAPIER.QueryFilterFlags.ONLY_FIXED
 const DOWN = { x: 0, y: -1, z: 0 }
+const UP = { x: 0, y: 1, z: 0 }
 
 /** True while the character stands on something. See "Staying on the ground". */
 export function isGrounded(character) {
   return character.velocity.y === 0
+}
+
+/**
+ * True if the capsule can be raised by `lift` from `position` and still be
+ * clear of everything above it. "Clear" means one more skin of free space:
+ * the controller keeps CHARACTER_SKIN * cos(climb limit) from a surface,
+ * measured at right angles to it (physics.js), which under a ceiling as steep
+ * as the climb limit is exactly one skin measured straight up. The last
+ * argument of the sweep is false so that an overlap the capsule is moving
+ * out of (a floor the controller pushed it into) does not count as a ceiling.
+ */
+function hasRoomAbove(character, position, rotation, lift) {
+  const { world, collider } = character
+  return world.castShape(position, rotation, UP, collider.shape, 0, lift + CHARACTER_SKIN, false, LEVEL_ONLY) === null
 }
 
 /**
@@ -161,19 +190,22 @@ export function applyMovementInput(character, input) {
 
   // 6. Ground check: sweep the capsule straight down from where it ended up.
   //    time_of_impact is the distance to the ground itself (the sweep moves
-  //    one unit per unit of time), so the skin is added to the reach, and the
-  //    player is placed exactly one skin above the ground: lowered after
-  //    walking downhill, raised by a few millimetres after the controller
-  //    slid it along a slope, which it does at a smaller gap (physics.js).
-  //    A player who was already standing within CHARACTER_SNAP_TOLERANCE of
-  //    that height is left where they are, which makes standing still a
-  //    fixed point (see "Staying on the ground").
+  //    one unit per unit of time), so the skin is added to the reach.
+  //    normal1 is the normal of the level's surface at the hit; see
+  //    CHARACTER_GROUND_MIN_NORMAL_Y for why it is looked at.
   const reach = wasGrounded ? CHARACTER_SNAP_DISTANCE : CHARACTER_SKIN
   const ground = world.castShape(next, rotation, DOWN, collider.shape, 0, CHARACTER_SKIN + reach, true, LEVEL_ONLY)
-  if (ground) {
+  if (ground && ground.normal1.y > CHARACTER_GROUND_MIN_NORMAL_Y) {
     velocity.y = 0
+    // Place the player exactly one skin above the ground: lowered after
+    // walking downhill, raised by a few millimetres after the controller
+    // slid it along a slope, which it does at a smaller gap (physics.js).
+    // Two exceptions, both explained under "Staying on the ground": a player
+    // who was already standing at about that height is left alone, and
+    // nobody is raised without room above.
     const lift = CHARACTER_SKIN - ground.time_of_impact
-    if (!wasGrounded || Math.abs(lift) > CHARACTER_SNAP_TOLERANCE) next.y += lift
+    const settled = wasGrounded && Math.abs(lift) <= CHARACTER_SNAP_TOLERANCE
+    if (!settled && (lift < 0 || hasRoomAbove(character, next, rotation, lift))) next.y += lift
   }
 
   // 7. world.step() moves the body (and its collider) to this position.
