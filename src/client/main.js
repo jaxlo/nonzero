@@ -32,6 +32,7 @@ import { registerResolution } from './resolution.js'
 import { registerFakePlayers } from './fake-players.js'
 import { createGpuTimer } from './gpu-timer.js'
 import { createCameraBoom, registerCameraCollision } from './camera.js'
+import { registerCollisionView } from './collision-view.js'
 import { parseDebugParams, createScriptedInput } from './debug.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
 import { setCharacterState, FLAT_FLOOR } from '../shared/physics.js'
@@ -139,7 +140,7 @@ const pingInterval = setInterval(() => {
 // module needs something else.
 const frameListeners = []
 const context = {
-  features, scene, camera, renderer, clock, remotePlayers, cameraBoom,
+  features, scene, camera, renderer, clock, remotePlayers, cameraBoom, level,
   onFrame: (listener) => { frameListeners.push(listener) },
 }
 
@@ -150,6 +151,7 @@ registerResolution(context)
 registerWireframe(context)
 registerFakePlayers(context)
 registerCameraCollision(context)
+registerCollisionView(context)
 
 // Every feature is registered above this line, so that the check for misspelt
 // names in `?set=` sees all of them.
@@ -213,6 +215,7 @@ if (debug) {
       velocity: { x: v.x, y: v.y, z: v.z },
       grounded: isGrounded(character),
       yaw: input.getYaw(),
+      camera: { x: camera.position.x, y: camera.position.y, z: camera.position.z }, // after camera collision
       scriptDone: script ? script.done() : null,
       remotes: remotePlayers.drawnPositions(),
       corrections: predictor.stats.corrections,

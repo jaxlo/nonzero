@@ -11,6 +11,9 @@ import { registerFakePlayers } from '../src/client/fake-players.js'
 import { createRemotePlayers } from '../src/client/remote-players.js'
 import { registerWireframe } from '../src/client/renderer.js'
 import { registerResolution } from '../src/client/resolution.js'
+import { registerCollisionView } from '../src/client/collision-view.js'
+import { FLAT_FLOOR } from '../src/shared/physics.js'
+import { meshLevelFromBoxes } from './helpers/mesh-level.js'
 
 /** The two renderer methods dynamic resolution uses, recording every change. */
 function fakeRenderer() {
@@ -97,4 +100,32 @@ test('fakePlayers: the feature sets how many fakes the remote players hold', (t)
   assert.equal(remotePlayers.count(), 30)
   context.features.set('fakePlayers', 10)
   assert.equal(remotePlayers.count(), 10, 'the surplus is removed at once')
+})
+
+test('collisionMesh: the feature draws the triangles the physics world was given, and hides them again', () => {
+  const level = meshLevelFromBoxes(FLAT_FLOOR.boxes)
+  const scene = new THREE.Scene()
+  const { context } = contextWith({ scene, level })
+  registerCollisionView(context)
+  assert.equal(context.features.get('collisionMesh'), false)
+  assert.equal(scene.children.length, 0, 'nothing is built while it is off')
+
+  context.features.set('collisionMesh', true)
+  const [mesh] = scene.children
+  assert.equal(mesh.visible, true)
+  assert.equal(mesh.geometry.getAttribute('position').array, level.vertices, 'the very array, not a copy that could differ')
+  assert.equal(mesh.geometry.getIndex().count, level.indices.length)
+
+  context.features.set('collisionMesh', false)
+  assert.equal(mesh.visible, false)
+  context.features.set('collisionMesh', true)
+  assert.equal(scene.children.length, 1, 'switched on again: the same mesh, not a second one')
+})
+
+test('collisionMesh: on the flat floor there is no mesh to draw, and switching it on is harmless', () => {
+  const scene = new THREE.Scene()
+  const { context } = contextWith({ scene, level: FLAT_FLOOR }, '?set=collisionMesh:1')
+  registerCollisionView(context)
+  assert.equal(context.features.get('collisionMesh'), true)
+  assert.equal(scene.children.length, 0)
 })
