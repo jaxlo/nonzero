@@ -8,6 +8,8 @@
 //   front (+Z, placed facing south over the terrace and the catwalk)
 //     - the ground floor is one long run of shop bays inside the shell's
 //       shop opening: rolling shutters, half-drawn shutters, a lit counter;
+//     - floor 2 (7 m, beside the catwalk) has small awnings over some
+//       windows, their low edge above the catwalk's headroom;
 //     - floor 3 (10.5 m) has shallow "French" balconies, 0.5 m deep, so
 //       nothing hangs far over the catwalk that runs along this face at 6 m;
 //     - floors 4 to 8 (14 m up) carry the full balconies and the enclosed
@@ -41,7 +43,7 @@
 
 import shell from '../kit/shell.js'
 import { box, cylinder, translate, union } from '../../src/bake/sdf.js'
-import { mergeMeshes, transformMesh, tube } from '../../src/bake/thin.js'
+import { mergeMeshes, panel, transformMesh, tube } from '../../src/bake/thin.js'
 import { acUnit, antenna, balcony, blind, dish, flat, laundry, onFace, pod, riser, shutter, tbox, vines, windowColumns } from './_parts.js'
 
 const W = 38
@@ -112,7 +114,7 @@ export default {
       transformMesh(dish([0, 0, 0], 1), { yaw: Math.PI / 2, translate: [-6, ROOF + 7, 1] }),
     ]
     // Drawn last, so that the seeded draws above stay as they were.
-    thin.push(roofSign(rng))
+    thin.push(roofSign(rng), onFace('front', W, D, floorTwoAwnings(columns, rng)))
     return { tree: union(...solids), thin, collisionTree: main.collisionTree }
   },
 }
@@ -197,6 +199,22 @@ function extraLights(columns, rng) {
         parts.push(flat(x - 0.75, y, x + 0.75, y + 1.5, -0.48, rng.pick(['window.tv', 'window.cool'])))
       }
     }
+  }
+  return parts
+}
+
+// Floor 2 (7 m) is the row a player on the catwalk looks at from a metre
+// away, and the row under the balconies seen from the court: small sloping
+// awnings over a seeded half of its windows. Their low edge is at 9.25 m, so
+// they stay above the catwalk's headroom (its deck is at 6 m).
+function floorTwoAwnings(columns, rng) {
+  const top = 2 * STOREY + 2.7 // just above the window's head at 9.5 m
+  const colours = ['awning.red', 'awning.teal', 'awning.yellow', 'tarp.blue', 'awning.green', 'canvas', 'rust']
+  const parts = []
+  for (const x of columns) {
+    if (rng.next() < 0.5) continue
+    const w = 0.9
+    parts.push(panel([[x - w, top, 0], [x + w, top, 0], [x + w, top - 0.45, 0.8], [x - w, top - 0.45, 0.8]], { material: rng.pick(colours), thickness: 0.04 }))
   }
   return parts
 }
