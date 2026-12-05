@@ -129,6 +129,14 @@
 //   one slant between them: a 12 cm jamb between a window and a wall
 //   corner, for instance. A step of a full cell is always exact, a smaller
 //   one only where the grid happens to separate its creases.
+// - A point where the solid thins to nothing: the two ends of a ramp's toe,
+//   where its slope, its side and the ground meet, or the tip where two
+//   turned blocks cross at a narrow angle. The last cell that still sees
+//   all the faces can be most of a cell away from the point, further than
+//   a vertex may reach, so it keeps the mean of its crossings. A 30 degree
+//   ramp on round numbers is exact; moved off them, about four placements
+//   in ten bake with a bump beside the toe, a cell wide and up to 9 cm
+//   high.
 // - A crease that runs on past a corner (where a wall meets a taller block,
 //   the line between them above the wall's top) can leave one triangle
 //   without area: three vertices on that line, visited by their quad in an

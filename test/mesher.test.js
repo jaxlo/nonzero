@@ -17,8 +17,8 @@ import { materialIndex } from '../src/bake/palette.js'
 import { createRng } from '../src/bake/random.js'
 import { analyseMesh } from '../src/bake/report.js'
 import {
-  box, capsule, custom, cylinder, distanceAt, halfSpace, rotateX, rotateY, rotateZ, smoothUnion, sphere, subtract,
-  translate, union,
+  box, capsule, custom, cylinder, distanceAt, halfSpace, intersect, rotateX, rotateY, rotateZ, smoothUnion, sphere,
+  subtract, translate, union,
 } from '../src/bake/sdf.js'
 import boulder from '../assets/boulder.js'
 import kiosk from '../assets/kiosk.js'
@@ -439,6 +439,39 @@ test('two creases need a cell between them: a 25 cm ledge is exact, a 10 cm one 
   assert.ok(farthestCentreFromSurface(ledge(0.1, 0), slanted) > CENTIMETRE)
   assert.ok(farthestCentreFromSurface(ledge(0.1, 0), slanted) < DEFAULT_CELL_SIZE / 2)
   assert.equal(countOpenEdges(slanted), 0)
+})
+
+test('the toe of a ramp is exact on round numbers and can bake with a bump off them', () => {
+  // A ramp 3 m wide that climbs 3 m at 30 degrees: a box cut by a tilted
+  // plane, standing on a ground slab. At each end of its toe three faces
+  // meet in a point: the slope, the ramp's side and the ground. The solid
+  // under the slope thins to nothing there, so the last cell that still
+  // sees all three faces can be most of a cell away from that point,
+  // further than a vertex may reach, and it keeps the mean of its
+  // crossings instead (see "Sharp edges" in the mesher's header).
+  const run = 3 / Math.tan(Math.PI / 6)
+  const slope = [Math.sin(Math.PI / 6), Math.cos(Math.PI / 6), 0]
+  const ramp = intersect(translate([run / 2, 1.5, 0], box([run, 3, 3])), halfSpace(slope, 3 * slope[1]))
+  const ground = translate([2, -0.5, 0], box([12, 1, 8]))
+  const scene = (shift) => translate(shift, union(ground, ramp))
+
+  assert.ok(farthestVertexFromSurface(scene([0, 0, 0]), unsimplified(scene([0, 0, 0]))) < MICROMETRE, 'on round numbers')
+
+  // Moved by 7 and 11 cm: one vertex beside each end of the toe is 6.6 cm
+  // above the ground, a bump a cell wide. Everything else is exact.
+  const moved = scene([0.07, 0, 0.11])
+  const { positions } = unsimplified(moved)
+  const toe = [run + 0.07, 0]
+  const offSurface = new Set()
+  for (let i = 0; i < positions.length; i += 3) {
+    const [x, y, z] = positions.subarray(i, i + 3)
+    if (Math.abs(distanceAt(moved, x, y, z)) < MICROMETRE) continue
+    offSurface.add(`${x},${y},${z}`)
+    assert.ok(Math.hypot(x - toe[0], y - toe[1]) < 2 * DEFAULT_CELL_SIZE, `a vertex off the surface at ${[x, y, z]}, away from the toe`)
+    assert.ok(Math.abs(distanceAt(moved, x, y, z)) < DEFAULT_CELL_SIZE / 2, `the vertex at ${[x, y, z]} is half a cell or more off`)
+  }
+  assert.equal(offSurface.size, 2)
+  assert.equal(countOpenEdges(meshTree(moved)), 0)
 })
 
 test('a sphere and a smooth blend stay smooth: no creases invented, no spikes', () => {

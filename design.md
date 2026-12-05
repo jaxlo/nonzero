@@ -276,6 +276,12 @@ Design rules that follow:
     grid axes keep small bevels (60 random boxes: worst vertex 2.4 cm off
     on average, 10.9 cm at most, volume within 0.14%). Two creases inside
     one cell become one bevel, so steps should be at least a cell apart.
+    A point where the solid thins to nothing (the ends of a ramp's toe on
+    the ground) is exact on round numbers; off them, about four placements
+    in ten bake with a bump of up to 9 cm beside it. Where turned blocks
+    cross, a crease that runs on past a corner can keep one triangle
+    without area (35 to 44 of them in 60 pairs of crossing blocks); it
+    closes the mesh and is never drawn.
     Where two sheets pass through one cell the surface is pinched and a
     few small triangles face inward (30 random overlapping boxes: 0.3 m2
     of 1100 m2, against 0.5 m2 with surface nets). Nothing was ever open.
