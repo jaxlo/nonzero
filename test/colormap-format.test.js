@@ -2,9 +2,11 @@
 // else is refused with a reason, and the bake stage writes the real palette.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { bakeColormap } from '../scripts/bake-colormap.mjs'
 import { buildColormap } from '../src/bake/colormap.js'
 import { PALETTE, materialIndex } from '../src/bake/palette.js'
@@ -84,4 +86,24 @@ test('the bake stage writes the real palette as colormap.bin, with a picture, th
   assert.deepEqual([...picture.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], 'a PNG file')
   assert.equal(picture.readUInt32BE(16), 256, 'as wide as the palette')
   assert.equal(picture.readUInt32BE(20), 32 * 4, 'one band of 32 levels per keyframe')
+})
+
+test('the bake command writes the colormap next to the meshes', async () => {
+  // The stage is one line in the main() of scripts/bake.mjs, a file several
+  // people edit. Without that line every other test passes and the game
+  // draws nothing. So: a private copy of the tool with no assets, run as
+  // "npm run bake" runs it.
+  const root = tempDir()
+  const repo = fileURLToPath(new URL('..', import.meta.url))
+  for (const part of ['scripts', 'src/bake', 'src/shared']) {
+    cpSync(path.join(repo, part), path.join(root, part), { recursive: true })
+  }
+  mkdirSync(path.join(root, 'assets'))
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'bake.mjs')], { encoding: 'utf8' })
+
+  const expected = tempDir()
+  await bakeColormap(expected)
+  for (const file of ['colormap.bin', 'colormap.png']) {
+    assert.ok(readFileSync(path.join(root, 'public', 'baked', file)).equals(readFileSync(path.join(expected, file))), file)
+  }
 })
