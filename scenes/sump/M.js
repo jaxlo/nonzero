@@ -113,11 +113,14 @@ const truck = { asset: 'market/truck-canopy', at: [37.5, 0, 4], yaw: -90 * DEG, 
 
 // In the 1 m gaps of the west row, against the wall; and two bigger piles
 // past the ends of the row, in the corner by the wall. They stand 0.25 m
-// off the wall, clear of the wall bays' drain pipes.
+// off the wall, clear of the wall bays' drain pipes. The end piles keep
+// clear of the props fragment's dressing there (a pallet stack at
+// z = -15.4 and a bin at z = 16.3, both against this wall): the south pile
+// runs z -18..-16.5 and the north one z 16.75..17.75.
 const crates = [
   ...[-10, -6, -2, 10].map((z, i) => ({ asset: 'market/crate-stack', at: [38.375, 0, z], yaw: -90 * DEG, seed: 100 + i, params: { columns: 1, rows: 2 } })),
-  { asset: 'market/crate-stack', at: [38, 0, -15.5], yaw: -90 * DEG, seed: 110, params: { columns: 3, rows: 2 } },
-  { asset: 'market/crate-stack', at: [38.25, 0, 17], yaw: -90 * DEG, seed: 111, params: { columns: 2, rows: 2 } },
+  { asset: 'market/crate-stack', at: [38, 0, -17.25], yaw: -90 * DEG, seed: 110, params: { columns: 3, rows: 2 } },
+  { asset: 'market/crate-stack', at: [38.25, 0, 17.25], yaw: -90 * DEG, seed: 111, params: { columns: 2, rows: 2 } },
 ]
 
 export default {
@@ -130,8 +133,9 @@ export default {
   cameraViews: [
     // Down the lane from beyond its north end, at the game camera's height.
     { name: 'market-lane-from-north', position: [34.5, 4, 19], target: [35, 3.5, -6] },
-    // From the catwalk at its south end, looking along the lane past the signs.
-    { name: 'market-from-catwalk', position: [31, 9, -19], target: [36, 4, 4] },
+    // From above the catwalk's south landing, looking over the south gate
+    // sign and down the length of the lane.
+    { name: 'market-from-catwalk', position: [31, 10.5, -21.5], target: [35.5, 5, 0] },
     // From the gap between the grove beds, beside the spur: the market as a
     // wall of neon over the east row and the gap through it.
     { name: 'market-from-grove', position: [21, 3.5, 2.5], target: [33, 4.5, -1] },
