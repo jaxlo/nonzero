@@ -16,7 +16,7 @@
 // computed. Nothing a client sends can move its body directly; it can only
 // send input, which this world interprets.
 
-import { initRapier, createPhysicsWorld } from '../shared/physics.js'
+import { initRapier, createPhysicsWorld, getCharacterState } from '../shared/physics.js'
 import { applyPlayerInput, settleAfterStep } from '../shared/rules.js'
 import { yawFromQuaternion } from '../shared/orientation.js'
 import { buildStateMessage } from '../shared/protocol.js'
@@ -47,25 +47,21 @@ const OPEN = 1 // WebSocket.readyState for an open socket
  * @param {(line: string) => void} [options.log] defaults to console.log
  * @param {() => number} [options.random] source for colors and spawn points;
  *   defaults to Math.random, tests inject a deterministic one
+ * @param {import('../shared/physics.js').Level} [options.level] static geometry;
+ *   defaults to the flat floor. Every client must build its world from the same level.
  * @returns {Promise<Game>}
  */
-export async function createGame({ now = () => performance.now() / 1000, log = console.log, random = Math.random } = {}) {
+export async function createGame({ now = () => performance.now() / 1000, log = console.log, random = Math.random, level } = {}) {
   await initRapier() // idempotent: safe even if another world was already created
-  const world = createPhysicsWorld()
+  const world = createPhysicsWorld(level)
   const players = createPlayersRegistry(world, { log, random })
   let tickCount = 0
 
-  /** Read every player's body into the plain object the state message carries. */
+  /** Read every player's character into the plain object the state message carries. */
   function snapshotPlayers() {
     const snapshot = {}
     for (const p of players.all()) {
-      const t = p.body.translation()
-      const v = p.body.linvel()
-      snapshot[p.id] = {
-        x: t.x, y: t.y, z: t.z,
-        vx: v.x, vy: v.y, vz: v.z,
-        yaw: yawFromQuaternion(p.body.rotation()),
-      }
+      snapshot[p.id] = { ...getCharacterState(p.character), yaw: yawFromQuaternion(p.character.body.rotation()) }
     }
     return snapshot
   }
@@ -95,29 +91,33 @@ export async function createGame({ now = () => performance.now() / 1000, log = c
    * makes prediction reproducible:
    *   1. take one input per player from their queue and apply it through the
    *      shared rules (a player whose queue is still buffering its first
-   *      inputs stays frozen),
+   *      inputs is not moved at all, and waits at its spawn point),
    *   2. step the physics world once,
    *   3. apply the after-step rules (respawn anyone who fell off the world),
    *   4. every BROADCAST_EVERY_TICKS ticks, publish the result together with
    *      each player's ack.
+   *
+   * The order in which players are processed does not matter: a character
+   * only collides with the static level, never with another character.
    */
   function tick() {
     for (const p of players.all()) {
       const input = p.inputs.next()
-      if (input === null) continue // still buffering: body stays disabled at spawn
-      if (!p.body.isEnabled()) p.body.setEnabled(true)
-      applyPlayerInput(p.body, input, p.spawn)
+      if (input === null) continue // still buffering: nothing moves a kinematic character but us
+      applyPlayerInput(p.character, input, p.spawn)
     }
     world.step()
-    for (const p of players.all()) {
-      if (p.body.isEnabled()) settleAfterStep(p.body, p.spawn)
-    }
+    for (const p of players.all()) settleAfterStep(p.character, p.spawn)
     tickCount++
     if (tickCount % BROADCAST_EVERY_TICKS === 0) broadcast()
   }
 
   /** Release the WASM-side memory of the physics world. Call once, at shutdown. */
   function destroy() {
+    // A socket's 'close' event can still arrive after this and ask for its
+    // player to be removed. Empty the registry first, so that a late removal
+    // finds no player and never touches the freed world.
+    for (const p of [...players.all()]) players.remove(p.id)
     world.free()
   }
 

@@ -18,56 +18,55 @@
 //   1. Entries older than `ack` are confirmed and can be forgotten.
 //   2. The entry for `ack` is compared with the server's state. Within
 //      RECONCILE_POSITION_EPSILON: done, nothing to correct.
-//   3. Otherwise rewind: set the body to the server's position AND velocity,
-//      then re-apply every stored input after `ack` with world.step() between
-//      them, exactly as they were first predicted. The player ends up where the
-//      server will end up once it has processed those same inputs.
+//   3. Otherwise rewind: set the character to the server's position AND
+//      velocity, then re-apply every stored input after `ack` with
+//      world.step() between them, exactly as they were first predicted. The
+//      player ends up where the server will end up once it has processed
+//      those same inputs.
 //
-// Velocity must be restored too: movement is velocity-based and gravity
-// integrates it, so a replay from the right position with the wrong velocity
-// would diverge again on the very first replayed tick.
+// "State" is the character's whole motion state (shared/physics.js):
+// position and velocity. Velocity must be restored too: the next tick's
+// movement starts from it, and its vertical part says whether the player is
+// standing or falling (shared/movement.js), so a replay from the right
+// position with the wrong velocity would diverge on the first replayed tick.
 //
 // Why this removes the constant snapping of the old design: the old reconciler
 // matched server states to predictions by estimated time, so it compared states
 // that were produced from DIFFERENT inputs or a different number of ticks, and
 // almost always found a "mismatch". With sequence numbers the comparison is
 // between results of the same inputs, so on a healthy link it matches to the
-// last bit and nothing moves. Corrections only happen for real causes: a late
-// packet made the server hold or drop an input, or another player pushed us.
+// last bit and nothing moves. Corrections only happen for a real cause: a late
+// packet made the server hold or drop an input. (Other players are not a
+// cause: characters pass through each other, see shared/movement.js.)
 //
 // Corrections return the shift they caused so the renderer can hide small ones
 // (see client/loop.js); physics is never smoothed, only what is drawn.
 
 import { applyPlayerInput, settleAfterStep } from '../shared/rules.js'
+import { getCharacterState, setCharacterState } from '../shared/physics.js'
 import { RECONCILE_POSITION_EPSILON, PREDICTION_HISTORY_MAX, SPAWN_HEIGHT } from '../shared/constants.js'
-
-/** Copy a body's position and velocity into a plain object. */
-export function readBodyState(body) {
-  const t = body.translation()
-  const v = body.linvel()
-  return { x: t.x, y: t.y, z: t.z, vx: v.x, vy: v.y, vz: v.z }
-}
 
 /**
  * @param {object} deps
- * @param {import('@dimforge/rapier3d-compat').World} deps.world  the client's world (only the floor and this body)
- * @param {import('@dimforge/rapier3d-compat').RigidBody} deps.body  the local player's body
+ * @param {import('@dimforge/rapier3d-compat').World} deps.world  the client's world (the level and this character)
+ * @param {import('../shared/physics.js').Character} deps.character  the local player's character
  * @param {{x:number,y:number,z:number}} [deps.spawn]  this player's spawn point (set from the welcome message)
  */
-export function createPredictor({ world, body, spawn = { x: 0, y: SPAWN_HEIGHT, z: 0 } }) {
-  /** @type {{ seq: number, input: object, state: ReturnType<typeof readBodyState> }[]} oldest first */
+export function createPredictor({ world, character, spawn = { x: 0, y: SPAWN_HEIGHT, z: 0 } }) {
+  const body = character.body
+  /** @type {{ seq: number, input: object, state: ReturnType<typeof getCharacterState> }[]} oldest first */
   let history = []
   const stats = { corrections: 0, largestCorrection: 0, totalCorrection: 0, largestMismatch: 0 }
 
   /**
-   * One simulated tick for this body, identical to the server's per-player
-   * sequence. Returns true if the body was teleported (a reset or a respawn),
-   * so the renderer can snap instead of interpolating across the jump.
+   * One simulated tick for this character, identical to the server's
+   * per-player sequence. Returns true if it was teleported (a reset or a
+   * respawn), so the renderer can snap instead of interpolating across the jump.
    */
   function simulate(input) {
-    applyPlayerInput(body, input, spawn)
+    applyPlayerInput(character, input, spawn)
     world.step()
-    const respawned = settleAfterStep(body, spawn)
+    const respawned = settleAfterStep(character, spawn)
     return input.reset === true || respawned
   }
 
@@ -76,11 +75,11 @@ export function createPredictor({ world, body, spawn = { x: 0, y: SPAWN_HEIGHT, 
      * Predict one tick: apply the input through the shared rules, step the
      * world, remember the result.
      * @param {import('../shared/input.js').InputSnapshot & { seq: number }} input
-     * @returns {boolean} true if this tick teleported the body (reset/respawn)
+     * @returns {boolean} true if this tick teleported the character (reset/respawn)
      */
     step(input) {
       const teleported = simulate(input)
-      history.push({ seq: input.seq, input, state: readBodyState(body) })
+      history.push({ seq: input.seq, input, state: getCharacterState(character) })
       if (history.length > PREDICTION_HISTORY_MAX) history.shift()
       return teleported
     },
@@ -118,11 +117,10 @@ export function createPredictor({ world, body, spawn = { x: 0, y: SPAWN_HEIGHT, 
       const before = body.translation()
       const presentBefore = { x: before.x, y: before.y, z: before.z }
 
-      body.setTranslation({ x: serverState.x, y: serverState.y, z: serverState.z }, true)
-      body.setLinvel({ x: serverState.vx, y: serverState.vy, z: serverState.vz }, true)
+      setCharacterState(character, serverState)
       for (const entry of history) {
         simulate(entry.input)
-        entry.state = readBodyState(body) // so later comparisons use the corrected prediction
+        entry.state = getCharacterState(character) // so later comparisons use the corrected prediction
       }
 
       const after = body.translation()

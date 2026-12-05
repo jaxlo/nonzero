@@ -15,14 +15,16 @@
 //   - a client hitch or a server hitch is absorbed with a few small corrections
 //     and no lasting effect; input backlogs stay bounded;
 //   - R respawns on both sides without a correction, and falling off the
-//     world respawns without a correction.
+//     world respawns without a correction;
+//   - none of that depends on the floor being flat: a ramp, a kerb and a fall
+//     from a ramp are predicted exactly as well.
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import * as THREE from 'three'
 import { createGame } from '../src/server/game.js'
 import { attachGameNetwork } from '../src/server/network.js'
-import { initRapier, createPhysicsWorld, createPlayerBody } from '../src/shared/physics.js'
+import { initRapier, createPhysicsWorld, createCharacter, setCharacterState, FLAT_FLOOR } from '../src/shared/physics.js'
 import { buildInputMessage } from '../src/shared/protocol.js'
 import { createPredictor } from '../src/client/prediction.js'
 import { createCorrectionSmoother, MAX_SMOOTHED_CORRECTION } from '../src/client/smoothing.js'
@@ -31,6 +33,7 @@ import { createRemotePlayers } from '../src/client/remote-players.js'
 import {
   FIXED_DT, SPAWN_HEIGHT, INTERPOLATION_DELAY, INPUT_QUEUE_MAX, INPUT_BUFFER_TARGET, MOVEMENT_SPEED,
 } from '../src/shared/constants.js'
+import { ramp, box, STANDING, KERB_HEIGHT } from './helpers/level.js'
 
 before(async () => { await initRapier() })
 
@@ -80,10 +83,11 @@ function fakeServerSocket(link, toClient) {
 }
 
 /** The client as the browser runs it, minus rendering: see client/loop.js and client/main.js. */
-function createSimClient(name, { time, link, serverSocket, scriptFor }) {
-  const world = createPhysicsWorld()
-  const body = createPlayerBody(world, 0, SPAWN_HEIGHT, 0)
-  const predictor = createPredictor({ world, body })
+function createSimClient(name, { time, link, serverSocket, scriptFor, level }) {
+  const world = createPhysicsWorld(level)
+  const character = createCharacter(world, 0, SPAWN_HEIGHT, 0)
+  const body = character.body
+  const predictor = createPredictor({ world, character })
   const smoother = createCorrectionSmoother()
   const clock = createClock({ now: () => time.t })
   const scene = new THREE.Scene()
@@ -99,8 +103,7 @@ function createSimClient(name, { time, link, serverSocket, scriptFor }) {
     const msg = JSON.parse(json)
     if (msg.type === 'welcome') {
       c.id = msg.playerId
-      body.setTranslation(msg.spawn, true)
-      body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+      setCharacterState(character, { x: msg.spawn.x, y: msg.spawn.y, z: msg.spawn.z, vx: 0, vy: 0, vz: 0 })
       c.prevPos = { ...msg.spawn }
       c.drawn = null // the teleport to the spawn point is not a "jump"
       predictor.setSpawn(msg.spawn)
@@ -162,7 +165,8 @@ function createSimClient(name, { time, link, serverSocket, scriptFor }) {
     // A jump is drawn motion beyond what the body's own velocity explains. The
     // larger of this frame's and the previous frame's speed is used, because a
     // landing stops the body within one tick while the interpolated picture is
-    // still finishing the fall.
+    // still finishing the fall. For a kinematic body, linvel() is the velocity
+    // Rapier derived from the last step's actual movement.
     const v = body.linvel()
     const speed = Math.hypot(v.x, v.y, v.z)
     if (c.drawn && c.id !== null && !teleported) {
@@ -183,17 +187,16 @@ function createSimClient(name, { time, link, serverSocket, scriptFor }) {
  * Run a complete session: both clients connect at t=0 and the world runs for
  * `duration` seconds. `onFrame(client, t)` observes every client frame.
  * Returns the clients, the final server-side player states and backlog stats.
+ * `level` is given to the server and to both clients; it defaults to the flat floor.
  */
-async function runSession({ delay = 0, jitter = 0, seed = 1, duration = 10, scriptFor, onFrame, hitches = [] }) {
+async function runSession({ delay = 0, jitter = 0, seed = 1, duration = 10, scriptFor, onFrame, hitches = [], level }) {
   const time = { t: 0 }
   const rand = seeded(seed)
   const link = createLink({ time, delay, jitter, rand })
-  // Deterministic colors and spawns: A at x = -4, B at x = +4, both at z = 0,
-  // far enough apart that their capsules never touch (a server-side collision
-  // is something the client cannot predict, and is not what is under test).
+  // Deterministic colors and spawns: A at x = -4, B at x = +4, both at z = 0.
   const spawnDraws = [0.1, 0.0, 0.5, 0.2, 0.999, 0.5] // per player: color, x, z
   let draw = 0
-  const game = await createGame({ now: () => time.t, log: () => {}, random: () => spawnDraws[draw++ % spawnDraws.length] })
+  const game = await createGame({ now: () => time.t, log: () => {}, random: () => spawnDraws[draw++ % spawnDraws.length], level })
   const wss = Object.assign(new EventEmitter(), { clients: new Set() })
   const detach = attachGameNetwork(wss, game, { heartbeatMs: 1e9 })
 
@@ -201,7 +204,7 @@ async function runSession({ delay = 0, jitter = 0, seed = 1, duration = 10, scri
   for (const name of ['A', 'B']) {
     let client
     const socket = fakeServerSocket(link, (data) => client.onMessage(data))
-    client = createSimClient(name, { time, link, serverSocket: socket, scriptFor })
+    client = createSimClient(name, { time, link, serverSocket: socket, scriptFor, level })
     wss.clients.add(socket)
     wss.emit('connection', socket)
     clients.push(client)
@@ -248,7 +251,7 @@ async function runSession({ delay = 0, jitter = 0, seed = 1, duration = 10, scri
   // which removes the players from the registry (as a real disconnect would).
   const serverPlayers = new Map()
   for (const p of game.players.all()) {
-    const t = p.body.translation()
+    const t = p.character.body.translation()
     serverPlayers.set(p.id, { spawn: p.spawn, position: { x: t.x, y: t.y, z: t.z } })
   }
   detach()
@@ -370,4 +373,36 @@ test('walking off the floor respawns on both sides without a correction', async 
   const cb = B.body.translation()
   assert.ok(Math.abs(serverB.position.z - cb.z) <= MOVEMENT_SPEED * 0.3,
     `client leads the server by at most the input buffer (${serverB.position.z} vs ${cb.z})`)
+})
+
+test('ideal link on a ramp and a kerb: climbing, falling off the ramp, stepping up and R never correct the local player', async () => {
+  // A (spawns at x = -4) has a 30 degree ramp straight ahead; B (x = +4) a 0.3 m kerb.
+  const level = {
+    boxes: [
+      ...FLAT_FLOOR.boxes,
+      ramp({ x: -4, z: 4, degrees: 30, length: 8 }),
+      box({ x: 4, top: KERB_HEIGHT, z: 8, halfHeight: KERB_HEIGHT / 2, halfDepth: 4 }),
+    ],
+  }
+  // The usual scripts: A runs up the ramp and turns while on it, which takes
+  // it off the ramp's side from about 3 m up; B walks onto the kerb, back off
+  // it and onto it again. B also presses R while standing on the kerb.
+  const withReset = (name, t) => ({ ...scriptFor(name, t), reset: name === 'B' && t >= 8 && t < 8 + FIXED_DT })
+  const highest = { A: 0, B: 0 }
+  const { clients, serverPlayers } = await runSession({
+    scriptFor: withReset, level,
+    // Between 1 s and 8 s: after both have dropped in from the spawn height
+    // and before B's R puts it back up there.
+    onFrame: (c, t) => { if (t > 1 && t < 8) highest[c.name] = Math.max(highest[c.name], c.body.translation().y) },
+  })
+  for (const c of clients) {
+    assert.equal(c.predictor.stats.corrections, 0, `${c.name} was corrected`)
+    assert.equal(c.predictor.stats.largestMismatch, 0, `${c.name} saw a nonzero mismatch`)
+    const server = serverPlayers.get(c.id).position
+    const client = c.body.translation()
+    assert.ok(Math.hypot(client.x - server.x, client.y - server.y, client.z - server.z) < 1e-6, `client and server agree where ${c.name} ended up`)
+  }
+  // The scenario only means something if the obstacles were really used.
+  assert.ok(highest.A > 2.5, `A never climbed the ramp (highest y = ${highest.A})`)
+  assert.ok(Math.abs(highest.B - (KERB_HEIGHT + STANDING)) < 1e-3, `B never stood on the kerb (highest y = ${highest.B})`)
 })

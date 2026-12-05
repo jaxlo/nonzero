@@ -5,11 +5,12 @@
 // which everything is applied, so the client's prediction and the server's
 // authority run the exact same sequence:
 //
-//   before world.step():  applyPlayerInput(body, input, spawn)
+//   before world.step():  applyPlayerInput(character, input, spawn)
 //       1. if the input carries a reset (R was pressed), respawn
-//       2. apply movement for this tick
-//   after world.step():   settleAfterStep(body, spawn)
-//       3. if the body has fallen off the world, respawn
+//       2. apply movement for this tick (this decides the next position)
+//   world.step()          the character arrives at that position
+//   after world.step():   settleAfterStep(character, spawn)
+//       3. if the character has fallen off the world, respawn
 //
 // Respawning is a rule, not a server command, on purpose. Because the client
 // applies the same rule to the same input, pressing R moves the local player
@@ -23,49 +24,49 @@
 // so a late packet can never respawn a player twice.
 
 import { applyMovementInput } from './movement.js'
+import { setCharacterState } from './physics.js'
 import { FALL_RESET_Y } from './constants.js'
 
 /**
- * Put a body back at its spawn point, standing still. Rotation is left
+ * Put a character back at its spawn point, standing still. Rotation is left
  * alone: the player keeps facing the way they were looking, which is less
  * disorienting than snapping the camera around.
  *
- * @param {import('@dimforge/rapier3d-compat').RigidBody} body
+ * @param {import('./physics.js').Character} character
  * @param {{x:number, y:number, z:number}} spawn
  */
-export function respawnBody(body, spawn) {
-  body.setTranslation({ x: spawn.x, y: spawn.y, z: spawn.z }, true)
-  body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+export function respawnCharacter(character, spawn) {
+  setCharacterState(character, { x: spawn.x, y: spawn.y, z: spawn.z, vx: 0, vy: 0, vz: 0 })
 }
 
-/** True when the body has fallen far enough below the floor to count as gone. */
-export function hasFallenOut(body) {
-  return body.translation().y < FALL_RESET_Y
+/** True when the character has fallen far enough below the floor to count as gone. */
+export function hasFallenOut(character) {
+  return character.body.translation().y < FALL_RESET_Y
 }
 
 /**
  * Everything that happens to a player BEFORE the physics step: a requested
  * reset, then this tick's movement. Call once per tick on both sides.
  *
- * @param {import('@dimforge/rapier3d-compat').RigidBody} body
+ * @param {import('./physics.js').Character} character
  * @param {import('./input.js').InputSnapshot} input
  * @param {{x:number, y:number, z:number}} spawn
  */
-export function applyPlayerInput(body, input, spawn) {
-  if (input.reset === true) respawnBody(body, spawn)
-  applyMovementInput(body, input)
+export function applyPlayerInput(character, input, spawn) {
+  if (input.reset === true) respawnCharacter(character, spawn)
+  applyMovementInput(character, input)
 }
 
 /**
  * Everything that happens to a player AFTER the physics step. Call once per
  * tick on both sides, after world.step().
  *
- * @param {import('@dimforge/rapier3d-compat').RigidBody} body
+ * @param {import('./physics.js').Character} character
  * @param {{x:number, y:number, z:number}} spawn
  * @returns {boolean} true if the player was respawned for falling out
  */
-export function settleAfterStep(body, spawn) {
-  if (!hasFallenOut(body)) return false
-  respawnBody(body, spawn)
+export function settleAfterStep(character, spawn) {
+  if (!hasFallenOut(character)) return false
+  respawnCharacter(character, spawn)
   return true
 }

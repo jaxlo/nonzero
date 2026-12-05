@@ -114,8 +114,10 @@ interpolation for remotes. Both sides run the same per-tick sequence from
   top of clock.js).
 - Movement (`src/shared/movement.js`): horizontal velocity set toward
   `direction * MOVEMENT_SPEED` (10) limited by `MOVEMENT_ACCELERATION` (50).
-  The body itself (`createPlayerBody` in `src/shared/physics.js`) has
-  capsule friction 0 with the Min combine rule and locked rotations.
+  Since 2026-12-05 the player is a kinematic character (`createCharacter`
+  in `src/shared/physics.js`) moved through Rapier's character controller,
+  with gravity integrated by movement.js; it collides with the level only.
+  CLAUDE.md, "The per-tick contract", is the current description.
 - Transport: dev = Vite :5173 proxies `/ws` to the game server on :8787;
   prod = `src/prod.js` serves `dist/` and `/ws` on `$PORT` (default 8080;
   `PORT=0` means any free port and the real port is logged).
@@ -219,8 +221,8 @@ Manual checks to do first in the next session:
 2. Push `dev` and open pull request #2 for the three post-session commits
    (or merge them); fast-forward local `main` as in section 1.
 3. Follow-ups, roughly in order of value: client reconnect with backoff;
-   predicting collisions with other players (kinematic remote bodies on the
-   client); adaptive interpolation delay; binary wire format; per-client
+   ~~predicting collisions with other players~~ (moot since 2026-12-05:
+   players no longer collide, design.md D20); adaptive interpolation delay; binary wire format; per-client
    rate limiting and authentication; `package.json` `main` still points at a
    nonexistent `index.js` (harmless metadata).
 4. Optional: add the latency measurement harness to `scripts/` (section 6).

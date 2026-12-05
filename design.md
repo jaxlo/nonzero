@@ -285,6 +285,14 @@ Design rules that follow:
 - **Revisit when:** trimesh contacts cause prediction mismatches, or the
   server's step time grows with level size (then add primitive colliders
   for large flat masses, derived automatically from box nodes in the tree).
+- **Constraint found while implementing D19 (2026-12-05):** the static
+  level must be exactly ONE collider. With several, a crowded server and a
+  lone client resolve ties between colliders differently and prediction
+  stops being exact (5 of 20 fuzz runs diverged; 0 of 60 with one compound
+  collider, 0 of 20 with one trimesh). A trimesh cannot be nested inside a
+  compound in Rapier 0.20, so "trimesh plus primitive colliders" above is
+  not available as written: it is one trimesh, or one compound of
+  primitives. See the header of `src/shared/physics.js`.
 
 ### D10. World structure: one plaza baked as a single mesh `DECIDED`
 
@@ -433,6 +441,24 @@ Design rules that follow:
 - **Trade-off accepted:** a kinematic body is not pushed by the solver, so
   the free player-to-player collision of the dynamic body is lost. See D20.
 - **Revisit when:** gameplay needs physical pushing (crowds, props).
+- **As implemented (2026-12-05, branch `overnight/kcc`).** The tunables are
+  the ones above and all the listed behaviour holds, but three mechanisms
+  differ from the plan. Each was measured first; the numbers are in the
+  header of `src/shared/movement.js`.
+  - Snap-to-ground is our own single downward sweep of the capsule, not
+    Rapier's. Rapier's gives up when a move ended slightly upward, which
+    left the player airborne at every ramp crest.
+  - Gravity is integrated only while airborne, and a grounded player's
+    move is horizontal only. Pushing gravity into the floor every tick (the
+    usual recipe) made the capsule bob by up to 4.5 cm and hitch.
+  - The "grounded flag" is not extra state: grounded means the vertical
+    velocity is exactly 0. That keeps the motion state equal to what the
+    wire already carries. A jump will need a real flag on the wire.
+  - The controller's own gap is `skin * cos(climb limit)` (1.4 cm) and the
+    player hovers the full skin (2 cm) above the ground, so a sweep along
+    the floor never grazes it.
+  - Not done: a slope between 45 and about 60 degrees cannot be climbed,
+    but a player who lands on one stands there instead of sliding down.
 
 ### D20. Players do not collide with each other `DEFAULT`
 
@@ -777,3 +803,5 @@ lookups built behind a toggle, D4).
   chose the kinematic character controller (D19); asked for a live toggle
   between colormap and multiply lighting (D4). Added D20 (no
   player-to-player collision) and D21 (speed unchanged) as defaults.
+- 2026-12-05: D19 and D20 implemented. Added the "as implemented" notes to
+  D19 and the one-collider constraint to D9.
