@@ -174,17 +174,19 @@ const basin = [
 // 0.8 m above the floor (-3), damp moss up the walls, moss mats at their
 // feet (flat, under the trench's pipe runs) and ferns in the corners. The
 // middle 4 m of the floor stays bare and nothing is placed under the
-// footbridge (x -1.5..1.5).
+// footbridge (x -1.5..1.5). The curtains have no leaf cushion on the rim:
+// the rims are the edges of the service lane (south) and the alley's
+// terrace (north), and a lane keeps nothing but flat moss in it.
 const trench = []
 const southRim = [-34, -26, -19, -12, -6, 6, 12, 19, 25]
 const northRim = [-30, -23, -16, -9, -4.5, 4.5, 9, 16, 23]
 southRim.forEach((x, i) => {
-  trench.push(curtain([x, 0, 18], 'north', 3 + (i % 3), 2.2 + (i % 2) * 0.3))
+  trench.push(curtain([x, 0, 18], 'north', 3 + (i % 3), 2.2 + (i % 2) * 0.3, { cushion: false }))
   trench.push(wallMoss([x + 3.5, -3, 18], 'north', 1.2, 2.4 - (i % 2) * 0.6))
   trench.push(moss([x + 1.5, -3, 18.6], 3, 1.1, i % 2 ? 'damp' : 'dark'))
 })
 northRim.forEach((x, i) => {
-  trench.push(curtain([x, 0, 24], 'south', 3 + ((i + 1) % 3), 2.4 - (i % 2) * 0.3))
+  trench.push(curtain([x, 0, 24], 'south', 3 + ((i + 1) % 3), 2.4 - (i % 2) * 0.3, { cushion: false }))
   trench.push(wallMoss([x - 3, -3, 24], 'south', 1, 2.2 - (i % 3) * 0.3))
   trench.push(moss([x - 1.5, -3, 23.4], 3, 1.1, i % 2 ? 'dark' : 'damp'))
 })
