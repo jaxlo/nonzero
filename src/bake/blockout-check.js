@@ -60,6 +60,7 @@ export const RULES = Object.freeze({
   maxRampDegrees: 30, // section 6: ramps stay at or below about 30 degrees
   minLaneWidth: 3.5, // section 6: alleys are at least 3.5 m wide
   minClearance: 6, // section 6: nothing roofs a walkable area below 6 m
+  maxDeckThickness: 0.25, // a catwalk this thin is measured to its deck level, a thicker one to its underside
   minCatwalkWidth: 2,
   cameraHalfFovDegrees: 45, // a target this far off a camera's axis is out of frame
 })
@@ -147,7 +148,9 @@ function solids(scene) {
       bottom: v.centre[1] - v.size[1] / 2,
       topAt: () => top,
       walkable: v.walkable === true,
-      deck: v.kind === 'catwalk',
+      // Only a catwalk that is as thin as a deck gets the deck's exemption
+      // from the clearance rule.
+      deck: v.kind === 'catwalk' && v.size[1] <= RULES.maxDeckThickness + EPS,
     })
   }
   for (const r of scene.ramps) {
@@ -406,9 +409,10 @@ export function checkLaneWidths(scene) {
  * clearance. The clearance is measured from the feet to the underside of
  * whatever is overhead, with one exception: a catwalk deck is measured to its
  * DECK LEVEL (design.md: "the catwalk crosses ... at +6 m above the walking
- * surface"). The exception is for `catwalk` volumes only, not for everything
- * walkable, or a thick terrace with its top at +9 m could hang 3 m over an
- * alley and pass.
+ * surface"). The exception is for `catwalk` volumes no thicker than 0.25 m.
+ * It is not for everything walkable, or a thick terrace with its top at +9 m
+ * could hang 3 m over an alley and pass; and it is not for a catwalk of any
+ * thickness, or a slab called a catwalk could do the same at +6 m.
  */
 export function checkClearance(scene) {
   const grid = gridOf(scene)

@@ -242,6 +242,14 @@ test('camera clearance: only a catwalk deck is measured to its walking surface',
   // not a thin deck: its underside hangs 3 m over the alley terrace.
   const slab = { name: 'slab', zone: 'G', kind: 'floor', level: 'roof', centre: [-40, 6, 26], size: [6, 6, 4], yaw: 0, walkable: true }
   assert.deepEqual(checkClearance(broken((s) => { s.volumes.push(slab) })), ['slab roofs north-floor with 3 m of clearance; the minimum is 6'])
+  // Nor is a catwalk that is not thin: the deck over the alley made 3 m thick,
+  // its walking surface still at +6 m, hangs 3 m over the terrace.
+  const thick = broken((s) => {
+    volume(s, 'k-alley').size[1] = 3
+    volume(s, 'k-alley').centre[1] = 4.5
+  })
+  assert.deepEqual(checkCatwalk(thick), [])
+  assert.deepEqual(checkClearance(thick), ['k-alley roofs north-floor with 3 m of clearance; the minimum is 6'])
 })
 
 test('catwalk deck: a deck off the +6 m level or under 2 m wide is reported', () => {
