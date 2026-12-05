@@ -38,6 +38,18 @@
 //     walks among 40 other players the server and the client disagreed (by
 //     up to 0.24 m in one tick, wedged between the floor and the underside of
 //     a ramp). As one collider, compound or triangle mesh: 0 of 60 and 0 of 20.
+//
+// What the level is made of
+// -------------------------
+// createPhysicsWorld takes a level in one of two forms:
+//
+//   - a triangle mesh ({ vertices, indices }, built by shared/level.js from a
+//     baked collision file). This is what the game runs on (design.md D9).
+//   - a list of boxes ({ boxes }). The flat floor used when no baked level is
+//     available is one box, and most tests build small levels this way.
+//
+// A character behaves the same on both. test/character.test.js runs every
+// one of its checks on a box level and on the same geometry as a mesh.
 
 import RAPIER from '@dimforge/rapier3d-compat'
 import {
@@ -48,21 +60,31 @@ import {
 } from './constants.js'
 
 /**
- * Static level geometry: a list of boxes. `halfExtents` and `position` are
+ * Static level geometry as a list of boxes. `halfExtents` and `position` are
  * [x, y, z]; a box is centred on its position. `rotation` is an optional
- * quaternion {x, y, z, w}, which is how a box becomes a ramp.
+ * quaternion {x, y, z, w}, which is how a box becomes a ramp. `name` and
+ * `hash` identify the level to a client (see the welcome message in
+ * shared/protocol.js); a level made up in a test can leave them out.
  *
- * @typedef {object} Level
+ * @typedef {object} BoxLevel
+ * @property {string} [name]
+ * @property {string} [hash]
  * @property {{ halfExtents: number[], position: number[], rotation?: {x:number,y:number,z:number,w:number} }[]} boxes
  */
+
+/** @typedef {BoxLevel | import('./level.js').MeshLevel} Level */
 
 /**
  * The level used when none is given: one floor box whose TOP surface sits
  * exactly at y = 0, which is where the client draws its floor grid. A box is
  * centred on its position, so the centre is lowered by the half-thickness.
- * @type {Level}
+ * It has no content to fingerprint (it is made of constants that both sides
+ * compile in), so its hash is a fixed word.
+ * @type {BoxLevel}
  */
 export const FLAT_FLOOR = {
+  name: 'flat-floor',
+  hash: 'built-in',
   boxes: [{ halfExtents: [FLOOR_SIZE, FLOOR_THICKNESS, FLOOR_SIZE], position: [0, -FLOOR_THICKNESS, 0] }],
 }
 
@@ -74,10 +96,50 @@ export async function initRapier() {
   await RAPIER.init({})
 }
 
+function compoundOfBoxes(boxes) {
+  return RAPIER.ColliderDesc.compound(
+    boxes.map((box) => new RAPIER.Cuboid(...box.halfExtents)),
+    boxes.map((box) => ({ x: box.position[0], y: box.position[1], z: box.position[2] })),
+    boxes.map((box) => box.rotation ?? { x: 0, y: 0, z: 0, w: 1 })
+  )
+}
+
+/**
+ * The collider of a mesh level.
+ *
+ * A triangle mesh is a surface, not a solid: only its triangles collide, and
+ * there is nothing "inside" a wall. That is enough for a character, which is
+ * moved by sweeping its capsule and so never crosses a triangle.
+ *
+ * FIX_INTERNAL_EDGES is Rapier's answer to a known trimesh problem (design.md
+ * R3): where two triangles of a flat surface meet, a body resting on the
+ * shared edge can be given a contact that points along the edge's own
+ * "corner" instead of straight up, and it bumps. With the flag Rapier looks
+ * at the neighbouring triangles (found through the shared vertex numbers
+ * that welding produced, see shared/level.js) and corrects such contacts.
+ *
+ * Measured, so nobody expects more of it than it does: for the player it
+ * changes nothing. The character controller is made of shape casts, not of
+ * contacts, and a walking capsule hovers CHARACTER_SKIN above the ground, so
+ * it never touches an edge of the floor at all. On a 40 m floor cut into 0.5 m
+ * and into 0.25 m squares, walking in 64 directions gave the same positions
+ * to the last bit with and without the flag (and on the 0.5 m squares the
+ * same bits as on the one-box floor). So did 20 random walks of 20 seconds
+ * each over the ramps, the kerb and the walls of the test level
+ * (test/helpers/level.js as a mesh): 12 000 ticks, not one bit of
+ * difference. The flag is set for whatever is added later that the solver
+ * does move (a crate, a ball). It costs about half as much again when the
+ * mesh is built (53 ms instead of 32 ms for 80 000 triangles, once, at
+ * start-up).
+ */
+function triangleMesh(level) {
+  return RAPIER.ColliderDesc.trimesh(level.vertices, level.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+}
+
 /**
  * Create a Rapier World containing the static level.
  *
- * @param {Level} [level]  defaults to the flat floor; tests pass ramps and steps
+ * @param {Level} [level]  defaults to the flat floor
  * @returns {RAPIER.World}
  */
 export function createPhysicsWorld(level = FLAT_FLOOR) {
@@ -87,15 +149,11 @@ export function createPhysicsWorld(level = FLAT_FLOOR) {
   // code on both sides guarantees this by stepping in whole FIXED_DT chunks.
   world.timestep = FIXED_DT
 
-  // Every box goes into a single compound collider; the header explains why
-  // the level must stay one collider. A triangle mesh cannot be put inside a
-  // compound (Rapier 0.20 aborts), so a level that is a mesh has to be that
-  // one collider by itself, with nothing beside it.
-  world.createCollider(RAPIER.ColliderDesc.compound(
-    level.boxes.map((box) => new RAPIER.Cuboid(...box.halfExtents)),
-    level.boxes.map((box) => ({ x: box.position[0], y: box.position[1], z: box.position[2] })),
-    level.boxes.map((box) => box.rotation ?? { x: 0, y: 0, z: 0, w: 1 })
-  ))
+  // The header explains why the level must be exactly one collider. A
+  // triangle mesh cannot be put inside a compound (Rapier 0.20 aborts), so a
+  // mesh level is that one collider by itself, with nothing beside it, and a
+  // box level puts every box into a single compound.
+  world.createCollider(level.boxes ? compoundOfBoxes(level.boxes) : triangleMesh(level))
 
   // Shape queries (which the character controller is made of) search a tree
   // that Rapier only rebuilds inside step(). Without this step the first

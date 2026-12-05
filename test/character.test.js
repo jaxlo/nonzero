@@ -1,20 +1,25 @@
 // The character controller on a synthetic level (test/helpers/level.js):
 // ramps, a slope that is too steep, a kerb, a wall, ledges, and the property
 // everything else rests on: a client that has only its own character predicts
-// bit for bit what a server full of other players computes.
+// bit for bit what a server full of other players computes. Every test runs
+// on the level as boxes and again on the same geometry as a triangle mesh
+// (test/helpers/mesh-level.js); the last two are about finely cut meshes.
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { initRapier, createPhysicsWorld, createCharacter, removeCharacter, getCharacterState, setCharacterState } from '../src/shared/physics.js'
+import {
+  initRapier, createPhysicsWorld, createCharacter, removeCharacter, getCharacterState, setCharacterState, FLAT_FLOOR,
+} from '../src/shared/physics.js'
 import { isGrounded } from '../src/shared/movement.js'
 import { applyPlayerInput, settleAfterStep } from '../src/shared/rules.js'
 import { createEmptyInput } from '../src/shared/input.js'
 import { createPredictor } from '../src/client/prediction.js'
-import { TICK_RATE_HZ, FIXED_DT, GRAVITY, CHARACTER_STEP_HEIGHT } from '../src/shared/constants.js'
+import { TICK_RATE_HZ, FIXED_DT, GRAVITY, CHARACTER_STEP_HEIGHT, MOVEMENT_SPEED } from '../src/shared/constants.js'
 import {
   TEST_LEVEL, STANDING, OBSTACLE_Z, RAMP_X, STEEP_X, KERB_X, WALL_X,
   PLATFORM_HEIGHT, PLATFORM_Z, PLATFORM_DEPTH, KERB_HEIGHT, WALL_HEIGHT,
 } from './helpers/level.js'
+import { meshLevelFromBoxes } from './helpers/mesh-level.js'
 
 before(async () => { await initRapier() })
 
@@ -22,12 +27,6 @@ const SPAWN = { x: 0, y: 2, z: 0 }
 const FORWARD = { forward: true } // yaw 0 faces +Z, toward every obstacle
 const BACKWARD = { backward: true }
 const IDLE = {}
-
-/** A character standing on the floor at z = 0 in the lane at `x`. */
-function standingIn(x) {
-  const world = createPhysicsWorld(TEST_LEVEL)
-  return createCharacter(world, x, STANDING, 0)
-}
 
 /** One full tick, exactly as both sides run it. */
 function tick(character, keys, seq = 0) {
@@ -65,332 +64,407 @@ function assertAtRest(character, where) {
 const near = (actual, expected, tolerance, what) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `${what}: expected ${expected} +/- ${tolerance}, got ${actual}`)
 
-test('walks up a 30 degree ramp, and stands still on it when the keys are released', () => {
-  const c = standingIn(RAMP_X)
-  run(c, FORWARD, 0.9) // 0.4 s to the foot of the ramp, then up it
-  run(c, IDLE, 0.5)    // brake
-  const stopped = getCharacterState(c)
-  assert.ok(stopped.z > OBSTACLE_Z + 1 && stopped.z < PLATFORM_Z, `stopped on the ramp, z = ${stopped.z}`)
-  // On a 30 degree slope the height gained is tan(30) times the distance in.
-  // The capsule's centre sits a little further out than on flat ground, hence the tolerance.
-  near(stopped.y - STANDING, (stopped.z - OBSTACLE_Z) * Math.tan(Math.PI / 6), 0.1, 'height on the ramp')
+// Every test in this loop runs twice: on the level as a compound of boxes, and
+// on the same geometry as a triangle mesh, which is the form a baked level
+// has (shared/level.js). Nothing is relaxed for the mesh: the assertions are
+// the same lines of code.
+const VARIANTS = [
+  { on: 'boxes', LEVEL: TEST_LEVEL, FLOOR: FLAT_FLOOR },
+  { on: 'mesh', LEVEL: meshLevelFromBoxes(TEST_LEVEL.boxes), FLOOR: meshLevelFromBoxes(FLAT_FLOOR.boxes) },
+]
 
-  assertAtRest(c, 'on the ramp')
-  c.world.free()
-})
-
-test('a player at rest is a fixed point: on the floor after a diagonal walk, and on top of the kerb', () => {
-  const onFloor = createCharacter(createPhysicsWorld(), 0, STANDING, 0) // the game's flat floor
-  run(onFloor, { forward: true, yaw: 0.7 }, 1.5)
-  run(onFloor, IDLE, 1)
-  assertAtRest(onFloor, 'on the floor')
-  onFloor.world.free()
-
-  const onKerb = standingIn(KERB_X)
-  run(onKerb, FORWARD, 1)
-  run(onKerb, IDLE, 1)
-  near(position(onKerb).y, KERB_HEIGHT + STANDING, 1e-3, 'standing on the kerb')
-  assertAtRest(onKerb, 'on the kerb')
-  onKerb.world.free()
-})
-
-test('cannot climb a 60 degree slope', () => {
-  const c = standingIn(STEEP_X)
-  const airborne = run(c, FORWARD, 5)
-  const p = position(c)
-  assert.ok(p.z < OBSTACLE_Z, `stopped at the foot of the slope, z = ${p.z}`)
-  near(p.y, STANDING, 0.01, 'still at floor height')
-  assert.equal(airborne, 0)
-  c.world.free()
-})
-
-test('steps up a 0.3 m kerb and back down without leaving the ground', () => {
-  assert.ok(KERB_HEIGHT < CHARACTER_STEP_HEIGHT)
-  const c = standingIn(KERB_X)
-  let airborne = run(c, FORWARD, 1)
-  const onTop = position(c)
-  assert.ok(onTop.z > OBSTACLE_Z + 1, `walked onto the kerb, z = ${onTop.z}`)
-  near(onTop.y, KERB_HEIGHT + STANDING, 1e-3, 'standing on the kerb')
-  // The kerb cost almost nothing: one second from rest covers 9.17 m on flat ground.
-  assert.ok(onTop.z > 9, `the kerb held the player up: only reached z = ${onTop.z}`)
-
-  airborne += run(c, BACKWARD, 1.5)
-  near(position(c).y, STANDING, 1e-3, 'back on the floor')
-  assert.equal(airborne, 0, 'a 0.3 m drop is within the snap distance')
-  c.world.free()
-})
-
-test('does not step onto a 1 m wall', () => {
-  assert.ok(WALL_HEIGHT > CHARACTER_STEP_HEIGHT)
-  const c = standingIn(WALL_X)
-  run(c, FORWARD, 3)
-  const p = position(c)
-  assert.ok(p.z < OBSTACLE_Z, `stopped in front of the wall, z = ${p.z}`)
-  near(p.y, STANDING, 1e-3, 'still at floor height')
-  c.world.free()
-})
-
-test('cannot push through a ramp from underneath, where its underside comes down to the floor', () => {
-  const world = createPhysicsWorld(TEST_LEVEL)
-  // Under the 30 degree ramp at z = 9 the underside is 2.66 m up: room to
-  // stand. Toward the foot of the ramp (-Z) it comes down to the floor, and
-  // it reaches the top of a standing capsule just below z = 8.
-  const c = createCharacter(world, RAMP_X, STANDING, 9)
-  const overlapsLevel = () =>
-    world.intersectionWithShape(position(c), c.body.rotation(), c.collider.shape, RAPIER.QueryFilterFlags.ONLY_FIXED) !== null
-  for (let t = 0; t < 4 * TICK_RATE_HZ; t++) {
-    tick(c, { forward: true, yaw: Math.PI }, t)
-    assert.ok(!overlapsLevel(), `tick ${t}: the capsule is inside the level at z = ${position(c).z}`)
-    assert.ok(position(c).z > 8, `tick ${t}: pushed into the wedge, z = ${position(c).z}`)
-    assert.ok(isGrounded(c), `tick ${t}: left the ground`)
+for (const { on, LEVEL, FLOOR } of VARIANTS) {
+  /** A character standing on the floor at z = 0 in the lane at `x`. */
+  function standingIn(x) {
+    const world = createPhysicsWorld(LEVEL)
+    return createCharacter(world, x, STANDING, 0)
   }
-  // Being wedged is not being stuck: the way back out is free.
-  run(c, FORWARD, 1)
-  assert.ok(position(c).z > 14, `walked back out, z = ${position(c).z}`)
-  near(position(c).y, STANDING, 1e-3, 'at floor height again')
-  world.free()
-})
 
-test('a capsule that overlaps the side of the floor is not standing on it', () => {
-  const world = createPhysicsWorld() // the flat floor: 0.2 m thick, its +Z edge at z = 20
-  const c = createCharacter(world, 0, STANDING, 0)
-  // Falling beside the edge, 12 cm closer to it than the capsule's radius.
-  // Rapier's controller put a player there in one tick of a random walk; a
-  // downward sweep from inside the level reports a hit at distance 0, whose
-  // normal points sideways.
-  setCharacterState(c, { x: 0, y: -0.337, z: 20.38, vx: 0, vy: -4.578, vz: 0 })
-  for (let t = 0; t < TICK_RATE_HZ; t++) {
-    tick(c, { forward: true, yaw: Math.PI }, t) // pressing toward the floor
-    assert.ok(!isGrounded(c), `tick ${t}: standing on the side of the floor at y = ${position(c).y}`)
-  }
-  assert.ok(position(c).y < -3, `kept falling, y = ${position(c).y}`)
-  world.free()
-})
+  test(`${on}: walks up a 30 degree ramp, and stands still on it when the keys are released`, () => {
+    const c = standingIn(RAMP_X)
+    run(c, FORWARD, 0.9) // 0.4 s to the foot of the ramp, then up it
+    run(c, IDLE, 0.5)    // brake
+    const stopped = getCharacterState(c)
+    assert.ok(stopped.z > OBSTACLE_Z + 1 && stopped.z < PLATFORM_Z, `stopped on the ramp, z = ${stopped.z}`)
+    // On a 30 degree slope the height gained is tan(30) times the distance in.
+    // The capsule's centre sits a little further out than on flat ground, hence the tolerance.
+    near(stopped.y - STANDING, (stopped.z - OBSTACLE_Z) * Math.tan(Math.PI / 6), 0.1, 'height on the ramp')
 
-test('stays grounded over the top of a ramp, in both directions', () => {
-  const c = standingIn(RAMP_X)
-  // Up the ramp at full speed and onto the platform: the upward motion must
-  // not carry the player off the ground at the crest.
-  let airborne = run(c, FORWARD, 1.6)
-  let p = position(c)
-  assert.ok(p.z > PLATFORM_Z + 1 && p.z < PLATFORM_Z + PLATFORM_DEPTH, `on the platform, z = ${p.z}`)
-  near(p.y, PLATFORM_HEIGHT + STANDING, 1e-3, 'standing on the platform')
-  assert.equal(airborne, 0, 'left the ground on the way up')
+    assertAtRest(c, 'on the ramp')
+    c.world.free()
+  })
 
-  // Back over the edge and down: the ramp falls away 0.19 m per tick, far
-  // faster than gravity alone would bring the player down.
-  airborne = run(c, IDLE, 0.5)
-  airborne += run(c, BACKWARD, 2)
-  p = position(c)
-  assert.ok(p.z < OBSTACLE_Z, `back on the floor, z = ${p.z}`)
-  near(p.y, STANDING, 1e-3, 'at floor height')
-  assert.equal(airborne, 0, 'left the ground on the way down')
-  c.world.free()
-})
+  test(`${on}: a player at rest is a fixed point: on the floor after a diagonal walk, and on top of the kerb`, () => {
+    const onFloor = createCharacter(createPhysicsWorld(FLOOR), 0, STANDING, 0) // the game's flat floor
+    run(onFloor, { forward: true, yaw: 0.7 }, 1.5)
+    run(onFloor, IDLE, 1)
+    assertAtRest(onFloor, 'on the floor')
+    onFloor.world.free()
 
-test('walking off a ledge falls under gravity and lands', () => {
-  const world = createPhysicsWorld(TEST_LEVEL)
-  const c = createCharacter(world, RAMP_X, PLATFORM_HEIGHT + STANDING, PLATFORM_Z + PLATFORM_DEPTH - 1)
-  assert.equal(run(c, IDLE, 0.2), 0, 'standing on the platform')
+    const onKerb = standingIn(KERB_X)
+    run(onKerb, FORWARD, 1)
+    run(onKerb, IDLE, 1)
+    near(position(onKerb).y, KERB_HEIGHT + STANDING, 1e-3, 'standing on the kerb')
+    assertAtRest(onKerb, 'on the kerb')
+    onKerb.world.free()
+  })
 
-  // Two metres to the platform's side edge (yaw PI/2 faces +X), then a 4 m drop.
-  const OFF_THE_SIDE = { forward: true, yaw: Math.PI / 2 }
-  let ticksInAir = 0
-  let fastestFall = 0
-  let landedAt = null
-  for (let t = 0; t < 3 * TICK_RATE_HZ && landedAt === null; t++) {
-    const before = position(c).y
-    tick(c, OFF_THE_SIDE, t)
-    if (!isGrounded(c)) {
-      ticksInAir++
-      // Gravity integrates one tick at a time, so the fall speeds up every tick.
-      near(c.velocity.y, ticksInAir * GRAVITY.y * FIXED_DT, 1e-9, `vertical velocity after ${ticksInAir} airborne ticks`)
-      fastestFall = Math.max(fastestFall, before - position(c).y)
-    } else if (ticksInAir > 0) {
-      landedAt = getCharacterState(c)
+  test(`${on}: cannot climb a 60 degree slope`, () => {
+    const c = standingIn(STEEP_X)
+    const airborne = run(c, FORWARD, 5)
+    const p = position(c)
+    assert.ok(p.z < OBSTACLE_Z, `stopped at the foot of the slope, z = ${p.z}`)
+    near(p.y, STANDING, 0.01, 'still at floor height')
+    assert.equal(airborne, 0)
+    c.world.free()
+  })
+
+  test(`${on}: steps up a 0.3 m kerb and back down without leaving the ground`, () => {
+    assert.ok(KERB_HEIGHT < CHARACTER_STEP_HEIGHT)
+    const c = standingIn(KERB_X)
+    let airborne = run(c, FORWARD, 1)
+    const onTop = position(c)
+    assert.ok(onTop.z > OBSTACLE_Z + 1, `walked onto the kerb, z = ${onTop.z}`)
+    near(onTop.y, KERB_HEIGHT + STANDING, 1e-3, 'standing on the kerb')
+    // The kerb cost almost nothing: one second from rest covers 9.17 m on flat ground.
+    assert.ok(onTop.z > 9, `the kerb held the player up: only reached z = ${onTop.z}`)
+
+    airborne += run(c, BACKWARD, 1.5)
+    near(position(c).y, STANDING, 1e-3, 'back on the floor')
+    assert.equal(airborne, 0, 'a 0.3 m drop is within the snap distance')
+    c.world.free()
+  })
+
+  test(`${on}: does not step onto a 1 m wall`, () => {
+    assert.ok(WALL_HEIGHT > CHARACTER_STEP_HEIGHT)
+    const c = standingIn(WALL_X)
+    run(c, FORWARD, 3)
+    const p = position(c)
+    assert.ok(p.z < OBSTACLE_Z, `stopped in front of the wall, z = ${p.z}`)
+    near(p.y, STANDING, 1e-3, 'still at floor height')
+    c.world.free()
+  })
+
+  test(`${on}: cannot push through a ramp from underneath, where its underside comes down to the floor`, () => {
+    const world = createPhysicsWorld(LEVEL)
+    // Under the 30 degree ramp at z = 9 the underside is 2.66 m up: room to
+    // stand. Toward the foot of the ramp (-Z) it comes down to the floor, and
+    // it reaches the top of a standing capsule just below z = 8.
+    const c = createCharacter(world, RAMP_X, STANDING, 9)
+    const overlapsLevel = () =>
+      world.intersectionWithShape(position(c), c.body.rotation(), c.collider.shape, RAPIER.QueryFilterFlags.ONLY_FIXED) !== null
+    for (let t = 0; t < 4 * TICK_RATE_HZ; t++) {
+      tick(c, { forward: true, yaw: Math.PI }, t)
+      assert.ok(!overlapsLevel(), `tick ${t}: the capsule is inside the level at z = ${position(c).z}`)
+      assert.ok(position(c).z > 8, `tick ${t}: pushed into the wedge, z = ${position(c).z}`)
+      assert.ok(isGrounded(c), `tick ${t}: left the ground`)
     }
-  }
-  assert.ok(landedAt, 'never landed')
-  // 4 m of free fall takes sqrt(2 * 4 / 9.81) = 0.90 s = 27 ticks.
-  assert.ok(ticksInAir >= 25 && ticksInAir <= 29, `fell for ${ticksInAir} ticks`)
-  assert.ok(fastestFall > 0.25, `fastest tick of the fall moved ${fastestFall} m`)
-  near(landedAt.y, STANDING, 1e-3, 'landed on the floor')
-  assert.equal(landedAt.vy, 0)
-  assert.ok(landedAt.x > RAMP_X + 2, 'beside the platform')
-  assert.equal(run(c, IDLE, 1), 0, 'and stays landed')
-  c.world.free()
-})
+    // Being wedged is not being stuck: the way back out is free.
+    run(c, FORWARD, 1)
+    assert.ok(position(c).z > 14, `walked back out, z = ${position(c).z}`)
+    near(position(c).y, STANDING, 1e-3, 'at floor height again')
+    world.free()
+  })
 
-test('players walk through each other: a character standing in the way changes nothing', () => {
-  const lone = createPhysicsWorld(TEST_LEVEL)
-  const crowded = createPhysicsWorld(TEST_LEVEL)
-  const a = createCharacter(lone, RAMP_X, STANDING, 0)
-  const b = createCharacter(crowded, RAMP_X, STANDING, 0)
-  // Two others exactly on b's path: one on the floor, one on the ramp.
-  const others = [createCharacter(crowded, RAMP_X, STANDING, 2), createCharacter(crowded, RAMP_X, STANDING + 1.2, 6)]
-  for (let t = 0; t < 2 * TICK_RATE_HZ; t++) {
-    tick(a, FORWARD, t)
-    // The server's order: every player's input, one step, every player's after-step rule.
-    for (const c of [b, ...others]) applyPlayerInput(c, { ...createEmptyInput(t), ...(c === b ? FORWARD : IDLE) }, SPAWN)
-    crowded.step()
-    for (const c of [b, ...others]) settleAfterStep(c, SPAWN)
-    assert.deepEqual(getCharacterState(b), getCharacterState(a), `tick ${t}`)
-  }
-  assert.ok(position(b).z > PLATFORM_Z, 'and it went all the way up the ramp')
-  lone.free(); crowded.free()
-})
+  test(`${on}: a capsule that overlaps the side of the floor is not standing on it`, () => {
+    const world = createPhysicsWorld(FLOOR) // the flat floor: 0.2 m thick, its +Z edge at z = 20
+    const c = createCharacter(world, 0, STANDING, 0)
+    // Falling beside the edge, 12 cm closer to it than the capsule's radius.
+    // Rapier's controller put a player there in one tick of a random walk; a
+    // downward sweep from inside the level reports a hit at distance 0, whose
+    // normal points sideways.
+    setCharacterState(c, { x: 0, y: -0.337, z: 20.38, vx: 0, vy: -4.578, vz: 0 })
+    for (let t = 0; t < TICK_RATE_HZ; t++) {
+      tick(c, { forward: true, yaw: Math.PI }, t) // pressing toward the floor
+      assert.ok(!isGrounded(c), `tick ${t}: standing on the side of the floor at y = ${position(c).y}`)
+    }
+    assert.ok(position(c).y < -3, `kept falling, y = ${position(c).y}`)
+    world.free()
+  })
 
-test('client prediction matches a crowded server bit for bit on ramps, kerbs, ledges and respawns', () => {
-  // Server: the level and 13 characters. Client: the level and one character.
-  const serverWorld = createPhysicsWorld(TEST_LEVEL)
-  const clientWorld = createPhysicsWorld(TEST_LEVEL)
-  const spawn = { x: RAMP_X, y: 2, z: 0 }
-  const serverMe = createCharacter(serverWorld, spawn.x, spawn.y, spawn.z)
-  const clientMe = createCharacter(clientWorld, spawn.x, spawn.y, spawn.z)
-  const predictor = createPredictor({ world: clientWorld, character: clientMe, spawn })
+  test(`${on}: stays grounded over the top of a ramp, in both directions`, () => {
+    const c = standingIn(RAMP_X)
+    // Up the ramp at full speed and onto the platform: the upward motion must
+    // not carry the player off the ground at the crest.
+    let airborne = run(c, FORWARD, 1.6)
+    let p = position(c)
+    assert.ok(p.z > PLATFORM_Z + 1 && p.z < PLATFORM_Z + PLATFORM_DEPTH, `on the platform, z = ${p.z}`)
+    near(p.y, PLATFORM_HEIGHT + STANDING, 1e-3, 'standing on the platform')
+    assert.equal(airborne, 0, 'left the ground on the way up')
 
-  // The crowd wanders all over the level (and so through the player under
-  // test) on a fixed pseudo-random script, and presses R now and then.
-  let seed = 12345
-  const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
-  const crowd = []
-  for (let i = 0; i < 12; i++) {
-    const s = { x: (random() - 0.5) * 24, y: 2, z: random() * 12 }
-    crowd.push({ character: createCharacter(serverWorld, s.x, s.y, s.z), spawn: s, keys: {} })
-  }
+    // Back over the edge and down: the ramp falls away 0.19 m per tick, far
+    // faster than gravity alone would bring the player down.
+    airborne = run(c, IDLE, 0.5)
+    airborne += run(c, BACKWARD, 2)
+    p = position(c)
+    assert.ok(p.z < OBSTACLE_Z, `back on the floor, z = ${p.z}`)
+    near(p.y, STANDING, 1e-3, 'at floor height')
+    assert.equal(airborne, 0, 'left the ground on the way down')
+    c.world.free()
+  })
 
-  // The player under test, by client tick `seq`: up the ramp while turning
-  // slightly and across the platform; off the platform (a 4 m fall) into the
-  // kerb lane; over the kerb from its far end; a zigzag with R in the middle;
-  // then diagonally into the wall and along it.
-  const second = (s) => Math.round(s * TICK_RATE_HZ)
-  const script = (seq) => {
-    const input = { ...createEmptyInput(seq), seq }
-    if (seq < second(2)) return { ...input, forward: true, yaw: 0.02 * Math.sin(seq / 7) }
-    if (seq < second(2.7)) return { ...input, forward: true, yaw: -Math.PI / 2 } // faces -X
-    if (seq < second(3.3)) return input                                          // lands and stops
-    if (seq < second(5)) return { ...input, forward: true, yaw: Math.PI }        // faces -Z: over the kerb
-    if (seq < second(7)) return { ...input, backward: true, left: seq % 9 < 4, yaw: 0.3, reset: seq === second(6) }
-    return { ...input, forward: true, yaw: -0.77 }                               // from the spawn area into the wall
-  }
+  test(`${on}: walking off a ledge falls under gravity and lands`, () => {
+    const world = createPhysicsWorld(LEVEL)
+    const c = createCharacter(world, RAMP_X, PLATFORM_HEIGHT + STANDING, PLATFORM_Z + PLATFORM_DEPTH - 1)
+    assert.equal(run(c, IDLE, 0.2), 0, 'standing on the platform')
 
-  const LAG = 3 // the server applies an input this many ticks after the client predicted it
-  let highest = 0
-  let steppedOnKerb = false
-  let pressedOnWall = false
-  for (let seq = 0; seq < second(10); seq++) {
-    predictor.step(script(seq))
-    const p = position(clientMe)
-    highest = Math.max(highest, p.y)
-    if (Math.abs(p.x - KERB_X) < 2 && Math.abs(p.y - (KERB_HEIGHT + STANDING)) < 1e-3) steppedOnKerb = true
-    if (Math.abs(p.x - WALL_X) < 2 && p.z > OBSTACLE_Z - 0.6 && p.z < OBSTACLE_Z) pressedOnWall = true
-
-    if (seq < LAG) continue
-    const applied = seq - LAG
-    for (const other of crowd) {
-      if (applied % 20 === 0) {
-        other.keys = { forward: random() < 0.8, left: random() < 0.2, right: random() < 0.2, yaw: random() * 2 * Math.PI, reset: random() < 0.1 }
+    // Two metres to the platform's side edge (yaw PI/2 faces +X), then a 4 m drop.
+    const OFF_THE_SIDE = { forward: true, yaw: Math.PI / 2 }
+    let ticksInAir = 0
+    let fastestFall = 0
+    let landedAt = null
+    for (let t = 0; t < 3 * TICK_RATE_HZ && landedAt === null; t++) {
+      const before = position(c).y
+      tick(c, OFF_THE_SIDE, t)
+      if (!isGrounded(c)) {
+        ticksInAir++
+        // Gravity integrates one tick at a time, so the fall speeds up every tick.
+        near(c.velocity.y, ticksInAir * GRAVITY.y * FIXED_DT, 1e-9, `vertical velocity after ${ticksInAir} airborne ticks`)
+        fastestFall = Math.max(fastestFall, before - position(c).y)
+      } else if (ticksInAir > 0) {
+        landedAt = getCharacterState(c)
       }
-      applyPlayerInput(other.character, { ...createEmptyInput(applied), ...other.keys }, other.spawn)
-      other.keys.reset = false // one-shot, as the input queue guarantees
     }
-    applyPlayerInput(serverMe, script(applied), spawn)
-    serverWorld.step()
-    for (const other of crowd) settleAfterStep(other.character, other.spawn)
-    settleAfterStep(serverMe, spawn)
+    assert.ok(landedAt, 'never landed')
+    // 4 m of free fall takes sqrt(2 * 4 / 9.81) = 0.90 s = 27 ticks.
+    assert.ok(ticksInAir >= 25 && ticksInAir <= 29, `fell for ${ticksInAir} ticks`)
+    assert.ok(fastestFall > 0.25, `fastest tick of the fall moved ${fastestFall} m`)
+    near(landedAt.y, STANDING, 1e-3, 'landed on the floor')
+    assert.equal(landedAt.vy, 0)
+    assert.ok(landedAt.x > RAMP_X + 2, 'beside the platform')
+    assert.equal(run(c, IDLE, 1), 0, 'and stays landed')
+    c.world.free()
+  })
 
-    if (applied % 3 === 0) {
-      assert.equal(predictor.reconcile(getCharacterState(serverMe), applied), null, `correction at ack ${applied}`)
+  test(`${on}: players walk through each other: a character standing in the way changes nothing`, () => {
+    const lone = createPhysicsWorld(LEVEL)
+    const crowded = createPhysicsWorld(LEVEL)
+    const a = createCharacter(lone, RAMP_X, STANDING, 0)
+    const b = createCharacter(crowded, RAMP_X, STANDING, 0)
+    // Two others exactly on b's path: one on the floor, one on the ramp.
+    const others = [createCharacter(crowded, RAMP_X, STANDING, 2), createCharacter(crowded, RAMP_X, STANDING + 1.2, 6)]
+    for (let t = 0; t < 2 * TICK_RATE_HZ; t++) {
+      tick(a, FORWARD, t)
+      // The server's order: every player's input, one step, every player's after-step rule.
+      for (const c of [b, ...others]) applyPlayerInput(c, { ...createEmptyInput(t), ...(c === b ? FORWARD : IDLE) }, SPAWN)
+      crowded.step()
+      for (const c of [b, ...others]) settleAfterStep(c, SPAWN)
+      assert.deepEqual(getCharacterState(b), getCharacterState(a), `tick ${t}`)
     }
-  }
+    assert.ok(position(b).z > PLATFORM_Z, 'and it went all the way up the ramp')
+    lone.free(); crowded.free()
+  })
 
-  assert.equal(predictor.stats.corrections, 0)
-  assert.equal(predictor.stats.largestMismatch, 0, 'identical code and inputs give identical floats')
-  // The script must really have crossed the features it is named after.
-  assert.ok(highest > PLATFORM_HEIGHT + STANDING - 0.01, `never reached the platform (highest y = ${highest})`)
-  assert.ok(steppedOnKerb, 'never stood on the kerb')
-  assert.ok(pressedOnWall, 'never ran into the wall')
-  serverWorld.free(); clientWorld.free()
-})
+  test(`${on}: client prediction matches a crowded server bit for bit on ramps, kerbs, ledges and respawns`, () => {
+    // Server: the level and 13 characters. Client: the level and one character.
+    const serverWorld = createPhysicsWorld(LEVEL)
+    const clientWorld = createPhysicsWorld(LEVEL)
+    const spawn = { x: RAMP_X, y: 2, z: 0 }
+    const serverMe = createCharacter(serverWorld, spawn.x, spawn.y, spawn.z)
+    const clientMe = createCharacter(clientWorld, spawn.x, spawn.y, spawn.z)
+    const predictor = createPredictor({ world: clientWorld, character: clientMe, spawn })
 
-test('a correction is replayed exactly while the player is turning', () => {
-  // The server applies input k twice (a held input, see server/input-queue.js).
-  // The client is 6 ticks further on and by now faces another way; it is
-  // corrected, and its replay of those 6 inputs must land on the server's
-  // state bit for bit. It does only if a tick depends on nothing but the
-  // motion state and that tick's input. The capsule's rotation used to be a
-  // third thing: the controller saw the yaw of the PREVIOUS input, which a
-  // rewind does not restore. The walk goes toward the kerb, where a last-bit
-  // difference decides whether the capsule steps up this tick or the next.
-  const spawn = { x: KERB_X, y: STANDING, z: 0 }
-  const script = (seq) => ({ ...createEmptyInput(seq), seq, forward: true, yaw: 0.04 * seq })
-  const AHEAD = 6
-  for (let k = 0; k < 30; k++) { // one second: across the floor and onto the kerb
-    const serverWorld = createPhysicsWorld(TEST_LEVEL)
-    const clientWorld = createPhysicsWorld(TEST_LEVEL)
-    const server = createCharacter(serverWorld, spawn.x, spawn.y, spawn.z)
-    const client = createCharacter(clientWorld, spawn.x, spawn.y, spawn.z)
-    const predictor = createPredictor({ world: clientWorld, character: client, spawn })
-    const serverTick = (input) => {
-      applyPlayerInput(server, input, spawn)
+    // The crowd wanders all over the level (and so through the player under
+    // test) on a fixed pseudo-random script, and presses R now and then.
+    let seed = 12345
+    const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
+    const crowd = []
+    for (let i = 0; i < 12; i++) {
+      const s = { x: (random() - 0.5) * 24, y: 2, z: random() * 12 }
+      crowd.push({ character: createCharacter(serverWorld, s.x, s.y, s.z), spawn: s, keys: {} })
+    }
+
+    // The player under test, by client tick `seq`: up the ramp while turning
+    // slightly and across the platform; off the platform (a 4 m fall) into the
+    // kerb lane; over the kerb from its far end; a zigzag with R in the middle;
+    // then diagonally into the wall and along it.
+    const second = (s) => Math.round(s * TICK_RATE_HZ)
+    const script = (seq) => {
+      const input = { ...createEmptyInput(seq), seq }
+      if (seq < second(2)) return { ...input, forward: true, yaw: 0.02 * Math.sin(seq / 7) }
+      if (seq < second(2.7)) return { ...input, forward: true, yaw: -Math.PI / 2 } // faces -X
+      if (seq < second(3.3)) return input                                          // lands and stops
+      if (seq < second(5)) return { ...input, forward: true, yaw: Math.PI }        // faces -Z: over the kerb
+      if (seq < second(7)) return { ...input, backward: true, left: seq % 9 < 4, yaw: 0.3, reset: seq === second(6) }
+      return { ...input, forward: true, yaw: -0.77 }                               // from the spawn area into the wall
+    }
+
+    const LAG = 3 // the server applies an input this many ticks after the client predicted it
+    let highest = 0
+    let steppedOnKerb = false
+    let pressedOnWall = false
+    for (let seq = 0; seq < second(10); seq++) {
+      predictor.step(script(seq))
+      const p = position(clientMe)
+      highest = Math.max(highest, p.y)
+      if (Math.abs(p.x - KERB_X) < 2 && Math.abs(p.y - (KERB_HEIGHT + STANDING)) < 1e-3) steppedOnKerb = true
+      if (Math.abs(p.x - WALL_X) < 2 && p.z > OBSTACLE_Z - 0.6 && p.z < OBSTACLE_Z) pressedOnWall = true
+
+      if (seq < LAG) continue
+      const applied = seq - LAG
+      for (const other of crowd) {
+        if (applied % 20 === 0) {
+          other.keys = { forward: random() < 0.8, left: random() < 0.2, right: random() < 0.2, yaw: random() * 2 * Math.PI, reset: random() < 0.1 }
+        }
+        applyPlayerInput(other.character, { ...createEmptyInput(applied), ...other.keys }, other.spawn)
+        other.keys.reset = false // one-shot, as the input queue guarantees
+      }
+      applyPlayerInput(serverMe, script(applied), spawn)
       serverWorld.step()
-      settleAfterStep(server, spawn)
+      for (const other of crowd) settleAfterStep(other.character, other.spawn)
+      settleAfterStep(serverMe, spawn)
+
+      if (applied % 3 === 0) {
+        assert.equal(predictor.reconcile(getCharacterState(serverMe), applied), null, `correction at ack ${applied}`)
+      }
     }
 
-    for (let seq = 0; seq <= k + AHEAD; seq++) predictor.step(script(seq))
-    for (let seq = 0; seq <= k; seq++) serverTick(script(seq))
-    serverTick(script(k)) // the hold
-    assert.ok(predictor.reconcile(getCharacterState(server), k), `hold at ${k}: the client was not corrected`)
-    for (let seq = k + 1; seq <= k + AHEAD; seq++) serverTick(script(seq))
-    assert.deepEqual(getCharacterState(client), getCharacterState(server), `hold at ${k}: the replay missed the server's state`)
+    assert.equal(predictor.stats.corrections, 0)
+    assert.equal(predictor.stats.largestMismatch, 0, 'identical code and inputs give identical floats')
+    // The script must really have crossed the features it is named after.
+    assert.ok(highest > PLATFORM_HEIGHT + STANDING - 0.01, `never reached the platform (highest y = ${highest})`)
+    assert.ok(steppedOnKerb, 'never stood on the kerb')
+    assert.ok(pressedOnWall, 'never ran into the wall')
     serverWorld.free(); clientWorld.free()
+  })
+
+  test(`${on}: a correction is replayed exactly while the player is turning`, () => {
+    // The server applies input k twice (a held input, see server/input-queue.js).
+    // The client is 6 ticks further on and by now faces another way; it is
+    // corrected, and its replay of those 6 inputs must land on the server's
+    // state bit for bit. It does only if a tick depends on nothing but the
+    // motion state and that tick's input. The capsule's rotation used to be a
+    // third thing: the controller saw the yaw of the PREVIOUS input, which a
+    // rewind does not restore. The walk goes toward the kerb, where a last-bit
+    // difference decides whether the capsule steps up this tick or the next.
+    const spawn = { x: KERB_X, y: STANDING, z: 0 }
+    const script = (seq) => ({ ...createEmptyInput(seq), seq, forward: true, yaw: 0.04 * seq })
+    const AHEAD = 6
+    for (let k = 0; k < 30; k++) { // one second: across the floor and onto the kerb
+      const serverWorld = createPhysicsWorld(LEVEL)
+      const clientWorld = createPhysicsWorld(LEVEL)
+      const server = createCharacter(serverWorld, spawn.x, spawn.y, spawn.z)
+      const client = createCharacter(clientWorld, spawn.x, spawn.y, spawn.z)
+      const predictor = createPredictor({ world: clientWorld, character: client, spawn })
+      const serverTick = (input) => {
+        applyPlayerInput(server, input, spawn)
+        serverWorld.step()
+        settleAfterStep(server, spawn)
+      }
+
+      for (let seq = 0; seq <= k + AHEAD; seq++) predictor.step(script(seq))
+      for (let seq = 0; seq <= k; seq++) serverTick(script(seq))
+      serverTick(script(k)) // the hold
+      assert.ok(predictor.reconcile(getCharacterState(server), k), `hold at ${k}: the client was not corrected`)
+      for (let seq = k + 1; seq <= k + AHEAD; seq++) serverTick(script(seq))
+      assert.deepEqual(getCharacterState(client), getCharacterState(server), `hold at ${k}: the replay missed the server's state`)
+      serverWorld.free(); clientWorld.free()
+    }
+  })
+
+  test(`${on}: a seeded random walk among 40 other players, who come and go, never differs from the lone client`, () => {
+    // The scripted test above only goes where its script goes. This one wanders:
+    // into corners, under the ramps, off the edges. It is the scenario that
+    // showed why the level must be ONE collider (shared/physics.js): with the
+    // boxes as separate colliders, this exact walk diverges at tick 138, wedged
+    // between the floor and the underside of the ramp.
+    let seed = 19 * 7919
+    const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
+    const randomSpawn = () => ({ x: (random() - 0.5) * 30, y: 2 + random() * 5, z: random() * 14 })
+
+    const serverWorld = createPhysicsWorld(LEVEL)
+    const clientWorld = createPhysicsWorld(LEVEL)
+    const spawn = randomSpawn()
+    const serverMe = createCharacter(serverWorld, spawn.x, spawn.y, spawn.z)
+    const clientMe = createCharacter(clientWorld, spawn.x, spawn.y, spawn.z)
+    const crowd = []
+    const join = () => {
+      const s = randomSpawn()
+      crowd.push({ character: createCharacter(serverWorld, s.x, s.y, s.z), spawn: s, keys: {} })
+    }
+    for (let i = 0; i < 40; i++) join()
+
+    let keys = {}
+    for (let t = 0; t < 20 * TICK_RATE_HZ; t++) {
+      if (t % 15 === 0) keys = { forward: random() < 0.8, backward: random() < 0.1, left: random() < 0.25, right: random() < 0.25, yaw: random() * 2 * Math.PI }
+      const input = { ...createEmptyInput(t), ...keys, reset: random() < 0.002 }
+      if (t % 200 === 199) {
+        removeCharacter(crowd.splice(Math.floor(random() * crowd.length), 1)[0].character)
+        join()
+      }
+      for (const other of crowd) {
+        if ((t + 7) % 20 === 0) other.keys = { forward: random() < 0.8, left: random() < 0.2, right: random() < 0.2, yaw: random() * 2 * Math.PI }
+        applyPlayerInput(other.character, { ...createEmptyInput(t), ...other.keys, reset: random() < 0.002 }, other.spawn)
+      }
+      applyPlayerInput(serverMe, input, spawn)
+      serverWorld.step()
+      for (const other of crowd) settleAfterStep(other.character, other.spawn)
+      settleAfterStep(serverMe, spawn)
+
+      applyPlayerInput(clientMe, input, spawn)
+      clientWorld.step()
+      settleAfterStep(clientMe, spawn)
+
+      assert.deepEqual(getCharacterState(clientMe), getCharacterState(serverMe), `tick ${t}`)
+    }
+    serverWorld.free(); clientWorld.free()
+  })
+}
+
+// --- Tessellation ------------------------------------------------------------
+// A baked collision mesh is not twelve triangles per box: a flat floor is cut
+// into many triangles, and a capsule that slides over the edges between them
+// is the classic way for a triangle mesh to go wrong (design.md R3). These two
+// tests cut the top faces of the level into small squares.
+
+test('walking across a finely tessellated flat floor never snags, slows down, drifts or leaves the ground', () => {
+  // 0.5 m squares are the planned cell size of the collision mesh (design.md
+  // D9), 0.25 m that of the drawn mesh. The alternating diagonals of
+  // test/helpers/mesh-level.js give every direction edges to cross at every angle.
+  for (const cells of [80, 160]) {
+    const world = createPhysicsWorld(meshLevelFromBoxes(FLAT_FLOOR.boxes, { topCells: cells }))
+    const c = createCharacter(world, 0, STANDING, 0)
+    const step = MOVEMENT_SPEED * FIXED_DT
+    for (let k = 0; k < 32; k++) {
+      const yaw = (k / 32) * 2 * Math.PI + 0.013 // 32 directions, none along a grid line
+      setCharacterState(c, { x: 0.137, y: STANDING, z: -0.291, vx: 0, vy: 0, vz: 0 })
+      for (let t = 0; t < 51; t++) { // 0.2 s to reach full speed, then 1.5 s (15 m) at it
+        const from = { ...position(c) }
+        tick(c, { forward: true, yaw }, t)
+        const to = position(c)
+        const where = `${40 / cells} m squares, direction ${k}, tick ${t}`
+        assert.ok(isGrounded(c), `${where}: left the ground`)
+        // 1.4 mm is the largest step in height measured (a sweep that lands
+        // exactly on an edge of a 0.25 m square is that inexact); a snag on
+        // an edge would lift the capsule by centimetres.
+        near(to.y, STANDING, 0.003, `${where}: height`)
+        if (t < 7) continue
+        const along = (to.x - from.x) * Math.sin(yaw) + (to.z - from.z) * Math.cos(yaw)
+        const sideways = (to.x - from.x) * Math.cos(yaw) - (to.z - from.z) * Math.sin(yaw)
+        near(along, step, 1e-5, `${where}: distance covered`)
+        near(sideways, 0, 1e-5, `${where}: sideways drift`)
+      }
+    }
+    world.free()
   }
 })
 
-test('a seeded random walk among 40 other players, who come and go, never differs from the lone client', () => {
-  // The scripted test above only goes where its script goes. This one wanders:
-  // into corners, under the ramps, off the edges. It is the scenario that
-  // showed why the level must be ONE collider (shared/physics.js): with the
-  // boxes as separate colliders, this exact walk diverges at tick 138, wedged
-  // between the floor and the underside of the ramp.
-  let seed = 19 * 7919
-  const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
-  const randomSpawn = () => ({ x: (random() - 0.5) * 30, y: 2 + random() * 5, z: random() * 14 })
-
-  const serverWorld = createPhysicsWorld(TEST_LEVEL)
-  const clientWorld = createPhysicsWorld(TEST_LEVEL)
-  const spawn = randomSpawn()
-  const serverMe = createCharacter(serverWorld, spawn.x, spawn.y, spawn.z)
-  const clientMe = createCharacter(clientWorld, spawn.x, spawn.y, spawn.z)
-  const crowd = []
-  const join = () => {
-    const s = randomSpawn()
-    crowd.push({ character: createCharacter(serverWorld, s.x, s.y, s.z), spawn: s, keys: {} })
+test('a tessellated ramp is climbed like a ramp of two triangles', () => {
+  // Up the 30 degree ramp and onto the platform, as in 'stays grounded over
+  // the top of a ramp'. With the top faces in 8 x 8 pieces, the ramp is 0.5 m
+  // by 1 m rectangles.
+  const reach = (topCells) => {
+    const world = createPhysicsWorld(meshLevelFromBoxes(TEST_LEVEL.boxes, { topCells }))
+    const c = createCharacter(world, RAMP_X, STANDING, 0)
+    const airborne = run(c, FORWARD, 1.6)
+    const reached = { ...getCharacterState(c), airborne }
+    world.free()
+    return reached
   }
-  for (let i = 0; i < 40; i++) join()
-
-  let keys = {}
-  for (let t = 0; t < 20 * TICK_RATE_HZ; t++) {
-    if (t % 15 === 0) keys = { forward: random() < 0.8, backward: random() < 0.1, left: random() < 0.25, right: random() < 0.25, yaw: random() * 2 * Math.PI }
-    const input = { ...createEmptyInput(t), ...keys, reset: random() < 0.002 }
-    if (t % 200 === 199) {
-      removeCharacter(crowd.splice(Math.floor(random() * crowd.length), 1)[0].character)
-      join()
-    }
-    for (const other of crowd) {
-      if ((t + 7) % 20 === 0) other.keys = { forward: random() < 0.8, left: random() < 0.2, right: random() < 0.2, yaw: random() * 2 * Math.PI }
-      applyPlayerInput(other.character, { ...createEmptyInput(t), ...other.keys, reset: random() < 0.002 }, other.spawn)
-    }
-    applyPlayerInput(serverMe, input, spawn)
-    serverWorld.step()
-    for (const other of crowd) settleAfterStep(other.character, other.spawn)
-    settleAfterStep(serverMe, spawn)
-
-    applyPlayerInput(clientMe, input, spawn)
-    clientWorld.step()
-    settleAfterStep(clientMe, spawn)
-
-    assert.deepEqual(getCharacterState(clientMe), getCharacterState(serverMe), `tick ${t}`)
-  }
-  serverWorld.free(); clientWorld.free()
+  const plain = reach(1)
+  const tessellated = reach(8)
+  assert.equal(tessellated.airborne, 0, 'left the ground')
+  near(tessellated.y, PLATFORM_HEIGHT + STANDING, 1e-3, 'standing on the platform')
+  near(tessellated.z, plain.z, 0.01, 'distance covered in 1.6 s')
+  near(tessellated.x, RAMP_X, 0.01, 'sideways drift')
 })

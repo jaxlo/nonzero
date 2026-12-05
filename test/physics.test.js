@@ -1,7 +1,7 @@
 // The shared physics world must put a resting player where the client draws
 // the floor: body centre at HALF_HEIGHT + RADIUS (+ the controller's skin)
 // above y = 0. Also covers the character's motion state and the level
-// parameter of createPhysicsWorld.
+// parameter of createPhysicsWorld (boxes, or a triangle mesh).
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -9,6 +9,7 @@ import {
 } from '../src/shared/physics.js'
 import { applyMovementInput } from '../src/shared/movement.js'
 import { createEmptyInput } from '../src/shared/input.js'
+import { meshLevelFromBoxes } from './helpers/mesh-level.js'
 import { PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT, CHARACTER_SKIN, TICK_RATE_HZ, FIXED_DT, GRAVITY } from '../src/shared/constants.js'
 
 before(async () => { await initRapier() })
@@ -69,6 +70,21 @@ test('setCharacterState teleports position and velocity, and the next move start
 test('createPhysicsWorld builds the level it is given instead of the flat floor', () => {
   // One small box with its top at y = 2, nothing else.
   const world = createPhysicsWorld({ boxes: [{ halfExtents: [1, 0.5, 1], position: [0, 1.5, 0] }] })
+  const onBox = createCharacter(world, 0, 4, 0)
+  const besideBox = createCharacter(world, 5, 4, 0)
+  idle(onBox, TICK_RATE_HZ * 2)
+  idle(besideBox, TICK_RATE_HZ * 2)
+  const standing = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
+  assert.ok(Math.abs(onBox.body.translation().y - (2 + standing)) < 1e-4, `on the box: y = ${onBox.body.translation().y}`)
+  assert.ok(besideBox.body.translation().y < 0, 'there is no floor beside the box')
+  world.free()
+})
+
+test('createPhysicsWorld builds a triangle-mesh level, as one collider', () => {
+  // The same small box as above, as the mesh a baked level would be.
+  const level = meshLevelFromBoxes([{ halfExtents: [1, 0.5, 1], position: [0, 1.5, 0] }, { halfExtents: [1, 0.5, 1], position: [8, 1.5, 0] }])
+  const world = createPhysicsWorld(level)
+  assert.equal(world.colliders.len(), 1)
   const onBox = createCharacter(world, 0, 4, 0)
   const besideBox = createCharacter(world, 5, 4, 0)
   idle(onBox, TICK_RATE_HZ * 2)
