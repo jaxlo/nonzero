@@ -31,6 +31,7 @@ import { createProfiler } from './profiler.js'
 import { registerResolution } from './resolution.js'
 import { registerFakePlayers } from './fake-players.js'
 import { createGpuTimer } from './gpu-timer.js'
+import { createCameraBoom, registerCameraCollision } from './camera.js'
 import { parseDebugParams, createScriptedInput } from './debug.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
 import { setCharacterState, FLAT_FLOOR } from '../shared/physics.js'
@@ -65,6 +66,7 @@ scene.add(player)
 
 const clock = createClock()
 const predictor = createPredictor({ world, character })
+const cameraBoom = createCameraBoom(world) // only asks the world questions; see client/camera.js
 const remotePlayers = createRemotePlayers(scene, clock)
 
 let localPlayerId = null
@@ -137,7 +139,7 @@ const pingInterval = setInterval(() => {
 // module needs something else.
 const frameListeners = []
 const context = {
-  features, scene, camera, renderer, clock, remotePlayers,
+  features, scene, camera, renderer, clock, remotePlayers, cameraBoom,
   onFrame: (listener) => { frameListeners.push(listener) },
 }
 
@@ -147,6 +149,7 @@ const context = {
 registerResolution(context)
 registerWireframe(context)
 registerFakePlayers(context)
+registerCameraCollision(context)
 
 // Every feature is registered above this line, so that the check for misspelt
 // names in `?set=` sees all of them.
@@ -170,7 +173,7 @@ const profiler = createProfiler({
 
 const loop = startClientLoop({
   playerBody, playerMesh: player, camera, renderer, scene,
-  input, network, predictor, remotePlayers,
+  input, network, predictor, remotePlayers, cameraBoom,
   isReady: () => localPlayerId !== null,
   fixedCamera: debug?.camera,
   gpuTimer,

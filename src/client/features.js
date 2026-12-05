@@ -67,6 +67,7 @@
 //   scene, camera, renderer   the Three.js objects (client/renderer.js)
 //   clock           the server-time estimate (client/clock.js)
 //   remotePlayers   the other players (client/remote-players.js)
+//   cameraBoom      the camera's collision with the level (client/camera.js)
 //   onFrame(fn)     have fn({ frameMs, simMs, sceneMs, renderMs }) called at
 //                   the start of every frame, before anything is drawn, with
 //                   the timings of the frame that just ended. For work that
