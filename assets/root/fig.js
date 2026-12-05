@@ -20,8 +20,8 @@
 //     leave the wall as LIMBS that end inside the canopy's pads; the other
 //     two climb on over the warning bands and the broken rim into the
 //     stack's mouth;
-//   - the TRUNK rises out of the mouth and forks under the top pad, which
-//     floats 3 m above the rim.
+//   - the TRUNK rises out of the mouth, leans north and forks under the top
+//     pad, which stands off the mouth so the rim still shows.
 // Every part is a capsule; a smooth union melts them into one woody mass and
 // a little noise roughens the bark. It is `soft` (rounded, every facet kept)
 // on half-metre cells: on a 0.25 m grid it cost 32 000 triangles, so every

@@ -54,8 +54,11 @@ export const CRACKS = [80 * DEG, -118 * DEG]
 // The canopy: flat, layered pads of leaves, each fed by the column of the
 // same index (a limb from the column's top to the pad's centre). x, z are
 // the pad's centre, y its underside (local), r its spread, h its thickness.
-// The south face of the stack is left clear for the spawn view, and the top
-// pad floats 3 m above the stack's broken rim so the rim still shows.
+// The south face of the stack is left clear for the spawn view. The top
+// crown leans north of the stack's mouth on the trunk, 3 m above the rim:
+// centred over the mouth it capped the stack like a hat and hid the broken
+// rim from every low view; off-axis, the rim and the black mouth show from
+// the court and the south half of the plaza.
 export const PADS = [
   { x: 7.5, y: 14, z: 6.5, r: 5.5, h: 2.25, column: 0 },
   { x: 8.5, y: 18.5, z: -1, r: 4.5, h: 2, column: 1 },
@@ -64,7 +67,7 @@ export const PADS = [
   { x: -8.5, y: 15, z: -1.5, r: 5, h: 2.25, column: 5 },
   { x: -7, y: 18, z: 7, r: 5, h: 2.25, column: 6 },
   { x: -1.5, y: 23, z: 9, r: 4.5, h: 2, column: 7 },
-  { x: 0.5, y: 28, z: 1, r: 7, h: 3, column: -1 }, // the top crown, on the trunk out of the stack's mouth
+  { x: 0, y: 28, z: 4.5, r: 7.5, h: 3.5, column: -1 }, // the top crown, on the trunk leaning out of the stack's mouth
 ]
 
 // Ground height (local) at distance d from the court's axis: the floor, the
