@@ -63,6 +63,9 @@ export default {
     // prop area; on the terrace side they stop at 4.5 m, over the lane.
     { asset: 'alley/vine-curtain', at: [-18.5, 1, 29.3], yaw: FACING.north, params: { width: 3.5, height: 7.25 }, seed: 5 },
     { asset: 'alley/vine-curtain', at: [-22, 4.5, 27.7], yaw: FACING.south, params: { width: 4, height: 3.75 }, seed: 6 },
+    // Green spilling over the podium's edge from the roof garden above and
+    // crowning the shrine, stopping just over its canopy (3 m).
+    { asset: 'alley/vine-curtain', at: [-24, 3.25, 34.2], yaw: FACING.west, params: { width: 4.5, height: 5.75 }, seed: 33 },
     // Pipes along the podium above the shrine, to the stairs.
     { asset: 'kit/pipe-run', at: [-24, 3.75, 38.75], yaw: FACING.west, params: { length: 7.25, pipes: 2, radius: 0.08 }, seed: 7 },
     // One cable over the yard from the top of the wall to the rear block.
