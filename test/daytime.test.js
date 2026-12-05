@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DAY_LENGTH_SECONDS } from '../src/shared/constants.js'
-import { KEYFRAME_NAMES, dayFraction, sunDirection, sunIntensity, colormapKeyframes } from '../src/shared/daytime.js'
+import { KEYFRAME_NAMES, dayFraction, sunDirection, sunIntensity, directionalLight, colormapKeyframes } from '../src/shared/daytime.js'
 
 const DAY = DAY_LENGTH_SECONDS
 
@@ -95,6 +95,52 @@ test('the sun intensity is 0 all night, 1 around noon, and changes smoothly in b
   assert.equal(sunIntensity(0), 0)
   assert.ok(sunIntensity(0.5) < 1e-12)
   assert.equal(sunIntensity(0.25), 1)
+})
+
+test('the one light is the sun by day and a moon opposite it at night, always a unit vector above the horizon', () => {
+  for (const f of fractions) {
+    const light = directionalLight(f)
+    const sun = sunDirection(f)
+    assert.ok(Math.abs(Math.hypot(light.x, light.y, light.z) - 1) < 1e-12, `fraction ${f}`)
+    assert.ok(light.y >= 0, `fraction ${f}: the light is under the ground (y = ${light.y})`)
+    assert.ok(light.intensity >= 0 && light.intensity <= 1, `fraction ${f}: intensity ${light.intensity}`)
+    const side = f > 0.001 && f < 0.499 ? 1 : f > 0.501 && f < 0.999 ? -1 : 0
+    if (side === 0) continue // within a moment of the hand-over either one is right
+    const dot = light.x * sun.x + light.y * sun.y + light.z * sun.z
+    assert.ok(Math.abs(dot - side) < 1e-12, `fraction ${f}: ${side === 1 ? 'not the sun' : 'not opposite the sun'}`)
+    if (side === 1) assert.equal(light.intensity, sunIntensity(f), `fraction ${f}`)
+  }
+})
+
+test('the moon lights the night: full at midnight, and gaining strength more slowly than the sun does', () => {
+  assert.equal(directionalLight(0.75).intensity, 1)
+  assert.equal(directionalLight(0.25).intensity, 1)
+  for (const f of fractions) {
+    if (f > 0.55 && f < 0.95) assert.ok(directionalLight(f).intensity > 0.2, `the night is unlit at ${f}`)
+  }
+  // The same time after sunset as after sunrise: the moon is still weak
+  // where the sun is already at full strength (see MOON_FULL_HEIGHT).
+  assert.equal(directionalLight(0.05).intensity, 1)
+  assert.ok(directionalLight(0.55).intensity < 0.3)
+  assert.ok(Math.abs(directionalLight(0.55).intensity - directionalLight(0.95).intensity) < 1e-12, 'dusk and dawn mirror each other')
+})
+
+test('the hand-over between sun and moon passes through darkness: no face changes its light in one step', () => {
+  assert.ok(directionalLight(0).intensity < 1e-12)
+  assert.ok(directionalLight(0.5).intensity < 1e-12)
+  // What the shader computes for a face, for normals all round the compass
+  // and up; a step here is 1/2000 of a day, 0.6 s.
+  const normals = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0.6, 0.8, 0], [-0.6, 0.8, 0], [0, 0.8, -0.6]]
+  const amount = (f, [nx, ny, nz]) => {
+    const light = directionalLight(f)
+    return light.intensity * Math.max(0, nx * light.x + ny * light.y + nz * light.z)
+  }
+  let previous = normals.map((n) => amount(fractions.at(-1), n))
+  for (const f of fractions) {
+    const now = normals.map((n) => amount(f, n))
+    now.forEach((a, i) => assert.ok(Math.abs(a - previous[i]) < 0.03, `normal ${normals[i]} pops at ${f}: ${previous[i]} -> ${a}`))
+    previous = now
+  }
 })
 
 test('each colormap keyframe is exact at its quarter of the day', () => {

@@ -1,5 +1,5 @@
-// Time of day: from the server's clock to where the sun is and which
-// lighting colours apply (design.md D1, D14).
+// Time of day: from the server's clock to where the light comes from and
+// which lighting colours apply (design.md D1, D14, D22).
 //
 // Why this is shared and pure
 // ---------------------------
@@ -33,6 +33,16 @@
 // with north at the top of the page, east is then on the right, which in this
 // right-handed frame is -X (the same reason "right" is -X at yaw 0 in
 // shared/orientation.js).
+//
+// One light at all times
+// ----------------------
+// The world shader lights every face with exactly one directional light
+// (D1). By day that is the sun. With the sun alone, every face would sit on
+// the same light level all night and shapes would go flat, so at night the
+// one light is a moon on the opposite side of the sky (D22). The renderer
+// asks directionalLight() and never needs to know which of the two it got:
+// how dim and how blue moonlight is, is the colormap's night keyframe
+// (bake/colormap.js).
 
 import { DAY_LENGTH_SECONDS } from './constants.js'
 
@@ -55,6 +65,22 @@ const SUN_TILT = 35 * Math.PI / 180
 // in over a range, instead of switching on at the horizon, avoids a visible
 // pop on every face at sunrise and sunset.
 const SUN_FULL_HEIGHT = 0.2
+
+// The moon reaches full strength only at its highest point, at midnight: it
+// fades in over its whole climb, not over the first few degrees as the sun
+// does. The reason is the colormap. Its colours for "lit" belong to the sun
+// at dusk and to the moon at night, and they blend from one to the other
+// over the quarter of a day after sunset. A moon at full strength a minute
+// after sunset would light the east faces in the colours of the sunset that
+// just ended on the west faces, as if the sun had jumped across the sky.
+// Rising slowly, the moon gains strength at the pace the colours turn cool.
+const MOON_FULL_HEIGHT = Math.cos(SUN_TILT)
+
+/** 0 at or below 0, 1 at or above 1, and no kink at either end. */
+function smoothstep(t) {
+  const c = Math.min(1, Math.max(0, t))
+  return c * c * (3 - 2 * c)
+}
 
 /**
  * How far through the current day the server is.
@@ -104,17 +130,40 @@ export function sunDirection(fraction) {
  * the lit and shaded sides are at each time of day is the colormap's job
  * (bake/colormap.js), so there is deliberately no colour or "ambient" here.
  *
- * Note for the world shader: all night this is 0, so with the sun as the only
- * light every face reads the colormap's darkest level and shapes go flat. If
- * the night needs form, give it a weak second light there (a moon opposite
- * the sun is the direction negated); nothing in this module has to change.
+ * The renderer does not call this: it wants the one light of the moment,
+ * sun or moon, from directionalLight().
  *
  * @param {number} fraction  day fraction, see dayFraction()
  * @returns {number} in [0, 1]
  */
 export function sunIntensity(fraction) {
-  const t = Math.min(1, Math.max(0, sunDirection(fraction).y / SUN_FULL_HEIGHT))
-  return t * t * (3 - 2 * t) // smoothstep: no kink at either end
+  return smoothstep(sunDirection(fraction).y / SUN_FULL_HEIGHT)
+}
+
+/**
+ * The one directional light of this moment (design.md D22): the sun while it
+ * is above the horizon, otherwise a moon at the opposite point of the sky.
+ *
+ * `x, y, z` is the unit vector from the ground toward the light; its y is
+ * never negative. `intensity` is how strongly the light reaches a face
+ * turned toward it, 0 to 1, so the shader's light amount for a face is
+ *
+ *   intensity * max(0, dot(faceNormal, direction))
+ *
+ * The direction jumps to the other side of the sky at sunset and at
+ * sunrise. Nothing on screen jumps with it, because the intensity is exactly
+ * 0 at that moment: the sun fades out as it reaches the horizon, and the
+ * moon fades in from nothing afterwards. So the hand-over passes through a
+ * moment without directional light, in which the lit side of a building
+ * fades out before the opposite side fades in.
+ *
+ * @param {number} fraction  day fraction, see dayFraction()
+ * @returns {{x:number, y:number, z:number, intensity:number}}
+ */
+export function directionalLight(fraction) {
+  const sun = sunDirection(fraction)
+  if (sun.y >= 0) return { ...sun, intensity: sunIntensity(fraction) }
+  return { x: -sun.x, y: -sun.y, z: -sun.z, intensity: smoothstep(-sun.y / MOON_FULL_HEIGHT) }
 }
 
 /**
