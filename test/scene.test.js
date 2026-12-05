@@ -148,6 +148,37 @@ test('a placement is moved by `at` and turned by `yaw` the way the game turns a 
   assert.ok(slope.max[0] > 3.9 && slope.min[0] > -1, `the high end is at +X: x spans ${slope.min[0]} .. ${slope.max[0]}`)
 })
 
+test('the collision mesh is moved and turned with the visual one', () => {
+  // The slope is lopsided, so a copy that was moved but not turned has another box around it.
+  const { mesh, collision } = bake({ placements: [{ asset: 'slope', at: [3, 1, -2], yaw: 2 }] })
+  assert.deepEqual(meshBounds(collision), meshBounds(mesh))
+  const straight = bake({ placements: [{ asset: 'slope', at: [3, 1, -2] }] })
+  assert.notDeepEqual(meshBounds(collision), meshBounds(straight.collision), 'the test would prove nothing otherwise')
+})
+
+test('each placement gets the variant its own params and seed ask for, in both meshes', () => {
+  // Three crates in a row, the middle one 3 m tall.
+  const { mesh, collision } = bake({
+    placements: [
+      { asset: 'floor', at: [0, 0, 0] },
+      { asset: 'crate', at: [-4, 0, 0] },
+      { asset: 'crate', at: [0, 0, 0], params: { height: 3 } },
+      { asset: 'crate', at: [4, 0, 0] },
+    ],
+  })
+  const onTop = [{ x: -4, y: 1, z: 0 }, { x: 0, y: 3, z: 0 }, { x: 4, y: 1, z: 0 }]
+  assert.deepEqual(checkSpawns({ spawns: onTop }, collision), [], 'the lids are at 1 m, 3 m and 1 m')
+  close(meshBounds(mesh).max[1], 3, 'the tall crate is drawn')
+
+  // Two pebbles: the one placed second must be the one its seed gives.
+  const pebble = (seed) => ({ asset: 'pebble', at: [10, 0, 0], seed })
+  const alone = (seed) => meshBounds(bake({ placements: [pebble(seed)] }).mesh).max[0]
+  assert.notEqual(alone(1), alone(2))
+  const both = bake({ placements: [{ asset: 'pebble', at: [0, 0, 0] }, pebble(2)] })
+  assert.equal(meshBounds(both.mesh).max[0], alone(2))
+  assert.equal(meshBounds(both.collision).max[0], alone(2))
+})
+
 test('info is the JSON the game loads: name, bounds, spawns with a yaw, points and camera views', () => {
   const { info } = bake(yard)
   assert.deepEqual(Object.keys(info), ['name', 'bounds', 'spawns', 'points', 'cameraViews', 'triangles', 'collisionTriangles', 'chunks'])
@@ -404,3 +435,62 @@ test('the test yard passes its checks and has every feature where the scene says
   // The cable is drawn and not collided with: standing under its middle is fine.
   assert.ok(!blocked(0, 0, -15), 'under the cable')
 })
+
+test('the test yard has what the level contract lists, at the sizes it lists', async () => {
+  const placed = testyard.placements.map((placement) => placement.asset)
+  for (const asset of ['ground', 'ramp', 'kerb', 'wall', 'kiosk', 'boulder', 'lamp-post', 'railing', 'cable']) {
+    assert.ok(placed.includes(asset), `the yard has a ${asset}`)
+  }
+  assert.equal(placed.filter((asset) => asset === 'block').length, 2, 'two blocks make the alley')
+  assert.ok(placed.filter((asset) => asset === 'lamp-post').length >= 2 && placed.filter((asset) => asset === 'boulder').length >= 2)
+
+  const { mesh, collision } = meshScene(buildScene(testyard, await loadAssets()))
+  const stands = (x, y, z) => checkSpawns({ spawns: [{ x, y, z }] }, collision).length === 0
+
+  // The ramp climbs at 30 degrees from its foot: a ramp one degree
+  // off would be 9 cm out at the last of these, and the check allows 5.
+  const [x, , foot] = testyard.placements.find((placement) => placement.asset === 'ramp').at
+  for (const along of [1, 2.5, 4]) {
+    assert.ok(stands(x, along * Math.tan(Math.PI / 6), foot + along), `${along} m up the ramp the surface is where 30 degrees puts it`)
+  }
+
+  // The alley is 3.5 m wide: a player (0.5 m radius) has room 0.6 m from
+  // where each face should be and not 0.4 m from it.
+  const { alley } = testyard.points
+  for (const side of [-1, 1]) {
+    assert.ok(stands(alley.x, 0, alley.z + side * (1.75 - 0.6)), 'room beside the alley wall')
+    assert.ok(!stands(alley.x, 0, alley.z + side * (1.75 - 0.4)), 'a shoulder in the alley wall')
+  }
+
+  // Every camera view sees what it looks at: nothing stands in the way
+  // nearer than 3 m in front of the target (a target may be the middle of a
+  // solid thing, whose own surface is then hit first).
+  for (const { name, position, target } of testyard.cameraViews) {
+    const toTarget = target.map((value, axis) => value - position[axis])
+    const distance = Math.hypot(...toTarget)
+    const hit = firstHit(mesh, position, toTarget.map((value) => value / distance))
+    assert.ok(hit > distance - 3, `camera view '${name}': something ${hit.toFixed(1)} m away hides the target ${distance.toFixed(1)} m away`)
+  }
+})
+
+// How far along a ray (from `origin` in the unit `direction`) a mesh is first
+// hit, from either side; Infinity if never. Moller and Trumbore's method.
+function firstHit({ positions: p }, origin, direction) {
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+  let nearest = Infinity
+  for (let i = 0; i < p.length; i += 9) {
+    const edge1 = [p[i + 3] - p[i], p[i + 4] - p[i + 1], p[i + 5] - p[i + 2]]
+    const edge2 = [p[i + 6] - p[i], p[i + 7] - p[i + 1], p[i + 8] - p[i + 2]]
+    const h = cross(direction, edge2)
+    const det = dot(edge1, h)
+    if (Math.abs(det) < 1e-12) continue // the ray runs along the triangle
+    const s = [origin[0] - p[i], origin[1] - p[i + 1], origin[2] - p[i + 2]]
+    const u = dot(s, h) / det
+    const q = cross(s, edge1)
+    const v = dot(direction, q) / det
+    const t = dot(edge2, q) / det
+    if (u >= 0 && v >= 0 && u + v <= 1 && t > 1e-6 && t < nearest) nearest = t
+  }
+  return nearest
+}
