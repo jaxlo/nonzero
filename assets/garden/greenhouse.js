@@ -10,8 +10,8 @@
 // The glass is opaque (the renderer has no transparency), so what makes it
 // read as a greenhouse is the white frame drawn over it: thin square bars on
 // a 0.75 m grid over the walls and the roof, a ridge running front to back
-// (so the front is a glass gable), an open roof vent, and a door with a
-// frosted pane. The walls stand on a pale concrete plinth 0.5 m high,
+// (so the front is a glass gable), an open roof vent, a door with a pane lit
+// from inside, and a violet grow-light bar under each eave for the night. The walls stand on a pale concrete plinth 0.5 m high,
 // notched where the door is. On the gable, above the door, a small lime
 // neon sign (the kit's) says this is a place that grows things, at night
 // too. Soil sacks and potted plants by the door give the small scale.
@@ -32,7 +32,7 @@ export default {
   cellSize: 0.125,
   collisionCellSize: 0.25,
 
-  build({ width = 5, depth = 4, height = 3.5, frame = 'paint.white', glass = 'glass.green', roofGlass = 'glass', glow = 'neon.lime' } = {}, rng) {
+  build({ width = 5, depth = 4, height = 3.5, frame = 'paint.white', glass = 'glass.green', roofGlass = 'glass', glow = 'neon.lime', growLight = 'neon.violet', doorPane = 'window.lit' } = {}, rng) {
     if (!(width >= 3 && depth >= 3 && Number.isInteger(width * 4) && Number.isInteger(depth * 4))) throw new Error(`garden/greenhouse: width and depth are multiples of 0.25 m, at least 3, got ${width} by ${depth}`)
     if (!(height >= EAVE + 0.5)) throw new Error(`garden/greenhouse: height must be at least ${EAVE + 0.5} m (the eaves are at ${EAVE}), got ${height}`)
     const hw = width / 2
@@ -112,13 +112,21 @@ export default {
     const vx1 = -hw * 0.25
     thin.push(panel([[vx1, roofAt(vx1) + lift, 0.25], [vx1, roofAt(vx1) + lift, -1], [vx0, roofAt(vx0) + 0.4, -1], [vx0, roofAt(vx0) + 0.4, 0.25]], { material: 'glass.frosted', thickness: 0.03 }))
 
-    // The door: a white frame, a frosted pane and a brass handle, in the
-    // notch at the front; a warm lamp over it for the night.
+    // The door: a white frame, a pane lit from inside and a brass handle,
+    // in the notch at the front; a warm lamp over it for the night.
     const dz = gd + 0.05
     thin.push(panel([[-door.w / 2, 0, dz], [door.w / 2, 0, dz], [door.w / 2, door.h, dz], [-door.w / 2, door.h, dz]], { material: frame, thickness: 0.05 }))
-    thin.push(panel([[-door.w / 2 + 0.15, 0.9, dz + 0.03], [door.w / 2 - 0.15, 0.9, dz + 0.03], [door.w / 2 - 0.15, door.h - 0.15, dz + 0.03], [-door.w / 2 + 0.15, door.h - 0.15, dz + 0.03]], { material: 'glass.frosted', thickness: 0.01 }))
+    thin.push(panel([[-door.w / 2 + 0.15, 0.9, dz + 0.03], [door.w / 2 - 0.15, 0.9, dz + 0.03], [door.w / 2 - 0.15, door.h - 0.15, dz + 0.03], [-door.w / 2 + 0.15, door.h - 0.15, dz + 0.03]], { material: doorPane, thickness: 0.01 }))
     thin.push(tube([[door.w / 2 - 0.15, 1.0, dz + 0.04], [door.w / 2 - 0.15, 1.0, dz + 0.12]], 0.03, { material: 'brass', sides: 4 }))
     thin.push(tube([[0, door.h + 0.12, gd + 0.02], [0, door.h + 0.12, gd + 0.25]], 0.05, { material: 'lamp.warm', sides: 4 }))
+
+    // Grow lights: a violet bar under each eave, outside the glass (which is
+    // opaque, so a light inside would never be seen). By day a thin purple
+    // line; at night the brightest thing in the garden's far corner.
+    for (const side of [-1, 1]) {
+      const x = side * (gw + 0.1)
+      thin.push(tube([[x, EAVE - 0.2, -gd + 0.25], [x, EAVE - 0.2, gd - 0.25]], 0.05, { material: growLight, sides: 4 }))
+    }
 
     // The sign on the gable, above the door.
     const { thin: neon } = sign.build({ width: 1.25, height: 0.375, glow, accent: 'neon.white', lines: 1 }, rng)
