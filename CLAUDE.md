@@ -298,7 +298,7 @@ The player figure (design.md D12, A4) is built from code like the assets, but in
 
 After changing a part or a clip: `npm run bake`, open the four pictures, and check that limbs stay attached, the visor faces +Z and the feet reach the ground line in `idle` and `run`. Then look at it in the game (`set=fakePlayers:200` with a close `cam` shows the run from every side).
 
-Tests: `avatar` (the figure and the bake module), `bake-avatar` (the files), `avatars` (the client module against the real baked files, without a GPU), `remote-players`, and `rig`.
+Tests: `avatar` (the figure and the bake module), `bake-avatar` (the files), `avatars` (the client module against the real baked files, without a GPU; one test walks a real character over the kerb, the ramp and the ledge of `test/helpers/level.js` and checks the clips), `remote-players`, and `rig`.
 
 ### Bake modules that nothing calls yet
 

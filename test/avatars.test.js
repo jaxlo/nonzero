@@ -15,7 +15,12 @@ import * as THREE from 'three'
 import { bakeAvatarFiles } from '../scripts/bake-avatar.mjs'
 import { AVATAR_CAPACITY, createAvatars, loadAvatar, registerAvatars } from '../src/client/avatars.js'
 import { createFeatures } from '../src/client/features.js'
-import { CHARACTER_SKIN, MOVEMENT_SPEED } from '../src/shared/constants.js'
+import { CHARACTER_SKIN, FIXED_DT, MOVEMENT_SPEED } from '../src/shared/constants.js'
+import { createEmptyInput } from '../src/shared/input.js'
+import { isGrounded } from '../src/shared/movement.js'
+import { initRapier, createPhysicsWorld, createCharacter, getCharacterState } from '../src/shared/physics.js'
+import { applyPlayerInput, settleAfterStep } from '../src/shared/rules.js'
+import { KERB_X, PLATFORM_DEPTH, PLATFORM_HEIGHT, PLATFORM_Z, RAMP_X, STANDING, TEST_LEVEL } from './helpers/level.js'
 
 // The avatar exactly as the browser gets it: baked into a directory and read
 // back through loadAvatar(), with fetch() answering from that directory.
@@ -185,6 +190,59 @@ test('a player in the air falls only after a quarter of a second, and lands at o
   assert.equal(figure.clip, 'fall')
   walk(avatars, figure, { frames: 1 })
   assert.equal(figure.clip, 'idle')
+})
+
+test('on a kerb and on a ramp the figure keeps running; it falls only off a real ledge', async () => {
+  // The real character controller on the synthetic level (test/helpers/
+  // level.js), drawn the way client/loop.js draws the local player: two
+  // frames per 30 Hz tick, between the previous and the current position,
+  // in the air while the vertical velocity is not 0. A player walking off a
+  // 0.3 m kerb or down a 30 degree ramp is kept on the ground by the
+  // controller (CHARACTER_SNAP_DISTANCE), so the fall clip must not show.
+  await initRapier()
+  const { avatars } = setup()
+  /** The clip of every frame, with the z the figure was drawn at, while `keys` are held for `seconds` from (x, y, z). */
+  const drive = (x, y, z, keys, seconds) => {
+    const character = createCharacter(createPhysicsWorld(TEST_LEVEL), x, y, z)
+    const figure = avatars.createFigure('#ffffff')
+    const frames = []
+    let previous = getCharacterState(character)
+    for (let tick = 0; tick < Math.round(seconds / FIXED_DT); tick++) {
+      applyPlayerInput(character, { ...createEmptyInput(tick), ...keys }, { x, y, z })
+      character.world.step()
+      settleAfterStep(character, { x, y, z })
+      const current = getCharacterState(character)
+      for (const alpha of [0.5, 1]) {
+        const at = (axis) => previous[axis] + (current[axis] - previous[axis]) * alpha
+        avatars.beginFrame(FIXED_DT / 2)
+        avatars.draw(figure, at('x'), at('y'), at('z'), 0, !isGrounded(character))
+        frames.push({ clip: figure.clip, z: at('z') })
+      }
+      previous = current
+    }
+    return frames
+  }
+  const UP_TO_SPEED = 1 // frames: the very first has no earlier position to measure a speed from
+
+  // Onto the kerb at z = 4 and off its far end at z = 12.
+  const kerb = drive(KERB_X, STANDING, 0, { forward: true }, 1.5)
+  assert.ok(kerb.at(-1).z > 13, 'it crossed the kerb')
+  assert.deepEqual([...new Set(kerb.slice(UP_TO_SPEED).map((frame) => frame.clip))], ['run'])
+
+  // Up the ramp, across the platform and off its end, 4 m above the floor.
+  const ledge = PLATFORM_Z + PLATFORM_DEPTH
+  const ramp = drive(RAMP_X, STANDING, 0, { forward: true }, 2.6)
+  for (const frame of ramp.slice(UP_TO_SPEED)) {
+    if (frame.z < ledge) assert.equal(frame.clip, 'run', `at z = ${frame.z.toFixed(2)}`)
+  }
+  assert.equal(ramp.at(-1).clip, 'fall')
+  const firstFall = ramp.find((frame) => frame.clip === 'fall')
+  assert.ok(firstFall.z > ledge + 2 && firstFall.z < ledge + 4, `the fall started ${(firstFall.z - ledge).toFixed(2)} m past the ledge`)
+
+  // Backwards down the ramp from the platform, and on across the floor.
+  const down = drive(RAMP_X, PLATFORM_HEIGHT + STANDING, PLATFORM_Z + 2, { backward: true }, 2)
+  assert.ok(down.at(-1).z < 0, 'it came down')
+  assert.deepEqual([...new Set(down.slice(UP_TO_SPEED).map((frame) => frame.clip))], ['run'])
 })
 
 test('a jump across the map (a respawn) is not a run, and a frame of no time changes nothing', () => {
