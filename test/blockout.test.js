@@ -118,6 +118,14 @@ test('no overlap: props count, and a hole is what lets the court sit in the plaz
   assert.match(checkNoOverlap(broken((s) => { delete volume(s, 'plaza-floor').holes })).join('\n'), /plaza-floor overlaps court-floor/)
 })
 
+test('no overlap: a thing thinner than a walking cell is still seen', () => {
+  // A 0.3 m lamp post standing 0.15 m deep in the flank of ramp R1. It covers
+  // no cell centre of the 0.5 m walking grid, which is how one sat in R1
+  // unnoticed in the first version of the scene.
+  const problems = checkNoOverlap(broken((s) => { s.props.push({ kind: 'lamp-post', position: [19, 0, -19], yaw: 0 }) }))
+  assert.deepEqual(problems.map((p) => p.split(' (')[0]), [`r1 overlaps lamp-post #${sump.props.length}`])
+})
+
 test('ramp slopes: a ramp shortened past 30 degrees is reported', () => {
   const problems = checkRampSlopes(broken((s) => { s.ramps.find((r) => r.name === 'r1').start[0] = 20 }))
   assert.deepEqual(problems, ['ramp r1 is 36.87 degrees; the limit is 30'])
@@ -127,6 +135,8 @@ test('lane widths: a lane narrower than 3.5 m, or with something in it, is repor
   assert.match(checkLaneWidths(broken((s) => { volume(s, 'a1-leg-north').size[0] = 3 })).join('\n'), /a1-leg-north is 3 m wide/)
   // A crate dropped in the market lane.
   assert.match(checkLaneWidths(broken((s) => { s.props.push({ kind: 'crate', position: [34, 0, 0], yaw: 0 }) })).join('\n'), /market-lane is not clear: crate/)
+  // A lamp post is thinner than a walking cell; in the middle of a lane it is still in the way.
+  assert.match(checkLaneWidths(broken((s) => { s.props.push({ kind: 'lamp-post', position: [34, 0, 0], yaw: 0 }) })).join('\n'), /market-lane is not clear: lamp-post/)
   // B1's wall moved 1 m east: through the 0.5 m clutter strip and 0.5 m into the lane.
   assert.match(checkLaneWidths(broken((s) => { volume(s, 'b1').centre[0] -= 1 })).join('\n'), /a1-leg-north is not clear: b1/)
   // A lane hanging over the trench has no floor.

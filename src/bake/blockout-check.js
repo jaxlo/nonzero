@@ -37,11 +37,14 @@
 //   - whatever is in the column above the player's head is a roof, and its
 //     height above the feet is the camera clearance.
 //
-// What a grid costs: anything narrower than a cell can be missed, and round
-// outlines are judged by cell centres. The scene keeps its measurements on
-// the half-metre for that reason. This is a check of a layout, not of the
-// final collision mesh; design.md A5 asks for the same flood fill over the
-// baked mesh later.
+// What a grid costs: anything narrower than a cell can slip between two cell
+// centres, and round outlines are judged by cell centres. For walking that is
+// harmless, and the scene keeps its walls and floors on the half-metre. For
+// the two rules about things being in each other's way (overlaps, clear
+// lanes) it is not: a lamp post is 0.3 m across and stands wherever it
+// likes. Those two rules use the same columns on a grid four times finer.
+// This is a check of a layout, not of the final collision mesh; design.md A5
+// asks for the same flood fill over the baked mesh later.
 //
 // The coordinate convention is the game's (src/shared/orientation.js):
 // right-handed, +Y up, yaw 0 faces +Z, forward = (sin yaw, 0, cos yaw).
@@ -49,6 +52,7 @@
 /** The numbers the rules use, each from design.md. */
 export const RULES = Object.freeze({
   cell: 0.5, // grid resolution in metres; also the capsule's radius
+  fineCell: 0.125, // grid for overlaps and lanes: under half the thinnest prop (a 0.3 m lamp post)
   playerHeight: 2, // the capsule is 2 m tall
   stepHeight: 0.35, // auto-step of the character controller (D19)
   maxRampDegrees: 30, // section 6: ramps stay at or below about 30 degrees
@@ -167,12 +171,12 @@ function solids(scene) {
  * are empty unless something sticks out, and stepping into them is how the
  * fall rule notices an open edge.
  *
- * Every rule that needs the grid builds its own (about 20 ms for the Sump).
- * Caching it per scene would be faster and would also hand a stale grid to
- * anyone who edits a scene object and checks it again.
+ * Every rule that needs the grid builds its own (about 20 ms for the Sump,
+ * 200 ms at the fine resolution). Caching it per scene would be faster and
+ * would also hand a stale grid to anyone who edits a scene object and checks
+ * it again.
  */
-function gridOf(scene) {
-  const cell = RULES.cell
+function gridOf(scene, cell = RULES.cell) {
   const [minX, , minZ] = scene.site.min
   const [maxX, , maxZ] = scene.site.max
   const nx = Math.round((maxX - minX) / cell) + 2
@@ -300,9 +304,13 @@ export function checkInsideSite(scene) {
   return problems
 }
 
-/** No two solids (volumes, ramps, props) occupy the same space. Touching is fine. */
+/**
+ * No two solids (volumes, ramps, props) occupy the same space. Touching is
+ * fine. On the fine grid, so that an overlap is found once it is deeper than
+ * 0.125 m, whatever the size of the things.
+ */
 export function checkNoOverlap(scene) {
-  const grid = gridOf(scene)
+  const grid = gridOf(scene, RULES.fineCell)
   const pairs = new Map()
   for (let j = 0; j < grid.nz; j++) {
     for (let i = 0; i < grid.nx; i++) {
@@ -334,10 +342,11 @@ export function checkRampSlopes(scene) {
 /**
  * Every `lane` volume is at least 3.5 m across and really is empty: the
  * ground under all of it is walkable at the lane's own floor height and no
- * solid reaches into it.
+ * solid reaches into it. On the fine grid, because the thing most likely to
+ * be left standing in a lane is a thin one.
  */
 export function checkLaneWidths(scene) {
-  const grid = gridOf(scene)
+  const grid = gridOf(scene, RULES.fineCell)
   const problems = []
   for (const lane of scene.volumes.filter((v) => v.kind === 'lane')) {
     const width = Math.min(lane.size[0], lane.size[2])
@@ -362,7 +371,7 @@ export function checkLaneWidths(scene) {
         }
       }
     }
-    if (unfloored > 0) problems.push(`lane ${lane.name} has no walkable floor at its own level under ${unfloored} cells`)
+    if (unfloored > 0) problems.push(`lane ${lane.name} has no walkable floor at its own level under ${round2(unfloored * RULES.fineCell ** 2)} m2 of it`)
     if (intruders.size > 0) problems.push(`lane ${lane.name} is not clear: ${[...intruders].join(', ')}`)
   }
   return problems

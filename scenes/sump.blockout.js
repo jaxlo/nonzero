@@ -353,12 +353,13 @@ export const sump = {
     { kind: 'lamp-post', position: [36.5, 0, 17], yaw: 0 },
 
     // Court: a planter in each corner between the round court and the
-    // square lane, lamp posts outside the lane.
+    // square lane, lamp posts outside the lane. The south-west post stands
+    // half a metre north of the others' line, clear of the flank of R1.
     { kind: 'planter', position: [11.5, 0, 11.5], yaw: 0 },
     { kind: 'planter', position: [-11.5, 0, 11.5], yaw: 0 },
     { kind: 'planter', position: [11.5, 0, -11.5], yaw: 0 },
     { kind: 'planter', position: [-11.5, 0, -11.5], yaw: 0 },
-    { kind: 'lamp-post', position: [19, 0, -19], yaw: 0 },
+    { kind: 'lamp-post', position: [19, 0, -18.5], yaw: 0 },
     { kind: 'lamp-post', position: [-19, 0, -19], yaw: 0 },
     { kind: 'lamp-post', position: [19, 0, 13.5], yaw: 0 },
     { kind: 'lamp-post', position: [-19.5, 0, 13.5], yaw: 0 },
