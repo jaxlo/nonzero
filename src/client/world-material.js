@@ -75,6 +75,9 @@
 // - The sky is one triangle that covers the screen, drawn at the far plane
 //   after everything else, so the depth test discards it wherever something
 //   was drawn and it costs only the pixels of sky that are really visible.
+//   Above the horizon it runs from the fog colour through the horizon colour
+//   to the zenith, below it from the fog colour into a darker depth (HAZE,
+//   DEPTH_AT, GROUND_DEPTH).
 
 import * as THREE from 'three'
 
@@ -149,6 +152,23 @@ export const FOG_DENSITY = 0.012
 // The sky's gradient is drawn in this many steps from horizon to zenith,
 // dithered into each other like the light bands of the world.
 const SKY_BANDS = 8
+
+// The sky below the horizon and the band just above it. The plaza is a
+// district standing in haze (design.md section 6: "south: void, fog"), and
+// without these the view past an edge showed the horizon colour all the way
+// down, so the level floated in a flat sky.
+//
+// - HAZE: from the horizon up to this height (the y of the unit view ray;
+//   0.08 is about 5 degrees) the sky turns from the fog colour into the
+//   horizon colour. At the horizon it IS the fog colour, the colour distant
+//   geometry fades into, so the far edge of the world meets the sky without
+//   a seam whatever the keyframe's horizon colour is.
+// - Below the horizon the fog colour darkens toward GROUND_DEPTH of itself
+//   (a factor, so it keeps the hour's tone) by DEPTH_AT (0.5 is 30 degrees
+//   down): a ground fog over a dark depth, not a mirrored sky.
+const HAZE = 0.08
+const DEPTH_AT = 0.5
+const GROUND_DEPTH = 0.4
 
 // A JavaScript number as a GLSL float literal. GLSL ES has no implicit
 // conversion from int, so a constant edited to "1" must still arrive as "1.0".
@@ -294,24 +314,37 @@ void main() {
 const SKY_FRAGMENT = /* glsl */ `
 uniform vec3 skyZenith;
 uniform vec3 skyHorizon;
+uniform vec3 fogColor;
 varying vec3 vRay;
-
-const float BANDS = ${glsl(SKY_BANDS)};
 ${GRAIN_GLSL}
-void main() {
-  // 0 at and below the horizon, 1 straight up; the curve puts most of the
-  // change low in the sky, where haze is.
-  float up = max(normalize(vRay).y, 0.0);
-  float band = (1.0 - (1.0 - up) * (1.0 - up)) * BANDS;
+// x in 0..1 in so many bands, each pixel taking the band above or below by
+// the dither, like the light bands of the world.
+float dithered(float x, float bands, float threshold) {
+  float band = x * bands;
   float low = floor(band);
-  float level = min(low + step(grainThreshold(), band - low), BANDS) / BANDS;
-  gl_FragColor = vec4(mix(skyHorizon, skyZenith, level), 1.0);
+  return min(low + step(threshold, band - low), bands) / bands;
+}
+
+void main() {
+  float y = normalize(vRay).y;
+  float threshold = grainThreshold();
+
+  // Above the haze: horizon to zenith; the curve puts most of the change
+  // low in the sky.
+  float up = clamp((y - ${glsl(HAZE)}) / ${glsl(1 - HAZE)}, 0.0, 1.0);
+  vec3 sky = mix(skyHorizon, skyZenith, dithered(1.0 - (1.0 - up) * (1.0 - up), ${glsl(SKY_BANDS)}, threshold));
+  // The haze band: the fog colour at the horizon into the sky above it.
+  vec3 above = mix(fogColor, sky, dithered(clamp(y * ${glsl(1 / HAZE)}, 0.0, 1.0), 3.0, threshold));
+  // Below the horizon: the fog over a darker depth.
+  vec3 below = fogColor * mix(1.0, ${glsl(GROUND_DEPTH)}, dithered(clamp(-y * ${glsl(1 / DEPTH_AT)}, 0.0, 1.0), 4.0, threshold));
+  gl_FragColor = vec4(mix(below, above, step(0.0, y)), 1.0);
 }
 `
 
 /**
- * The two materials. They share the `grainShift` uniform, so one assignment
- * moves the dither of both.
+ * The two materials. They share the `grainShift` and `fogColor` uniforms, so
+ * one assignment moves the dither of both, and the sky at the horizon is
+ * exactly the colour the world fades into.
  *
  * Uniforms a caller sets: on `world`, colormap (a Data3DTexture),
  * lightDirection, lightIntensity, keyframes, keyframeBlend, noiseStrength,
@@ -323,6 +356,7 @@ void main() {
  */
 export function createWorldMaterials(camera) {
   const grainShift = { value: new THREE.Vector2() }
+  const fogColor = { value: new THREE.Vector3() }
   const world = new THREE.ShaderMaterial({
     defines: { LIGHTING: 0, GRAIN: 1, NOISE: 1, FOG: 1 },
     uniforms: {
@@ -332,7 +366,7 @@ export function createWorldMaterials(camera) {
       keyframes: { value: new THREE.Vector2(1, 2) },
       keyframeBlend: { value: 0 },
       noiseStrength: { value: 0 },
-      fogColor: { value: new THREE.Vector3() },
+      fogColor,
       grainShift,
     },
     vertexShader: WORLD_VERTEX,
@@ -346,6 +380,7 @@ export function createWorldMaterials(camera) {
       cameraWorld: { value: camera.matrixWorld },
       skyZenith: { value: new THREE.Vector3() },
       skyHorizon: { value: new THREE.Vector3() },
+      fogColor,
       grainShift,
     },
     vertexShader: SKY_VERTEX,

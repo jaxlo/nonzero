@@ -152,6 +152,7 @@ test('each feature reaches the shader: defines for the modes, uniforms for the r
   }
   assert.ok(world.version > versionBefore, 'a changed define asks Three.js for another program')
   assert.equal(world.uniforms.grainShift, sky.material.uniforms.grainShift, 'world and sky share one dither')
+  assert.equal(world.uniforms.fogColor, sky.material.uniforms.fogColor, 'the horizon is the colour the world fades into')
 
   // Noise and fog are #defines too, so that switching them off removes
   // their cost instead of multiplying it by 0. The strength is a number.
