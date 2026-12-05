@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  box, capsule, custom, cylinder, displace, distanceAt, halfSpace, hashTree, intersect, materialAt, mirror, paint,
+  box, capsule, containsCustom, custom, cylinder, displace, distanceAt, halfSpace, hashTree, intersect, materialAt, mirror, paint,
   repeat, rotateX, rotateY, rotateZ, scale, smoothUnion, sphere, subtract, thinFeatures, translate, union,
 } from '../src/bake/sdf.js'
 import { createRng } from '../src/bake/random.js'
@@ -61,6 +61,17 @@ test('custom: calls the function with the point and the params', () => {
   const c = custom((x, y, z, { r }) => Math.hypot(x, y, z) - r, { min: [-3, -3, -3], max: [3, 3, 3] }, 'moss', { r: 3 })
   near(distanceAt(c, 0, 4, 0), 1)
   assert.equal(materialAt(c, 0, 4, 0), 'moss')
+})
+
+test('containsCustom finds a custom node wherever it sits in the tree', () => {
+  const c = custom(() => 1, { min: [-1, -1, -1], max: [1, 1, 1] })
+  assert.equal(containsCustom(c), true)
+  assert.equal(containsCustom(union(sphere(1), translate([1, 0, 0], paint('moss', c)))), true, 'under a union and two wrappers')
+  assert.equal(containsCustom(subtract(c, sphere(1))), true, 'as the base of a subtract')
+  assert.equal(containsCustom(subtract(sphere(1), box([1, 1, 1]), c)), true, 'as a cutter')
+  assert.equal(containsCustom(repeat('x', 4, 3, smoothUnion(0.1, sphere(1), c))), true, 'under a repeat and a smooth union')
+  assert.equal(containsCustom(sphere(1)), false)
+  assert.equal(containsCustom(subtract(union(sphere(1), box([1, 1, 1])), translate([0, 1, 0], halfSpace([0, 1, 0], 0)))), false)
 })
 
 test('union, intersect and subtract are min, max and max-with-negation', () => {

@@ -132,9 +132,13 @@ export function halfSpace(normal, offset, material = DEFAULT_MATERIAL) {
  *
  * `bounds` ({ min: [x, y, z], max: [x, y, z] }) must contain the whole
  * surface; nothing can work that out from a function, and the mesher refuses
- * a shape that pokes out of its bounds. Pass everything the function depends
- * on through `params` instead of capturing variables: the content hash covers
- * the function's source text and `params`, and cannot see captured values.
+ * a shape that pokes out of its bounds. Pass what the function depends on
+ * through `params` where you can: it keeps the function readable on its own.
+ *
+ * A function cannot be fingerprinted. Its source text can be the same while
+ * a variable it captures, or a helper it calls, has changed. So the bake
+ * never skips an asset that contains a custom node (containsCustom below):
+ * using custom() costs that asset its place in the cache.
  */
 export function custom(fn, bounds, material = DEFAULT_MATERIAL, params = {}) {
   check(typeof fn === 'function', 'custom needs a function')
@@ -529,13 +533,25 @@ function distanceToBox({ min, max }, x, y, z) {
  * A fingerprint of the tree (hex SHA-256): equal trees give equal hashes on
  * every run and machine, and any change to a number, a material, the
  * structure or a custom function's source changes it. The bake uses it to
- * skip assets that have not changed (design.md D8).
+ * skip assets that have not changed (design.md D8). It cannot see what a
+ * custom function captures or calls; see containsCustom.
  */
 export function hashTree(tree) {
   // JSON walks the whole tree and prints numbers reproducibly. Functions are
   // not JSON, so a custom node's function goes in as its source text.
   const text = JSON.stringify(tree, (key, value) => (typeof value === 'function' ? String(value) : value))
   return createHash('sha256').update(text).digest('hex')
+}
+
+/**
+ * True if there is a custom() node anywhere in the tree. Such a tree's hash
+ * does not prove that the shape is unchanged (see custom), so the bake does
+ * not cache it.
+ */
+export function containsCustom(n) {
+  if (n.kind === 'custom') return true
+  if (n.kind === 'subtract') return containsCustom(n.base) || n.cutters.some(containsCustom)
+  return (n.children ?? (n.child ? [n.child] : [])).some(containsCustom)
 }
 
 /**

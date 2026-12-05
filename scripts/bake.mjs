@@ -59,6 +59,13 @@
 // Running build() is cheap (it only constructs a tree), so every run builds
 // every tree and only the expensive part, meshing, is skipped.
 //
+// One kind of asset is never skipped: one whose tree contains a custom()
+// node. Such a node holds a function, and the hash only sees the function's
+// source text. A variable the function captures or a helper it calls can
+// change the shape without changing that text, and a stale mesh would then
+// be trusted (and with it, a bake error hidden). Baking it every time is the
+// rule that cannot go wrong.
+//
 // Watch mode
 // ----------
 // --watch re-runs the same bake when a file directly in assets/ changes; the
@@ -81,7 +88,7 @@ import { paletteRGB } from '../src/bake/palette.js'
 import { renderViews } from '../src/bake/preview.js'
 import { createRng } from '../src/bake/random.js'
 import { analyseMesh } from '../src/bake/report.js'
-import { hashTree, thinFeatures } from '../src/bake/sdf.js'
+import { containsCustom, hashTree, thinFeatures } from '../src/bake/sdf.js'
 import { encodeMesh } from '../src/shared/mesh-format.js'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -146,7 +153,9 @@ async function bakeAsset(file, outDir) {
   const previewFile = path.join(outDir, `${name}.png`)
   const infoFile = path.join(outDir, `${name}.json`)
   const previous = await readJson(infoFile)
-  if (previous?.hash === hash && (await exists(meshFile)) && (await exists(previewFile))) {
+  // A tree with a custom() function in it is never skipped: see "The cache".
+  const unchanged = previous?.hash === hash && !containsCustom(tree)
+  if (unchanged && (await exists(meshFile)) && (await exists(previewFile))) {
     return { name, skipped: true, triangles: previous.triangles, seconds: 0, warnings: previous.warnings }
   }
 

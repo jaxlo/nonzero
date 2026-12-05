@@ -30,7 +30,7 @@ after(() => {
 const sdfUrl = new URL('../src/bake/sdf.js', import.meta.url).href
 function writeAsset(dir, name, body) {
   const file = path.join(dir, `${name}.js`)
-  writeFileSync(file, `import { box, sphere, translate, union } from '${sdfUrl}'\nexport default ${body}\n`)
+  writeFileSync(file, `import { box, custom, sphere, translate, union } from '${sdfUrl}'\nexport default ${body}\n`)
   // Give every version of the file its own modification time, as an editor
   // saving it a moment later would; the bake uses it to know when to reload.
   writeAsset.clock += 1000
@@ -186,6 +186,28 @@ test('a running bake stamps its output with the bake code it loaded, so a later 
   const output = execFileSync(process.execPath, [script], { encoding: 'utf8' })
   assert.match(output, /ball\s+\d+ triangles\s+\d+\.\d+ s/, `baked again: ${output}`)
   assert.match(execFileSync(process.execPath, [script], { encoding: 'utf8' }), /ball\s+\d+ triangles\s+unchanged/)
+})
+
+test('an asset with a custom() node is baked every time, because its function can change while its source text does not', async () => {
+  const assetsDir = tempDir()
+  const outDir = tempDir()
+  // A ball whose radius the function captures instead of taking it from params.
+  const ball = (radius) => `{ build: () => {
+    const radius = ${radius}
+    return custom((x, y, z) => Math.hypot(x, y - 1, z) - radius, { min: [-1, 0, -1], max: [1, 2, 1] }, 'stone')
+  } }`
+  writeAsset(assetsDir, 'ball', ball(1))
+  writeAsset(assetsDir, 'crate', `{ build: () => box([1, 1, 1], 'wood') }`)
+  const [big] = await bakeAll({ assetsDir, outDir })
+
+  writeAsset(assetsDir, 'ball', ball(0.5)) // the function's source text is the same as before
+  const [small, crate] = await bakeAll({ assetsDir, outDir })
+  assert.equal(small.skipped, false)
+  assert.ok(small.triangles < big.triangles / 2, `the smaller ball was really baked: ${small.triangles} triangles, ${big.triangles} before`)
+  assert.equal(crate.skipped, true, 'an asset without custom() is still cached')
+
+  const [again] = await bakeAll({ assetsDir, outDir })
+  assert.equal(again.skipped, false, 'nothing changed, but nothing can prove that')
 })
 
 test('build() receives an empty params object and a seeded generator', async () => {
