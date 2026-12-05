@@ -7,7 +7,7 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -173,10 +173,10 @@ test('a running bake stamps its output with the bake code it loaded, so a later 
   // A private copy of the tool, because the test has to edit the bake code.
   const root = tempDir()
   const repo = fileURLToPath(new URL('..', import.meta.url))
-  for (const part of ['scripts/bake.mjs', 'scripts/is-main.mjs', 'src/bake', 'src/shared/mesh-format.js']) {
+  // (The avatar stage and its source come along because the script imports them.)
+  for (const part of ['scripts/bake.mjs', 'scripts/bake-avatar.mjs', 'scripts/is-main.mjs', 'src/bake', 'src/shared/mesh-format.js', 'assets/avatar']) {
     cpSync(path.join(repo, part), path.join(root, part), { recursive: true })
   }
-  mkdirSync(path.join(root, 'assets'))
   writeFileSync(path.join(root, 'assets', 'ball.js'), `import { sphere } from '../src/bake/sdf.js'\nexport default { build: () => sphere(1, 'stone') }\n`)
   const script = path.join(root, 'scripts', 'bake.mjs')
   const { bakeAll: bakeCopy } = await import(pathToFileURL(script).href)
