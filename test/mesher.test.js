@@ -1,9 +1,10 @@
-// The mesher (src/bake/mesher.js). Two groups of tests:
+// The mesher (src/bake/mesher.js). Three groups of tests:
 //
 // 1. What every mesh must be, sharp or soft: a closed surface that faces
 //    outward, lies on the shape, carries the right materials, and is the
 //    same every time.
 // 2. Sharp edges: corners and creases are where the asset code put them.
+// 3. Simplification: flat areas end as few triangles.
 //
 // The measurements quoted in the mesher's header ("what stays imperfect")
 // each have a test in group 2, so a change that makes one of them worse, or
@@ -23,6 +24,10 @@ import { countOpenEdges, signedVolume } from './helpers/mesh-topology.js'
 const MICROMETRE = 1e-6
 const CENTIMETRE = 0.01
 
+// The grid's own output, before flat areas are merged: one vertex per cell
+// and two triangles per crossed grid edge. Tests that look at single
+// vertices use it.
+const unsimplified = (tree, options) => meshTree(tree, { simplify: false, ...options })
 const soft = (tree, options) => meshTree(tree, { soft: true, ...options })
 
 // Shapes used by several tests. One box has its faces on round numbers and
@@ -111,6 +116,7 @@ test('the mesh has the contract layout: nine floats and one material per triangl
 test('the mesh is closed: every edge is shared by exactly two triangles, once each way', () => {
   for (const [name, { tree }] of Object.entries(shapes)) {
     assert.equal(countOpenEdges(meshTree(tree)), 0, name)
+    assert.equal(countOpenEdges(unsimplified(tree)), 0, `${name}, before simplification`)
     assert.equal(countOpenEdges(soft(tree)), 0, `${name}, soft`)
   }
 })
@@ -165,7 +171,7 @@ test('vertices lie on the surface, within a fraction of a cell, and inside the b
 
 test('flat faces come out flat, and where they were written', () => {
   for (const options of [{}, { soft: true }]) {
-    const { positions } = meshTree(box([2, 1, 3]), options)
+    const { positions } = unsimplified(box([2, 1, 3]), options)
     let onTop = 0
     for (let i = 0; i < positions.length; i += 3) {
       assert.ok(positions[i + 1] < 0.5 + MICROMETRE, 'nothing pokes above the top face')
@@ -197,11 +203,11 @@ test('boxes that touch come out as one solid: the same mesh as a single box', ()
   // A sharp mesh locates crossings to a few micrometres. A soft one stops
   // at pieces 1/64 of a cell long; allow two of them.
   for (const [options, tolerance] of [[{}, MICROMETRE], [{ soft: true }, 0.25 / 32]]) {
-    const single = meshTree(translate([0, 1, 0], box([3, 2, 1])), options)
+    const single = unsimplified(translate([0, 1, 0], box([3, 2, 1])), options)
     for (const seam of [1, 1.125, 1.1]) {
       const lower = translate([0, seam / 2, 0], box([3, seam, 1]))
       const upper = translate([0, (seam + 2) / 2, 0], box([3, 2 - seam, 1]))
-      const stacked = meshTree(union(lower, upper), options)
+      const stacked = unsimplified(union(lower, upper), options)
       assert.equal(stacked.materials.length, single.materials.length, `seam at ${seam}: same number of triangles`)
       assert.ok(farthestFromAny(vertexSet(stacked), vertexSet(single)) <= tolerance, `seam at ${seam}: a vertex is out of place`)
       assert.ok(farthestFromAny(vertexSet(single), vertexSet(stacked)) <= tolerance, `seam at ${seam}: a vertex is missing`)
@@ -216,7 +222,7 @@ test('a pocket cut exactly flush with a face is open, with no skin over its mout
   for (const options of [{}, { soft: true }]) {
     for (const front of [1, 1.125]) {
       const tree = subtract(box([2, 2, front * 2]), translate([0, 0, front - 0.5], box([1, 1, 1])))
-      const { positions } = meshTree(tree, options)
+      const { positions } = unsimplified(tree, options)
       let onFloor = 0
       for (let i = 0; i < positions.length; i += 3) {
         const [x, y, z] = positions.subarray(i, i + 3)
@@ -251,7 +257,7 @@ test('a material boundary on a flat face is a straight line, not saw teeth', () 
   for (const seam of [1, 1.125, 1.07]) {
     const lower = translate([0, seam / 2, 0], box([3, seam, 1], 'concrete.dark'))
     const upper = translate([0, (seam + 2) / 2, 0], box([3, 2 - seam, 1], 'paint.red'))
-    const { positions, materials } = meshTree(union(lower, upper))
+    const { positions, materials } = unsimplified(union(lower, upper))
     let highestDark = -Infinity
     let lowestRed = Infinity
     for (let t = 0; t < materials.length; t++) {
@@ -279,8 +285,8 @@ test('meshing the same tree twice gives identical bytes', () => {
 })
 
 test('the grid is anchored to the origin, so growing a shape at one end leaves the other end alone', () => {
-  const short = meshTree(translate([1, 0, 0], box([2, 1, 1])))
-  const long = meshTree(translate([3, 0, 0], box([6, 1, 1])))
+  const short = unsimplified(translate([1, 0, 0], box([2, 1, 1])))
+  const long = unsimplified(translate([3, 0, 0], box([6, 1, 1])))
   const leftEnd = ({ positions }) => {
     const corners = new Set()
     for (let i = 0; i < positions.length; i += 3) {
@@ -314,7 +320,7 @@ test('a box that is not aligned to the grid keeps its eight corners', () => {
   const tree = translate(centre, box(size))
   const corners = boxCorners(size, (corner) => corner.map((v, axis) => v + centre[axis]))
 
-  const mesh = meshTree(tree)
+  const mesh = unsimplified(tree)
   for (const corner of corners) {
     assert.ok(distanceToNearestVertex(mesh, corner) < CENTIMETRE, `no vertex within 1 cm of the corner at ${corner}`)
   }
@@ -338,7 +344,7 @@ test('a box turned about the vertical axis keeps its corners at any angle', () =
     const angle = (degrees * Math.PI) / 180
     const [c, s] = [Math.cos(angle), Math.sin(angle)]
     const tree = translate(centre, rotateY(angle, box(size)))
-    const mesh = meshTree(tree)
+    const mesh = unsimplified(tree)
     // rotateY turns +Z toward +X.
     for (const corner of boxCorners(size, ([x, y, z]) => [c * x + s * z + centre[0], y + centre[1], -s * x + c * z + centre[2]])) {
       assert.ok(distanceToNearestVertex(mesh, corner) < CENTIMETRE, `${degrees} degrees: no vertex within 1 cm of the corner at ${corner}`)
@@ -354,7 +360,7 @@ test('a box turned about all three axes is closed and nearly exact, with small b
   // Measured here: 0.05% of the volume, no vertex further than 10.3 cm from
   // the box.
   const tree = translate([0.13, 2.02, -0.21], rotateX(0.5, rotateY(0.7, rotateZ(0.3, box([3, 2, 2])))))
-  const mesh = meshTree(tree)
+  const mesh = unsimplified(tree)
   const report = analyseMesh(mesh)
   assert.equal(report.closed, true)
   assert.ok(Math.abs(report.signedVolume - 12) < 12 * 0.002, `volume ${report.signedVolume}`)
@@ -365,7 +371,7 @@ test('a box turned about all three axes is closed and nearly exact, with small b
 
 test('a window cut through a wall has crisp corners and the wall stays closed', () => {
   const tree = subtract(translate([0, 1.5, 0], box([4, 3, 0.5])), translate([0.3, 1.6, 0], box([1.25, 1.25, 1.5])))
-  const mesh = meshTree(tree)
+  const mesh = unsimplified(tree)
   assert.equal(countOpenEdges(mesh), 0)
   assert.ok(Math.abs(signedVolume(mesh) - (4 * 3 * 0.5 - 1.25 * 1.25 * 0.5)) < 1e-4)
   for (const x of [0.3 - 0.625, 0.3 + 0.625]) {
@@ -381,7 +387,7 @@ test('an L-shaped building made of two boxes has a crisp inner corner and no sea
   // Once on round numbers and once off them. The two boxes share a face.
   for (const offset of [[0, 0, 0], [0.07, 0, 0.13]]) {
     const tree = translate(offset, union(translate([0, 1.5, 0], box([6, 3, 2])), translate([-2, 1.5, 2], box([2, 3, 2]))))
-    const mesh = meshTree(tree)
+    const mesh = unsimplified(tree)
     assert.equal(countOpenEdges(mesh), 0)
     assert.ok(Math.abs(signedVolume(mesh) - 48) < 1e-3, `volume ${signedVolume(mesh)}`)
     assert.ok(farthestVertexFromSurface(tree, mesh) < MICROMETRE)
@@ -402,12 +408,12 @@ test('two creases need a cell between them: a 25 cm ledge is exact, a 10 cm one 
     translate([shift, shift, 0], union(translate([0, 1, 0], box([2, 2, 2])), translate([step / 2, 0.5, 0], box([2 + step, 1, 2]))))
   for (const shift of [0, 0.07]) {
     const tree = ledge(0.25, shift)
-    assert.ok(farthestCentreFromSurface(tree, meshTree(tree)) < MICROMETRE, `a ledge of one cell, moved by ${shift}`)
+    assert.ok(farthestCentreFromSurface(tree, unsimplified(tree)) < MICROMETRE, `a ledge of one cell, moved by ${shift}`)
   }
   // 10 cm: exact where the creases happen to land in different cells...
-  assert.ok(farthestCentreFromSurface(ledge(0.1, 0.07), meshTree(ledge(0.1, 0.07))) < MICROMETRE)
+  assert.ok(farthestCentreFromSurface(ledge(0.1, 0.07), unsimplified(ledge(0.1, 0.07))) < MICROMETRE)
   // ...and a slant where they do not (3.3 cm off at the worst triangle).
-  const slanted = meshTree(ledge(0.1, 0))
+  const slanted = unsimplified(ledge(0.1, 0))
   assert.ok(farthestCentreFromSurface(ledge(0.1, 0), slanted) > CENTIMETRE)
   assert.ok(farthestCentreFromSurface(ledge(0.1, 0), slanted) < DEFAULT_CELL_SIZE / 2)
   assert.equal(countOpenEdges(slanted), 0)
@@ -429,8 +435,8 @@ test('a sphere and a smooth blend stay smooth: no creases invented, no spikes', 
 
 test('a wall one cell thick is exact; a thinner one turned against the grid breaks up but never opens', () => {
   const thin = translate([0, 1.5, 0.125], box([4, 3, 0.25]))
-  assert.ok(farthestVertexFromSurface(thin, meshTree(thin)) < MICROMETRE)
-  assert.ok(Math.abs(signedVolume(meshTree(thin)) - 3) < 1e-4)
+  assert.ok(farthestVertexFromSurface(thin, unsimplified(thin)) < MICROMETRE)
+  assert.ok(Math.abs(signedVolume(unsimplified(thin)) - 3) < 1e-4)
 
   // 20 cm thick at 30 degrees to the grid: under a cell, so some cells hold
   // both faces and get one vertex for the two. Sharp or soft, about half of
@@ -449,7 +455,7 @@ test('two vertices in the same place leave no triangle without area, and no hole
   // Two blocks that meet at an odd angle: next to their corners, a cell and
   // its neighbour both find the same corner.
   const tree = union(translate([0, 1, 0], box([3, 2, 2])), translate([1.1, 1.3, 0.4], rotateY(2.34, box([2, 2.6, 2]))))
-  const mesh = meshTree(tree)
+  const mesh = unsimplified(tree)
   assert.ok(mesh.materials.length < soft(tree).materials.length, 'triangles were left out')
   const { positions: p } = mesh
   const same = (i, j) => p[i] === p[j] && p[i + 1] === p[j + 1] && p[i + 2] === p[j + 2]
@@ -457,4 +463,67 @@ test('two vertices in the same place leave no triangle without area, and no hole
     assert.ok(!same(t, t + 3) && !same(t + 3, t + 6) && !same(t + 6, t), `triangle ${t / 9} has two corners in one place`)
   }
   assert.equal(countOpenEdges(mesh), 0)
+  assert.equal(countOpenEdges(meshTree(tree)), 0, 'and simplified')
+})
+
+// ---------------------------------------------------------------------------
+// 3. Simplification
+// ---------------------------------------------------------------------------
+
+test('flat areas are merged by default for a sharp mesh, and not for a soft one', () => {
+  const tree = translate([0.1, 0.07, 0.33], box([2.1, 1.3, 3.2]))
+  assert.equal(meshTree(tree).materials.length, 12, 'a box is two triangles per face')
+  assert.equal(unsimplified(tree).materials.length, 908, 'the grid needs 908')
+  assert.equal(soft(tree).materials.length, 908, 'soft keeps its facets')
+  // The merged box is still the box.
+  const mesh = meshTree(tree)
+  assert.equal(countOpenEdges(mesh), 0)
+  assert.ok(Math.abs(signedVolume(mesh) - 2.1 * 1.3 * 3.2) < 1e-4)
+})
+
+test('buildings end as the triangles their faces need, wherever they stand', () => {
+  // A box turned about one axis of the grid, as a building or a ramp is: 12.
+  for (const turn of [rotateX, rotateY, rotateZ]) {
+    for (const degrees of [10, 30, 45, 77]) {
+      const tree = translate([0.13, 2.02, -0.21], turn((degrees * Math.PI) / 180, box([3, 2, 2])))
+      assert.equal(meshTree(tree).materials.length, 12, `a box turned ${degrees} degrees by ${turn.name}`)
+    }
+  }
+  // Two stacked boxes are one box: the seam leaves nothing behind.
+  for (const seam of [1, 1.125, 1.1]) {
+    const lower = translate([0, seam / 2, 0], box([3, seam, 1]))
+    const upper = translate([0, (seam + 2) / 2, 0], box([3, 2 - seam, 1]))
+    assert.equal(meshTree(union(lower, upper)).materials.length, 12, `stacked boxes with the seam at ${seam}`)
+  }
+  // A wall with a window: front and back are frames of 8 triangles, plus 4
+  // sides and 4 reveals of 2 each.
+  const wall = subtract(translate([0, 1.5, 0], box([4, 3, 0.5])), translate([0.3, 1.6, 0], box([1.25, 1.25, 1.5])))
+  assert.equal(meshTree(wall).materials.length, 32)
+  // An L: floor and roof are 4 triangles each, and 6 walls of 2.
+  const el = union(translate([0, 1.5, 0], box([6, 3, 2])), translate([-2, 1.5, 2], box([2, 3, 2])))
+  assert.equal(meshTree(el).materials.length, 20)
+  assert.equal(countOpenEdges(meshTree(el)), 0)
+  // A box turned about all three axes keeps its bevels, so it is not 12,
+  // but most of it is flat (1608 before, 154 after).
+  const tumbled = translate([0.13, 2.02, -0.21], rotateX(0.5, rotateY(0.7, rotateZ(0.3, box([3, 2, 2])))))
+  assert.ok(meshTree(tumbled).materials.length < unsimplified(tumbled).materials.length / 5)
+  assert.equal(analyseMesh(meshTree(tumbled)).closed, true)
+})
+
+test('simplification never merges across a change of material', () => {
+  const lower = translate([0, 0.5, 0], box([3, 1, 1], 'concrete.dark'))
+  const upper = translate([0, 1.5, 0], box([3, 1, 1], 'paint.red'))
+  const { positions, materials } = meshTree(union(lower, upper))
+  // Each box keeps its 4 walls and its own end: 10 triangles each.
+  assert.equal(materials.length, 20)
+  // The line between them follows the grid (see "Materials" in the mesher's
+  // header), which here is a quarter of a millimetre above the seam.
+  const red = materialIndex('paint.red')
+  const MILLIMETRE = 0.001
+  for (let t = 0; t < materials.length; t++) {
+    for (let n = 0; n < 3; n++) {
+      const y = positions[t * 9 + n * 3 + 1]
+      assert.ok(materials[t] === red ? y >= 1 - MILLIMETRE : y <= 1 + MILLIMETRE, `triangle ${t} crosses the line between the materials`)
+    }
+  }
 })

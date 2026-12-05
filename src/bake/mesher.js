@@ -23,6 +23,10 @@
 //    a crossed edge gives a quad that straddles the edge. It is split into
 //    two triangles and wound so that it faces the outside end of the edge.
 //
+// 5. SIMPLIFY. A flat wall is now thousands of small triangles that all lie
+//    in one plane. src/bake/simplify-planar.js merges them: a box ends up as
+//    12 triangles, the demo kiosk as 284 instead of 7096.
+//
 // The result is closed wherever the field is, because every crossed edge gets
 // exactly one quad and neighbouring quads share the cell vertices between
 // them. Steps 1, 2 and 4 never look at where a vertex is, so that holds
@@ -31,10 +35,11 @@
 // Soft meshes
 // -----------
 // With `soft: true` step 3 puts the vertex at the mean of the cell's
-// crossings instead. That is the older method, "surface nets". A mean can
-// never sit on a corner, so every edge comes out rounded by up to about half
-// a cell. It is the look for a boulder, a root or a mound, where an
-// accidental crease in the noise should not be sharpened into a ridge
+// crossings instead, and step 5 is skipped. That is the older method,
+// "surface nets". A mean can never sit on a corner, so every edge comes out
+// rounded by up to about half a cell, and every facet stays. It is the look
+// for a boulder, a root or a mound, where an accidental crease in the noise
+// should not be sharpened into a ridge and the facets are the point
 // (design.md D6). An asset asks for it with `soft: true` in its module.
 //
 // Only the SIGN of the field is trusted
@@ -76,7 +81,8 @@
 // What is left: a face within one step (0.06 mm) of a row of grid points, so
 // at a coordinate like 1.125244, gets stray normals along its edges. The
 // mesh is still closed and its vertices stay within a millimetre of the
-// shape, but its faces are no longer exactly flat there.
+// shape, but the faces there no longer simplify fully (measured on a box
+// with a pocket: 52 to 204 triangles where 28 would do).
 //
 // Sharp edges, and where they are not
 // -----------------------------------
@@ -89,7 +95,8 @@
 // to half a cell outside it. Allowed there, the neighbour's vertex is the
 // corner. Confined to its own cell, it stops at the cell wall and the corner
 // comes out bevelled by up to 10 cm (measured on boxes turned about the
-// vertical axis: with the half cell, 60 of 60 are exact).
+// vertical axis: with the half cell, 60 of 60 are exact and end as 12
+// triangles).
 //
 // If the planes meet further away than that, they are not describing one
 // corner near this cell (two walls that meet two cells on, or two separate
@@ -165,7 +172,7 @@
 // land on opposite sides of it, and the boundary comes out as a row of saw
 // teeth. Per quad, it comes out as a straight line along the grid. The
 // crossing point is also on the true surface, where the centre of a triangle
-// is not always.
+// is not always. Step 5 never merges across a change of material.
 //
 // Limits and cost
 // ---------------
@@ -175,15 +182,16 @@
 //
 // There is one field evaluation per grid point and 22 per crossed edge (16
 // for the search, 6 for the normal; a soft mesh makes do with 6 in all), so
-// halving the cell size costs about eight times as much. Flat walls get as
-// many triangles as curved ones; the planar simplification pass in the
-// design (D6) is what fixes that. Measured on the development machine: the
-// kiosk takes 24 ms, and a 40 m x 40 m slab 1 m thick 150 ms for its 107 520
-// triangles (soft: about 70 ms).
+// halving the cell size costs about eight times as much. Measured on the
+// development machine: the kiosk takes 24 ms for steps 1 to 4 and 8 ms for
+// step 5; a 40 m x 40 m slab 1 m thick takes 150 ms and 200 ms, and goes
+// from 107 520 triangles to 12. Soft, the slab takes about 70 ms and keeps
+// all 107 520.
 
 import { distanceAt, materialAt } from './sdf.js'
 import { materialIndex } from './palette.js'
 import { solveCellVertex } from './qef.js'
+import { simplifyPlanar } from './simplify-planar.js'
 
 /** Edge length of a grid cell in metres unless an asset asks for another (design.md D7). */
 export const DEFAULT_CELL_SIZE = 0.25
@@ -219,13 +227,16 @@ const REACH = 1 / 2
  *
  * Options:
  *   cellSize  edge length of a grid cell in metres (default 0.25)
- *   soft      true rounds every edge (surface nets, for organic shapes);
- *             the default, false, keeps corners and creases sharp
+ *   soft      true rounds every edge and keeps every facet (surface nets,
+ *             for organic shapes); the default, false, keeps corners and
+ *             creases sharp
+ *   simplify  merge flat areas into few triangles as the last step; the
+ *             default is on for a sharp mesh and off for a soft one
  *
  * Throws if the tree has no finite bounds, uses an unknown material name, or
  * reaches outside its own bounds.
  */
-export function meshTree(tree, { cellSize = DEFAULT_CELL_SIZE, soft = false } = {}) {
+export function meshTree(tree, { cellSize = DEFAULT_CELL_SIZE, soft = false, simplify = !soft } = {}) {
   if (!(cellSize > 0)) throw new Error(`cell size must be a positive number, got ${cellSize}`)
   const { min, max } = tree.bounds
   if (![...min, ...max].every(Number.isFinite)) {
@@ -378,7 +389,10 @@ export function meshTree(tree, { cellSize = DEFAULT_CELL_SIZE, soft = false } = 
       materials[triangleCount++] = quadMaterials[q]
     }
   }
-  return { positions: positions.slice(0, triangleCount * 9), materials: materials.slice(0, triangleCount) }
+  const mesh = { positions: positions.slice(0, triangleCount * 9), materials: materials.slice(0, triangleCount) }
+
+  // 5. Flat areas become few triangles.
+  return simplify ? simplifyPlanar(mesh) : mesh
 }
 
 // Where the surface crosses the grid edge that starts at `start` and runs one

@@ -28,16 +28,24 @@ test('the hash changes with the tree and with the cell size, and not with how th
   assert.equal(hash(crate), hash({ cellSize: DEFAULT_CELL_SIZE, build: crate.build }), 'the default cell size, written out')
 })
 
-test('the soft option of an asset module reaches the mesher and is part of the hash', () => {
+test('the mesher options of an asset module reach the mesher and are part of the hash', () => {
   const sharp = bakeAsset(crate)
   const soft = bakeAsset({ soft: true, build: crate.build })
-  assert.equal(sharp.soft, false, 'the default: sharp edges')
-  assert.equal(soft.soft, true)
+  const unmerged = bakeAsset({ simplify: false, build: crate.build })
+  assert.deepEqual([sharp.soft, sharp.simplify], [false, true], 'the default: sharp edges, flat areas merged')
+  assert.deepEqual([soft.soft, soft.simplify], [true, false], 'a soft asset keeps its facets')
+  assert.deepEqual([unmerged.soft, unmerged.simplify], [false, false])
+
+  assert.equal(sharp.mesh.materials.length, 12, 'a crate is two triangles per face')
+  assert.ok(unmerged.mesh.materials.length > 100, 'unless the asset says simplify: false')
+  assert.equal(soft.mesh.materials.length, unmerged.mesh.materials.length)
   // Soft rounds the corners off, so the crate no longer reaches its bounds.
-  assert.ok(Math.abs(analyseMesh(sharp.mesh).signedVolume - 2) < 1e-4)
-  assert.ok(analyseMesh(soft.mesh).signedVolume < 1.9)
+  assert.ok(analyseMesh(soft.mesh).signedVolume < analyseMesh(sharp.mesh).signedVolume)
+
   assert.notEqual(sharp.hash, soft.hash)
-  assert.equal(sharp.hash, buildAsset({ soft: false, build: crate.build }).hash, 'the default, written out')
+  assert.notEqual(sharp.hash, unmerged.hash)
+  assert.notEqual(soft.hash, unmerged.hash)
+  assert.equal(sharp.hash, buildAsset({ soft: false, simplify: true, build: crate.build }).hash, 'the defaults, written out')
 })
 
 test('params and the seed reach build(), and the defaults are {} and DEFAULT_SEED', () => {
