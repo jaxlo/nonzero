@@ -459,3 +459,32 @@ test('every primitive is deterministic and leaves its arguments alone', () => {
   assert.equal(JSON.stringify(path), pathBefore)
   assert.deepEqual(corners, SIGN)
 })
+
+// ---------------------------------------------------------------------------
+// second-pass checks: inputs the first set of tests did not reach
+
+test('a bend sharper than 120 degrees is bevelled and keeps the tube radius', () => {
+  // Neon letters and zigzags are full of acute corners. A single mitre ring
+  // there is either a long spike or, if it is cut short, a pinched waist.
+  const radius = 0.1
+  for (const degrees of [121, 135, 150, 170, 179.9, 180]) {
+    const turn = degrees * Math.PI / 180
+    const path = [[-3, 0, 0], [0, 0, 0], [3 * Math.cos(turn), 0, 3 * Math.sin(turn)]]
+    const mesh = tube(path, radius, { sides: 6 })
+    assertSolid(mesh, `${degrees} degree bend`)
+    // Two rings at the corner: three ring-to-ring strips and two caps.
+    assert.equal(triangleCount(mesh), 3 * (2 * 6) + 2 * (6 - 2), `${degrees} degree bend: triangle count`)
+    for (const p of vertices(mesh)) {
+      const error = Math.min(
+        Math.abs(distanceTo(p, path[0], path[1], { infinite: true }) - radius),
+        Math.abs(distanceTo(p, path[1], path[2], { infinite: true }) - radius),
+      )
+      assert.ok(error / radius < 1e-4, `${degrees} degree bend: radius off by ${(100 * error / radius).toFixed(1)} percent`)
+      const reach = Math.min(distanceTo(p, path[0], path[1]), distanceTo(p, path[1], path[2]))
+      assert.ok(reach < radius * Math.SQRT2 + 1e-5, `${degrees} degree bend: vertex ${reach} m from the path`)
+    }
+  }
+  // A bend of 120 degrees or less is still a single exact mitre ring.
+  const gentle = tube([[-3, 0, 0], [0, 0, 0], [3 * Math.cos(2), 0, 3 * Math.sin(2)]], radius, { sides: 6 })
+  assert.equal(triangleCount(gentle), 2 * (2 * 6) + 2 * (6 - 2))
+})

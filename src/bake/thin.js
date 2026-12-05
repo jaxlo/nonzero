@@ -43,11 +43,12 @@ const TAU = Math.PI * 2
 
 // A mitred corner stretches the tube's cross-section by 1 / cos(bend / 2) so
 // the pipe keeps its thickness through the bend. That factor grows without
-// limit as a path doubles back on itself, so it is capped. 2 keeps mitres
-// exact for bends up to 120 degrees; a sharper bend gets a corner that is
-// progressively thinner than the pipe instead of a spike. To round a hairpin,
-// give the path more points.
-const MITRE_LIMIT = 2
+// limit as a path doubles back on itself: it is 2 at a 120 degree bend and a
+// spike soon after. A bend sharper than this (the cosine of 120 degrees) is
+// therefore bevelled: split into two mitres of half the angle, which cuts
+// the outer corner flat and keeps the pipe at full thickness. Neon letters
+// and zigzags are full of such corners.
+const SHARPEST_MITRE = -0.5
 
 // Points closer together than this (1 nanometre) count as the same point.
 const SAME_POINT = 1e-9
@@ -67,6 +68,10 @@ const cross = (a, b) => [
 ]
 const length = (a) => Math.hypot(a[0], a[1], a[2])
 const normalize = (a) => mul(a, 1 / length(a))
+
+// A horizontal unit vector at right angles to unit vector `dir` (along Z when
+// dir is close to vertical, where "horizontal and across" is ambiguous).
+const across = (dir) => normalize(cross(Math.abs(dir[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], dir))
 
 // ---------------------------------------------------------------------------
 // Triangle output. Primitives push corners into a plain number array and
@@ -116,12 +121,11 @@ function distinct(path) {
 // vector `to` (Rodrigues' formula with the angle folded in). This is "parallel
 // transport": it carries the cross-section's reference direction around a
 // bend without spinning it about the path, which is what stops a swept tube
-// from twisting.
+// from twisting. The formula divides by 1 + cos(angle), so it must be kept away
+// from an exact reversal, which tube() never asks for: it turns by at most 60
+// degrees at a time.
 function transport(u, from, to) {
   const c = dot(from, to)
-  // An exact reversal has no smallest rotation, but u is perpendicular to
-  // `from` and therefore to `to` already, so it can stay.
-  if (c < -0.999999) return u
   const axis = cross(from, to)
   return add(add(mul(u, c), cross(axis, u)), mul(axis, dot(axis, u) / (1 + c)))
 }
@@ -132,14 +136,16 @@ function transport(u, from, to) {
  * One ring of `sides` vertices is placed at every path point. At a bend the
  * ring lies in the plane that bisects the two segments and is stretched in
  * the bend direction (a mitre, like the corner of a picture frame), so each
- * straight run is an exact prism of the requested radius.
+ * straight run is an exact prism of the requested radius. A bend sharper than
+ * 120 degrees gets two rings and a flat outer corner (see SHARPEST_MITRE).
  *
  * `radius` is measured to the polygon's corners, and a level tube always has
  * a flat face on top. With 4 sides the tube is a square bar whose faces are
  * radius * sqrt(2) wide, two of them horizontal.
  *
- * Triangles: 2 * sides per segment, plus 2 * (sides - 2) when the ends are
- * closed. A cable reads fine with 4 sides; a fat pipe wants 6 to 8.
+ * Triangles: 2 * sides per segment and per bevelled bend, plus
+ * 2 * (sides - 2) when the ends are closed. A cable reads fine with 4 sides;
+ * a fat pipe wants 6 to 8.
  *
  * @param {number[][]} path  at least two distinct [x, y, z] points
  * @param {number} radius    metres, to the corners of the cross-section
@@ -162,11 +168,24 @@ export function tube(path, radius, { material = 0, sides = 6, closedEnds = true 
   const dirs = []
   for (let i = 1; i < points.length; i++) dirs.push(normalize(sub(points[i], points[i - 1])))
 
-  // u and v span the cross-section. The starting u is horizontal (along Z for
-  // a vertical start), which makes v point up on a level tube. From there u is
-  // only ever carried forward by transport(), never picked afresh, so the
-  // cross-section cannot flip partway along.
-  let u = normalize(cross(Math.abs(dirs[0][1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], dirs[0]))
+  // Bevel the sharp bends: use the corner point twice and give the
+  // zero-length "segment" between the two copies the direction halfway round
+  // the bend. The loop below then sees two bends of half the angle. An exact
+  // reversal has no halfway direction, so any direction across the path will
+  // do. Walking backwards keeps the indices still to be visited valid.
+  for (let i = dirs.length - 1; i > 0; i--) {
+    if (dot(dirs[i - 1], dirs[i]) < SHARPEST_MITRE) {
+      const sum = add(dirs[i - 1], dirs[i])
+      dirs.splice(i, 0, length(sum) > 1e-6 ? normalize(sum) : across(dirs[i]))
+      points.splice(i, 0, points[i])
+    }
+  }
+
+  // u and v span the cross-section. The starting u is horizontal, which makes
+  // v point up on a level tube. From there u is only ever carried forward by
+  // transport(), never picked afresh, so the cross-section cannot flip
+  // partway along.
+  let u = across(dirs[0])
 
   const rings = []
   for (let i = 0; i < points.length; i++) {
@@ -175,10 +194,7 @@ export function tube(path, radius, { material = 0, sides = 6, closedEnds = true 
 
     // The ring's plane is perpendicular to the bisector of the two segments.
     // At the ends, before === after and the bisector is the segment itself.
-    // If the path reverses exactly there is no bisector; fall back to a flat
-    // end across the incoming segment.
-    const sum = add(before, after)
-    const tangent = length(sum) > 1e-6 ? normalize(sum) : before
+    const tangent = normalize(add(before, after))
     u = transport(u, before, tangent)
     const v = cross(tangent, u)
 
@@ -187,7 +203,7 @@ export function tube(path, radius, { material = 0, sides = 6, closedEnds = true 
     // ring the exact cut of both neighbouring prisms.
     const bend = sub(after, before)
     const bendSquared = dot(bend, bend)
-    const stretch = Math.min(1 / dot(tangent, before), MITRE_LIMIT) - 1
+    const stretch = 1 / dot(tangent, before) - 1
 
     const ring = []
     for (let k = 0; k < sides; k++) {
