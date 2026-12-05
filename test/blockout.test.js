@@ -92,6 +92,30 @@ test('camera pitch is the game camera\'s: the overview looks down with a negativ
   assert.ok(forward.y < 0 && forward.z > 0)
 })
 
+test('no camera lists a target that the Root\'s stack hides completely', () => {
+  // The Root stands on both axes of the plan and so do most viewpoints, so
+  // "the footbridge, seen across the court" is easy to write down and cannot
+  // be seen. On the plan, a target is hidden when the lines from the camera
+  // to its centre and to its four corners all cross the stack's disc. The
+  // checker does not test occlusion, so this covers the one thing that
+  // stands in the middle of everything; cameras above the stack are skipped.
+  const stack = volume(sump, 'root-stack')
+  const [sx, , sz] = stack.centre
+  const crossesStack = ([ax, az], [bx, bz]) => {
+    // The point of the segment a-b that is closest to the stack's axis.
+    const t = Math.min(Math.max(((sx - ax) * (bx - ax) + (sz - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2), 0), 1)
+    return Math.hypot(ax + t * (bx - ax) - sx, az + t * (bz - az) - sz) < stack.size[0] / 2
+  }
+  for (const c of sump.cameras.filter((c) => c.position[1] < stack.centre[1] + stack.size[1] / 2)) {
+    for (const name of c.sees.filter((name) => name !== 'root-stack')) {
+      const v = volume(sump, name)
+      const r = sump.ramps.find((r) => r.name === name)
+      const points = v ? [[v.centre[0], v.centre[2]], ...corners(volumeOutline(v))] : r ? corners(rampOutline(r)) : [[point(sump, name).position[0], point(sump, name).position[2]]]
+      assert.ok(!points.every((p) => crossesStack([c.position[0], c.position[2]], p)), `${c.name} lists ${name}, which is behind the Root`)
+    }
+  }
+})
+
 // --- 2. Every rule catches the defect it exists for -------------------------
 
 test('names: duplicates and dangling references are reported', () => {

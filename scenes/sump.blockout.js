@@ -68,7 +68,9 @@
 //           stand, one or more per zone, and the checker proves each can be
 //           walked to from the spawn ring.
 // cameras   Eye position, yaw, pitch, and `sees`: names of volumes, ramps or
-//           landmarks that should be in the picture taken from there.
+//           landmarks that should be in the picture taken from there. The
+//           checker proves the camera FACES each of them, not that nothing
+//           stands in between; that part was worked out by hand.
 // props     `position` is the centre of the prop's base. `propKinds` gives
 //           each kind a nominal size [width, height, depth]; the front of a
 //           prop is its local +Z, so `yaw` says which way it faces. The checker
@@ -301,7 +303,7 @@ export const sump = {
   // pitch looks down.
   cameras: [
     { name: 'overview-from-south', position: [-5, 60, -75], yaw: 0, pitch: -35 * DEG, sees: ['root-stack', 'b1', 'b3-tower', 'market-lane', 'depot-shed'], note: 'the whole site from over the void' },
-    { name: 'spawn-view', position: [0, 3, -16], yaw: 0, pitch: -10 * DEG, sees: ['root-stack', 'root-balcony', 'footbridge'], note: 'what a player sees on spawning at spawn-s: the Root, and past it the footbridge and the alley mouth' },
+    { name: 'spawn-view', position: [0, 3, -16], yaw: 0, pitch: -10 * DEG, sees: ['root-stack', 'root-balcony'], note: 'what a player sees on spawning at spawn-s: the Root. The footbridge and the alley mouth are on the same axis, hidden behind the stack' },
     { name: 'market-lane-view', position: [34, 3, -20], yaw: 0, pitch: -5 * DEG, sees: ['market-lane', 'market-stalls-west', 'k-market'], note: 'down the market lane, catwalk overhead on the right' },
     { name: 'market-gap-view', position: [35, 3, 0], yaw: -90 * DEG, pitch: 0, sees: ['root-stack', 'k-spur', 'grove-path'], note: 'the Root framed by the gap in the east stalls, under the spur' },
     { name: 'alley-mouth-view', position: [0, 3, 14], yaw: 0, pitch: 0, sees: ['footbridge', 'a1-leg-north', 'k-alley', 'b2-front'], note: 'the alley mouth between B1 and B2' },
@@ -310,7 +312,7 @@ export const sump = {
     { name: 'trench-west-view', position: [25, -1, 21], yaw: -90 * DEG, pitch: 0, sees: ['trench-floor-west', 'footbridge'], note: 'along the west half of the trench to the causeway' },
     { name: 'trench-east-view', position: [-35, -1, 21], yaw: 90 * DEG, pitch: 0, sees: ['trench-floor-east', 'footbridge'], note: 'along the east half of the trench to the causeway' },
     { name: 'spur-view', position: [33, 9, 0], yaw: -90 * DEG, pitch: -15 * DEG, sees: ['k-spur', 'root-balcony', 'root-stack'], note: 'from the catwalk junction along the spur' },
-    { name: 'roof-garden-view', position: [-30, 13, 38], yaw: 142 * DEG, pitch: -15 * DEG, sees: ['root-stack', 'footbridge', 'service-lane-north'], note: 'the reward for climbing: the court from the roof garden' },
+    { name: 'roof-garden-view', position: [-30, 13, 38], yaw: 142 * DEG, pitch: -15 * DEG, sees: ['root-stack', 'service-lane-north'], note: 'the reward for climbing: the court from the roof garden. The footbridge is hidden by B2 and the yard wall' },
     { name: 'depot-view', position: [-27, 3, -9], yaw: -65 * DEG, pitch: -5 * DEG, sees: ['depot-shed', 'depot-apron'], note: 'the depot apron and the roller door' },
     { name: 'overlook-view', position: [-18, 3, -12], yaw: 180 * DEG, pitch: -5 * DEG, sees: ['overlook-promenade'], note: 'the railing and the void beyond it' },
     { name: 'r1-view', position: [8, 3, -20.5], yaw: 90 * DEG, pitch: 0, sees: ['r1', 'k-r1-landing'], note: 'up ramp R1 to the catwalk' },
