@@ -72,7 +72,7 @@ export default {
     const plinth = band(-FOUNDATION, 0.5, WIDTH, DEPTH, 'concrete.stained')
     const ledge = band(LEDGE.bottom, LEDGE.top, WIDTH, DEPTH, 'concrete.dark')
     const upper = band(LEDGE.top, HEIGHT - 0.5, 2 * HW, 2 * HD, cladding)
-    const cap = band(HEIGHT - 0.5, HEIGHT, WIDTH, DEPTH, 'concrete.light')
+    const cap = band(HEIGHT - 0.5, HEIGHT, WIDTH, DEPTH, 'concrete.dark')
     // The cladding's ribs: 0.5 m wide every metre, standing 0.25 m out to
     // the footprint (and as deep again into the wall, so no part is thinner
     // than two cells), along the front and back (mirrored) and both ends.
