@@ -1,0 +1,375 @@
+// One scene, from its data to the two meshes the game loads.
+//
+// An asset says what a lamp IS; a scene says where the lamps ARE (design.md
+// A5). A scene module (scenes/<name>.js) default-exports plain data:
+//
+//   export default {
+//     name: 'testyard',                       // the file's name
+//     placements: [
+//       { asset: 'kiosk', at: [-11, 0, -10], yaw: Math.PI / 4 },
+//       { asset: 'boulder', at: [4, 0, -3.5], params: { size: 2 }, seed: 7 },
+//     ],
+//     spawns: [{ x: 0, y: 0, z: 3, yaw: 0 }],             // where players appear
+//     points: { doorway: { x: 0, y: 0, z: 12 } },         // named places
+//     cameraViews: [{ name: 'overview', position: [0, 30, -32], target: [0, 0, 0] }],
+//   }
+//
+// - `asset` is the name of a module in assets/. `at` is where the asset's
+//   origin goes, in metres. `yaw` (radians, default 0) turns it about +Y by
+//   the project's convention (src/shared/orientation.js): what faces +Z in
+//   the asset faces (sin yaw, 0, cos yaw) in the scene. `params` and `seed`
+//   are handed to the asset's build() (defaults: {} and DEFAULT_SEED).
+// - A spawn's y is the height of the GROUND there, where the feet go, not the
+//   centre of the capsule.
+// - cameraViews are places to look at the scene from: `position` is the eye,
+//   `target` the point it looks at.
+//
+// This file turns that into ONE visual mesh and ONE collision mesh, both in
+// world space (design.md D10: one buffer, one draw; D9 and CLAUDE.md: the
+// level must be a single collider). Like asset.js it touches no files; the
+// script (scripts/bake.mjs) loads the modules, keeps the cache and writes the
+// output. And like asset.js it works in two steps, cheap then expensive:
+//
+//   const built = buildScene(scene, assets)   // runs every build(); gives built.hash
+//   const baked = meshScene(built)            // meshes, moves and merges
+//   baked.mesh, baked.collision               // the two meshes
+//   baked.info                                // what goes into <name>.json
+//   baked.warnings                            // sentences for the author
+//   checkScene(scene, baked)                  // problems that must stop the bake
+//
+// `assets` is an object from asset name to the default export of its module.
+//
+// Each distinct (asset, params, seed) is built and meshed once, however many
+// times it is placed; the copies are the same triangles moved.
+//
+// The order of triangles
+// ----------------------
+// It is the same on every run: placements in the order the scene lists them,
+// and within one asset the order the mesher gave. The visual mesh is then
+// sorted into square CHUNKS on the ground plane, and `info.chunks` records
+// which run of triangles belongs to each and the box around them. The file
+// stays one mesh and can be drawn in one call; a client that wants to skip
+// what is behind the camera can later draw only some of the runs, without a
+// new file format (design.md D10, "cheap mitigation"). The collision mesh is
+// left in placement order; physics builds its own search tree.
+//
+// The checks
+// ----------
+// A scene is written without seeing it, like an asset, so the bake checks
+// what can be checked (design.md A5). Each check is a function that returns a
+// list of problems as sentences; an empty list means it passed.
+//
+//   checkPlacements   every placement names an asset that exists, and says where
+//   checkSpawns       every spawn stands on the collision mesh with room for a player
+//   checkBounds       no spawn, named point or camera target lies outside the scene,
+//                     and every position in the scene's data is three numbers
+//   checkBudget       the triangle counts are within the budgets below
+//
+// The first three stop the bake. The budget is a warning: too many triangles
+// is slow, not wrong.
+
+import { createHash } from 'node:crypto'
+import { CHARACTER_STEP_HEIGHT, PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS } from '../shared/constants.js'
+import { buildAsset, DEFAULT_SEED, enclose, meshAsset, meshBounds } from './asset.js'
+import { mergeMeshes, transformMesh } from './thin.js'
+
+// Triangle budgets for one scene. Vertex work is cheap on the reference
+// machine as long as it arrives in one draw call (design.md section 2), and
+// "hundreds of thousands" is the range the design expects, so the visual
+// budget is 300 000: about 11 MB as a .mesh.bin. The collision mesh is
+// walked by the physics engine for every player on every tick, on the server
+// too, so it gets a third of that.
+export const VISUAL_TRIANGLE_BUDGET = 300_000
+export const COLLISION_TRIANGLE_BUDGET = 100_000
+
+/** Edge of a chunk in metres. The plaza is about 90 m x 70 m, so this gives a few dozen runs. */
+export const CHUNK_SIZE = 16
+
+// How far (metres) the ground under a spawn may be from the height the spawn
+// states. The mesher puts a flat face within millimetres of where it was
+// written, so this only has to forgive rounding, not a kerb.
+const GROUND_TOLERANCE = 0.05
+
+// A standing player: the capsule's radius, and its height from feet to head.
+const PLAYER_RADIUS = PLAYER_CAPSULE_RADIUS
+const PLAYER_HEIGHT = 2 * (PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS)
+
+// How far outside a triangle (as a fraction of it) a probe may fall and still
+// hit. A probe exactly on the edge between two triangles must not slip
+// between them through rounding; hitting both is harmless.
+const EDGE_TOLERANCE = 1e-9
+
+/**
+ * Run build() for every distinct asset a scene places, without meshing.
+ *
+ * @param {object} scene   the default export of a scene module (see the header)
+ * @param {Record<string, object>} assets  asset name -> the default export of its module
+ * @returns {{ scene: object, variants: Map<string, object>, hash: string, cacheable: boolean }}
+ *   `variants` holds one buildAsset() result per distinct (asset, params,
+ *   seed). `hash` covers the scene's data and every variant's own hash, so it
+ *   changes when the scene file or any asset it uses does. `cacheable` is
+ *   false when one of the assets is not (see asset.js).
+ * Throws if checkPlacements finds a problem: nothing can be built then.
+ */
+export function buildScene(scene, assets) {
+  const problems = checkPlacements(scene, assets)
+  if (problems.length > 0) throw new Error(problems.join('; '))
+  const variants = new Map()
+  for (const placement of scene.placements) {
+    const key = variantKey(placement)
+    if (variants.has(key)) continue
+    try {
+      variants.set(key, buildAsset(assets[placement.asset], { params: placement.params, seed: placement.seed }))
+    } catch (error) {
+      throw new Error(`asset '${placement.asset}': ${error.message}`, { cause: error })
+    }
+  }
+  const built = [...variants.values()]
+  const hash = createHash('sha256')
+    .update(JSON.stringify([scene, built.map((variant) => variant.hash)]))
+    .digest('hex')
+  return { scene, variants, hash, cacheable: built.every((variant) => variant.cacheable) }
+}
+
+/**
+ * Mesh every variant, move a copy to each placement, and merge.
+ *
+ * @param {ReturnType<typeof buildScene>} built
+ * @returns {{ mesh: object, collision: object, info: object, warnings: string[] }}
+ *   `mesh` and `collision` are in the shared mesh contract, in world space.
+ *   `info` is the scene's JSON: { name, bounds, spawns, points, cameraViews,
+ *   triangles, collisionTriangles, chunks }; `bounds` is the box around both
+ *   meshes. `warnings` are the assets' own warnings and the budget's.
+ */
+export function meshScene({ scene, variants }) {
+  const meshed = new Map()
+  const visual = []
+  const solid = []
+  const warnings = []
+  for (const placement of scene.placements) {
+    const key = variantKey(placement)
+    if (!meshed.has(key)) {
+      const result = meshAsset(variants.get(key))
+      meshed.set(key, result)
+      warnings.push(...result.warnings.map((warning) => `${placement.asset}: ${warning}`))
+    }
+    const { mesh, collision } = meshed.get(key)
+    const move = { translate: placement.at, yaw: placement.yaw ?? 0 }
+    visual.push(transformMesh(mesh, move))
+    if (collision) solid.push(transformMesh(collision, move))
+  }
+  const { mesh, chunks } = sortIntoChunks(mergeMeshes(visual))
+  const collision = mergeMeshes(solid)
+  const info = {
+    name: scene.name,
+    bounds: enclose([mesh, collision].filter((part) => part.materials.length > 0).map(meshBounds)),
+    spawns: (scene.spawns ?? []).map(({ x, y, z, yaw = 0 }) => ({ x, y, z, yaw })),
+    points: scene.points ?? {},
+    cameraViews: scene.cameraViews ?? [],
+    triangles: mesh.materials.length,
+    collisionTriangles: collision.materials.length,
+    chunks,
+  }
+  warnings.push(...checkBudget(info))
+  return { mesh, collision, info, warnings }
+}
+
+/** The problems that must stop a bake: checkSpawns and checkBounds on a meshed scene. */
+export function checkScene(scene, { collision, info }) {
+  return [...checkSpawns(scene, collision), ...checkBounds(scene, info.bounds)]
+}
+
+// ---------------------------------------------------------------------------
+// The checks. Each returns a list of sentences; empty means no problem.
+
+/**
+ * Every placement names an asset that exists and gives a position made of
+ * numbers, and its yaw and seed, if it has them, are a number and a whole
+ * number. (The generator cuts a seed down to a whole number, so 1.5 would
+ * silently give the same shape as 1, and any text the same as 0.)
+ */
+export function checkPlacements(scene, assets) {
+  if (!Array.isArray(scene?.placements) || scene.placements.length === 0) {
+    return ['a scene needs a list of placements: [{ asset, at: [x, y, z], yaw }]']
+  }
+  const problems = []
+  scene.placements.forEach(({ asset, at, yaw = 0, seed = DEFAULT_SEED }, index) => {
+    const where = `placement ${index} ('${asset}')`
+    if (!Object.hasOwn(assets, asset)) problems.push(`${where}: there is no asset of that name`)
+    if (!isPosition(at)) problems.push(`${where}: 'at' must be [x, y, z]`)
+    if (!Number.isFinite(yaw)) problems.push(`${where}: 'yaw' must be a number of radians`)
+    if (!Number.isInteger(seed)) problems.push(`${where}: 'seed' must be a whole number`)
+  })
+  return problems
+}
+
+/**
+ * Every spawn stands on the collision mesh, with room for a player.
+ *
+ * A vertical line through the spawn must meet an upward-facing triangle
+ * within GROUND_TOLERANCE of the spawn's y: that is the ground. Above it the
+ * line must be free up to the top of a player's head, and it must not be
+ * INSIDE something taller than that either (the ground slab runs on under a
+ * wall, so "there is ground here" does not mean "there is room here"). A
+ * line is inside a solid when, going up, it leaves through more tops than it
+ * enters through undersides.
+ *
+ * The same goes for four more lines, one capsule radius away on each side,
+ * so a spawn with a shoulder in a wall is caught too; those allow the ground
+ * to be up to one kerb step higher, which is what a ramp looks like half a
+ * metre uphill.
+ *
+ * Five lines are a sample, not the whole capsule. Something narrower than
+ * the radius that stands between them goes unnoticed: a spawn 0.4 m from a
+ * lamp post passes. The character controller then pushes the player clear
+ * in its first ticks, so it is untidy, not broken; keep spawns a metre from
+ * thin things.
+ */
+export function checkSpawns(scene, collision) {
+  const spawns = scene.spawns ?? []
+  if (spawns.length === 0) return ['a scene needs at least one spawn: { x, y, z, yaw }']
+  const problems = []
+  spawns.forEach(({ x, y, z, yaw = 0 }, index) => {
+    const where = `spawn ${index} at (${x}, ${y}, ${z})`
+    if (![x, y, z, yaw].every(Number.isFinite)) {
+      problems.push(`${where}: x, y, z and yaw must be numbers`)
+      return
+    }
+    const hits = probe(collision, x, z)
+    if (!hits.some((hit) => hit.up && Math.abs(hit.y - y) <= GROUND_TOLERANCE)) {
+      const heights = hits.filter((hit) => hit.up).map((hit) => hit.y.toFixed(2))
+      problems.push(`${where}: no ground at that height (${heights.length > 0 ? `ground there is at y = ${heights.join(', ')}` : 'there is no ground below or above it'})`)
+      return
+    }
+    const top = y + PLAYER_HEIGHT
+    const lines = [
+      [0, 0, GROUND_TOLERANCE],
+      ...[[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => [dx * PLAYER_RADIUS, dz * PLAYER_RADIUS, CHARACTER_STEP_HEIGHT]),
+    ]
+    for (const [dx, dz, clearance] of lines) {
+      const above = probe(collision, x + dx, z + dz).filter((hit) => hit.y > y + clearance)
+      const blocker = above.find((hit) => hit.y < top)
+      const inside = above.filter((hit) => hit.up).length > above.length / 2
+      if (blocker) {
+        problems.push(`${where}: something at y = ${blocker.y.toFixed(2)} is in the 2 m a player needs above the ground`)
+      } else if (inside) {
+        problems.push(`${where}: it is inside something solid, or less than a capsule radius from it`)
+      }
+      if (blocker || inside) break
+    }
+  })
+  return problems
+}
+
+/**
+ * No spawn, named point or camera target lies outside the box around the
+ * scene's meshes, and each of them is three numbers. So is the position of a
+ * camera view, which may be anywhere: a view is often from above the scene.
+ */
+export function checkBounds(scene, bounds) {
+  const things = [
+    ...(scene.spawns ?? []).map(({ x, y, z }, index) => [`spawn ${index}`, [x, y, z]]),
+    ...Object.entries(scene.points ?? {}).map(([name, { x, y, z }]) => [`point '${name}'`, [x, y, z]]),
+    ...(scene.cameraViews ?? []).flatMap(({ name, position, target }) => [
+      [`the target of camera view '${name}'`, target],
+      [`the position of camera view '${name}'`, position, true],
+    ]),
+  ]
+  const problems = []
+  for (const [what, position, anywhere] of things) {
+    if (!isPosition(position)) {
+      problems.push(`${what} must be three numbers, got (${position})`)
+    } else if (!anywhere && !position.every((value, axis) => value >= bounds.min[axis] - GROUND_TOLERANCE && value <= bounds.max[axis] + GROUND_TOLERANCE)) {
+      problems.push(`${what} at (${position}) is outside the scene, which spans (${bounds.min.map(short)}) to (${bounds.max.map(short)})`)
+    }
+  }
+  return problems
+}
+
+/** Warnings, not problems: a mesh over its budget. Takes the scene's info (or any { triangles, collisionTriangles }). */
+export function checkBudget({ triangles, collisionTriangles }) {
+  const warnings = []
+  if (triangles > VISUAL_TRIANGLE_BUDGET) {
+    warnings.push(`${triangles} triangles to draw is over the budget of ${VISUAL_TRIANGLE_BUDGET}`)
+  }
+  if (collisionTriangles > COLLISION_TRIANGLE_BUDGET) {
+    warnings.push(`${collisionTriangles} collision triangles is over the budget of ${COLLISION_TRIANGLE_BUDGET}`)
+  }
+  return warnings
+}
+
+// ---------------------------------------------------------------------------
+
+// Two placements with the same key are copies of one baked asset.
+function variantKey({ asset, params = {}, seed = DEFAULT_SEED }) {
+  return JSON.stringify([asset, params, seed])
+}
+
+const short = (value) => Number(value.toFixed(2))
+
+// [x, y, z] as real numbers: not text, which JSON would carry into the game as it is.
+const isPosition = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite)
+
+// Where the vertical line through (x, z) meets a mesh: one { y, up } per
+// surface it passes through, `up` saying whether the surface faces upward
+// (something to stand on) or downward (a ceiling, or the underside of a slab).
+function probe({ positions: p }, x, z) {
+  const hits = []
+  for (let i = 0; i < p.length; i += 9) {
+    // Seen from above, the triangle a-b-c is a triangle in the XZ plane, and
+    // (u, v, w) are the weights that make (x, z) out of its corners. All
+    // three are positive exactly when the point is inside. `area` is twice
+    // the triangle's area seen from above: zero for a vertical triangle,
+    // which a vertical line cannot pass through, and positive for one that
+    // faces up (counter-clockwise from outside, so from above).
+    const ax = p[i] - p[i + 6]
+    const az = p[i + 2] - p[i + 8]
+    const bx = p[i + 3] - p[i + 6]
+    const bz = p[i + 5] - p[i + 8]
+    const area = az * bx - ax * bz
+    if (area === 0) continue
+    const px = x - p[i + 6]
+    const pz = z - p[i + 8]
+    const u = (pz * bx - px * bz) / area
+    const v = (az * px - ax * pz) / area
+    const w = 1 - u - v
+    if (u < -EDGE_TOLERANCE || v < -EDGE_TOLERANCE || w < -EDGE_TOLERANCE) continue
+    hits.push({ y: u * p[i + 1] + v * p[i + 4] + w * p[i + 7], up: area > 0 })
+  }
+  // A line through an edge or a corner meets every triangle around it, all
+  // at the same point: that is one surface, counted once.
+  return hits.filter((hit, i) => !hits.slice(0, i).some((other) => other.up === hit.up && Math.abs(other.y - hit.y) < 1e-6))
+}
+
+// Reorder a mesh so that the triangles of each CHUNK_SIZE square of the
+// ground plane are together, and describe the runs. A triangle belongs to the
+// square its centre is in; a large one reaches well outside it, which is why
+// each run records the real box around its triangles and not the square.
+// Runs go south to north (z), then east to west (x); inside a run triangles
+// keep the order they came in, so the result is the same on every run.
+function sortIntoChunks(mesh) {
+  const count = mesh.materials.length
+  const cell = (t, axis) => {
+    const i = t * 9 + axis
+    return Math.floor((mesh.positions[i] + mesh.positions[i + 3] + mesh.positions[i + 6]) / 3 / CHUNK_SIZE)
+  }
+  const cellX = Int32Array.from({ length: count }, (_, t) => cell(t, 0))
+  const cellZ = Int32Array.from({ length: count }, (_, t) => cell(t, 2))
+  const order = Array.from({ length: count }, (_, t) => t)
+  order.sort((a, b) => cellZ[a] - cellZ[b] || cellX[a] - cellX[b] || a - b)
+
+  const positions = new Float32Array(count * 9)
+  const materials = new Uint8Array(count)
+  const ranges = []
+  order.forEach((from, to) => {
+    positions.set(mesh.positions.subarray(from * 9, from * 9 + 9), to * 9)
+    materials[to] = mesh.materials[from]
+    const previous = order[to - 1]
+    if (to === 0 || cellX[from] !== cellX[previous] || cellZ[from] !== cellZ[previous]) ranges.push({ first: to, count: 0 })
+    ranges.at(-1).count++
+  })
+  for (const range of ranges) {
+    Object.assign(range, meshBounds({ positions: positions.subarray(range.first * 9, (range.first + range.count) * 9) }))
+  }
+  return { mesh: { positions, materials }, chunks: { size: CHUNK_SIZE, ranges } }
+}

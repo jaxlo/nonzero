@@ -15,8 +15,10 @@
 // metres with +Y up. Triangles are wound counter-clockwise when seen from
 // outside, which is what makes the renderer's back-face culling and per-face
 // normals come out right. materials holds one palette index (0..255) per
-// triangle. Asset code works with material names (A2); resolving a name to an
-// index is the bake's job, and this module only sees the index.
+// triangle. Asset code names its materials (A2), so every primitive takes a
+// material NAME from src/bake/palette.js ('metal.dark') and stores its index;
+// a name that is not in the palette stops the bake, as it does for an SDF
+// primitive. A bare index is accepted too, for code that has no name to give.
 //
 // HOW IT STAYS SAFE WITHOUT A MESHER. The argument for SDFs was that they
 // cannot produce an invalid surface. Hand-emitted triangles can, so the
@@ -38,6 +40,8 @@
 //     radius should fail the bake loudly, not produce an empty mesh.
 //   - Thin geometry is drawn only. It adds nothing to the collision mesh, so
 //     a grating needs a solid floor from elsewhere to be walked on.
+
+import { materialIndex } from './palette.js'
 
 const TAU = Math.PI * 2
 
@@ -88,8 +92,9 @@ function quad(out, a, b, c, d) {
 }
 
 function toMesh(out, material, name) {
+  if (typeof material === 'string') material = materialIndex(material) // throws on an unknown name
   if (!Number.isInteger(material) || material < 0 || material > 255) {
-    throw new RangeError(`${name}: material must be a palette index 0..255, got ${material}`)
+    throw new RangeError(`${name}: material must be a material name or a palette index 0..255, got ${material}`)
   }
   // One check catches every way a NaN can get in: a bad point or a bad size.
   // A NaN vertex would otherwise corrupt the world's bounding box silently.
@@ -150,7 +155,7 @@ function transport(u, from, to) {
  * @param {number[][]} path  at least two distinct [x, y, z] points
  * @param {number} radius    metres, to the corners of the cross-section
  * @param {object} [options]
- * @param {number} [options.material=0]       palette index 0..255
+ * @param {string|number} [options.material=0]       material name, or palette index 0..255
  * @param {number} [options.sides=6]          corners of the cross-section, >= 3
  * @param {boolean} [options.closedEnds=true] cap both ends; pass false when the
  *   ends are buried in other geometry and the caps would never be seen
@@ -304,7 +309,7 @@ export function cablePath(from, to, sag, segments = 6) {
  * @param {number[][]} corners  four [x, y, z] points around the quad, counter-clockwise
  *   when seen from the front
  * @param {object} [options]
- * @param {number} [options.material=0]        palette index 0..255
+ * @param {string|number} [options.material=0]        material name, or palette index 0..255
  * @param {number} [options.thickness=0]       metres; 0 gives a bare quad
  * @param {boolean} [options.doubleSided=true] bare quad only: also emit the back face
  * @returns {{positions: Float32Array, materials: Uint8Array}}
@@ -368,7 +373,7 @@ export function panel(corners, { material = 0, thickness = 0, doubleSided = true
  *
  * @param {number[][]} path  floor-level [x, y, z] points, at least two distinct
  * @param {object} [options]
- * @param {number} [options.material=0]  palette index 0..255
+ * @param {string|number} [options.material=0]  material name, or palette index 0..255
  * @param {number} [options.height=1.1]  metres from the path to the top rail's centre
  * @param {number} [options.spacing=2]   largest gap between posts, metres
  * @param {number} [options.rails=2]     number of rails, >= 1
@@ -429,7 +434,7 @@ export function railing(path, { material = 0, height = 1.1, spacing = 2, rails =
  * @param {number} sizeX  metres along X
  * @param {number} sizeZ  metres along Z
  * @param {object} [options]
- * @param {number} [options.material=0]  palette index 0..255
+ * @param {string|number} [options.material=0]  material name, or palette index 0..255
  * @param {number} [options.spacing=0.5] target distance between bar centres, metres
  * @param {number} [options.bar=0.05]    bar width, and depth of the main bars, metres
  * @returns {{positions: Float32Array, materials: Uint8Array}}

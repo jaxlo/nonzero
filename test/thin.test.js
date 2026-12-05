@@ -21,6 +21,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { tube, cablePath, panel, railing, grating, mergeMeshes, transformMesh } from '../src/bake/thin.js'
+import { materialIndex } from '../src/bake/palette.js'
 
 // ---------------------------------------------------------------------------
 // measurements
@@ -237,7 +238,22 @@ test('tube rejects input it cannot sweep', () => {
   assert.throws(() => tube([[0, 0, 0], [1, NaN, 0], [2, 0, 0], [3, 0, 0]], 0.1), /non-finite/)
   assert.throws(() => tube([[0, 0, 0], [1, 0, 0]], 0.1, { material: 256 }), RangeError)
   assert.throws(() => tube([[0, 0, 0], [1, 0, 0]], 0.1, { material: -1 }), RangeError)
-  assert.throws(() => tube([[0, 0, 0], [1, 0, 0]], 0.1, { material: 'neon.magenta' }), RangeError)
+  assert.throws(() => tube([[0, 0, 0], [1, 0, 0]], 0.1, { material: 1.5 }), RangeError)
+})
+
+test('a material may be given by its palette name, and an unknown name stops the bake', () => {
+  const path = [[0, 0, 0], [1, 0, 0]]
+  const index = materialIndex('neon.magenta')
+  assert.ok(index > 0, 'not the default material, or the test would prove nothing')
+  for (const mesh of [
+    tube(path, 0.1, { material: 'neon.magenta' }),
+    panel(SIGN, { material: 'neon.magenta' }),
+    railing(path, { material: 'neon.magenta' }),
+    grating(2, 2, { material: 'neon.magenta' }),
+  ]) {
+    assert.ok(mesh.materials.length > 0 && mesh.materials.every((m) => m === index))
+  }
+  assert.throws(() => tube(path, 0.1, { material: 'unobtainium' }), /unknown material "unobtainium"/)
 })
 
 test('cablePath runs from end to end and sags by the given amount at the middle', () => {
