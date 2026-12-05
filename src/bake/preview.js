@@ -7,9 +7,10 @@
 //   +-----------+-----------+   FRONT  camera on +Z looking at the front of
 //   |  FRONT    |  SIDE     |          the asset; +X is to the right
 //   +-----------+-----------+   SIDE   camera on +X; +Z is to the left
-//   |  TOP      |  3/4      |   TOP    camera above; +X right, +Z down the
+//   |  TOP      |  BACK 3/4 |   TOP    camera above; +X right, +Z down the
 //   +-----------+-----------+          page (the front edge is at the bottom)
-//                               3/4    from the front-right, above
+//                               BACK 3/4  from the back-left, above: the
+//                                      only view of the -Z and -X faces
 //
 // What every view contains, and why:
 //   - The mesh, flat shaded. The light is fixed in the world, so the six axis
@@ -73,13 +74,15 @@ const shade = (normal) => 0.25 + 0.75 * (0.5 + 0.5 * dot(normal, LIGHT))
 // A view is three unit vectors: which world directions are right and up on
 // screen, and the direction from the scene towards the camera (which is also
 // the depth axis: a larger value is nearer). right x up = toCamera.
-const FROM_FRONT_RIGHT = normalize([1, 0.8, 1])
-const QUARTER_RIGHT = normalize(cross([0, 1, 0], FROM_FRONT_RIGHT))
+// The fourth view looks from the back-left so that every side of an asset is
+// seen somewhere: FRONT and SIDE show +Z and +X, this one -Z and -X.
+const FROM_BACK_LEFT = normalize([-1, 0.8, -1])
+const QUARTER_RIGHT = normalize(cross([0, 1, 0], FROM_BACK_LEFT))
 const VIEWS = [
   { label: 'FRONT', right: [1, 0, 0], up: [0, 1, 0], toCamera: [0, 0, 1] },
   { label: 'SIDE', right: [0, 0, -1], up: [0, 1, 0], toCamera: [1, 0, 0] },
   { label: 'TOP', right: [1, 0, 0], up: [0, 0, -1], toCamera: [0, 1, 0] },
-  { label: '3/4', right: QUARTER_RIGHT, up: cross(FROM_FRONT_RIGHT, QUARTER_RIGHT), toCamera: FROM_FRONT_RIGHT },
+  { label: 'BACK 3/4', right: QUARTER_RIGHT, up: cross(FROM_BACK_LEFT, QUARTER_RIGHT), toCamera: FROM_BACK_LEFT },
 ]
 
 // A 3 x 5 dot font with just the characters the sheet needs. Each digit is
@@ -87,7 +90,7 @@ const VIEWS = [
 // 2 = middle, 1 = right): 'T' is 7,2,2,2,2 = a full top row over a stem.
 const FONT = {
   F: '74644', R: '65655', O: '75557', N: '57755', T: '72222', S: '74717', I: '72227', D: '65556',
-  E: '74647', P: '75744', 3: '71717', '/': '11244', 4: '55711', X: '55255', Y: '55222', Z: '71247',
+  E: '74647', P: '75744', B: '65656', A: '25755', C: '74447', K: '55655', ' ': '00000', 3: '71717', '/': '11244', 4: '55711', X: '55255', Y: '55222', Z: '71247',
 }
 
 // --- Drawing into a target ---------------------------------------------------

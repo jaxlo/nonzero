@@ -94,7 +94,7 @@ test('each view shows the faces that point at its camera', () => {
   assert.deepEqual(facesSeen(image, FRONT), [FACE.PLUS_Z])
   assert.deepEqual(facesSeen(image, SIDE), [FACE.PLUS_X])
   assert.deepEqual(facesSeen(image, TOP), [FACE.PLUS_Y])
-  assert.deepEqual(facesSeen(image, QUARTER), [FACE.PLUS_X, FACE.PLUS_Y, FACE.PLUS_Z])
+  assert.deepEqual(facesSeen(image, QUARTER), [FACE.MINUS_X, FACE.PLUS_Y, FACE.MINUS_Z], 'the back 3/4 view shows the two sides no other view does')
 })
 
 test('views are not mirrored: +X is right in FRONT and TOP, +Z is left in SIDE and down in TOP', () => {
@@ -113,7 +113,7 @@ test('views are not mirrored: +X is right in FRONT and TOP, +Z is left in SIDE a
   assert.ok(span(SIDE, ON_PLUS_Z, 'x').high < span(SIDE, FACE.PLUS_X, 'x').low, 'SIDE: +Z is to the left')
   assert.ok(span(TOP, ON_PLUS_X, 'x').low > span(TOP, FACE.PLUS_Y, 'x').high, 'TOP: +X is to the right')
   assert.ok(span(TOP, ON_PLUS_Z, 'y').low > span(TOP, FACE.PLUS_Y, 'y').high, 'TOP: +Z is down the page')
-  assert.ok(span(QUARTER, ON_PLUS_X, 'x').low > span(QUARTER, ON_PLUS_Z, 'x').high, '3/4: +X is right of +Z')
+  assert.ok(span(QUARTER, ON_PLUS_Z, 'x').low > span(QUARTER, ON_PLUS_X, 'x').high, 'BACK 3/4: seen from the back-left, +Z is right of +X')
 })
 
 test('the light makes the top brightest, then the front (+Z), then the side (+X)', () => {

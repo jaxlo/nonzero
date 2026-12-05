@@ -206,7 +206,7 @@ echo "$OUT"
 
 Open the PNG with the Read tool. How to read the sheet:
 
-- Four orthographic views at one shared scale: FRONT (camera on +Z, +X to the right), SIDE (camera on +X, +Z to the left), TOP (+X right, +Z down the page), 3/4 (from the front-right, above).
+- Four orthographic views at one shared scale: FRONT (camera on +Z, +X to the right), SIDE (camera on +X, +Z to the left), TOP (+X right, +Z down the page), BACK 3/4 (from the back-left, above: the only view of the -Z and -X faces).
 - The orange capsule is the player, 2 m tall and 1 m wide, standing on the ground beside the front-left corner of the mesh. Grid squares on the ground (a single line in FRONT and SIDE) are 1 m, or 10 m when the scene is wider than 40 m. The axes at the origin are one grid square long: X red, Y green, Z blue.
 - The light is fixed in the world: top faces are brightest, then +Z, +X, -X, -Z, and bottom faces darkest.
 - **Magenta** is a face seen from behind: inside-out winding, or a hole you are looking into.
