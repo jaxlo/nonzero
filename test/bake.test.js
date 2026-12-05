@@ -37,6 +37,34 @@ function writeAsset(dir, name, body) {
 }
 writeAsset.clock = Date.now()
 
+// Every corner of a baked mesh lies inside the bounds of the tree it was
+// meshed from. The bounds are 64-bit numbers and the mesh stores 32-bit
+// ones, so a face at 1.1 comes back as 1.10000002: allow a tenth of a
+// millimetre, far above that rounding (0.000004 m at 50 m from the origin)
+// and far below a real overshoot, which would be a fraction of a cell.
+const BOUNDS_TOLERANCE = 1e-4
+function assertInsideBounds(mesh, bounds, name) {
+  for (let i = 0; i < mesh.positions.length; i++) {
+    const axis = i % 3
+    const p = mesh.positions[i]
+    assert.ok(
+      p >= bounds.min[axis] - BOUNDS_TOLERANCE && p <= bounds.max[axis] + BOUNDS_TOLERANCE,
+      `${name} stays inside its bounds: ${p} on axis ${axis} is outside ${bounds.min[axis]} .. ${bounds.max[axis]}`
+    )
+  }
+}
+
+test('a face at a coordinate that float32 cannot hold exactly is still inside the bounds', async () => {
+  const assetsDir = tempDir()
+  const outDir = tempDir()
+  // The crate's sides are at x = -1.1 and 1.1, and the nearest float32 to 1.1 is 1.10000002.
+  writeAsset(assetsDir, 'crate', `{ build: () => translate([0, 0.5, 0], box([2.2, 1, 1], 'wood')) }`)
+  await bakeAll({ assetsDir, outDir })
+  const info = JSON.parse(readFileSync(path.join(outDir, 'crate.json'), 'utf8'))
+  assert.deepEqual(info.bounds, { min: [-1.1, 0, -0.5], max: [1.1, 1, 0.5] })
+  assertInsideBounds(decodeMesh(readFileSync(path.join(outDir, 'crate.mesh.bin'))), info.bounds, 'crate')
+})
+
 test('the demo assets bake into decodable, outward-facing meshes, with the thin-feature warning where it belongs', async () => {
   const outDir = tempDir()
   const seen = []
@@ -66,10 +94,7 @@ test('the demo assets bake into decodable, outward-facing meshes, with the thin-
     assert.equal(info.report.triangles, triangles)
     assert.equal(info.report.closed, true, `${name} is a closed surface`)
     assert.ok(info.report.signedVolume > 0, `${name} is reported as facing outward`)
-    for (let i = 0; i < mesh.positions.length; i++) {
-      const axis = i % 3
-      assert.ok(mesh.positions[i] >= info.bounds.min[axis] && mesh.positions[i] <= info.bounds.max[axis], `${name} stays inside its bounds`)
-    }
+    assertInsideBounds(mesh, info.bounds, name)
   }
 
   const warnings = Object.fromEntries(results.map((r) => [r.name, r.warnings]))
