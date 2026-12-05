@@ -23,12 +23,14 @@
 //   root/stack        the dead cooling stack (replaces root-stack)
 //   root/fig          the strangler fig's columns, limbs and trunk
 //   root/canopy       its crown of layered pads, aerial roots and lanterns
+//   root/undergrowth  ferns and shrubs at the stack's foot and the foot of
+//                     the first riser, green at a player's height
 //   root/great-root   two roots that cross the treads to the plaza, on the
 //                     south-west and south-east diagonals, framing the shrine
 //                     on the stack's south face as a player spawns
 //   root/grove-bed    the two raised beds between the court and the market
 //                     (replace grove-bed-north and grove-bed-south)
-// The stack, the fig and the canopy stand on the court floor (world y = -1),
+// The stack, the fig, the canopy and the undergrowth stand on the court floor (world y = -1),
 // so they are placed at y = -1. Bearings are yaws: +X is WEST.
 
 const DEG = Math.PI / 180
@@ -50,6 +52,7 @@ export default {
     { asset: 'root/stack', at: [0, FLOOR, 0], yaw: 0, seed: 2 },
     { asset: 'root/fig', at: [0, FLOOR, 0], yaw: 0, seed: 3 },
     { asset: 'root/canopy', at: [0, FLOOR, 0], yaw: 0, seed: 4 },
+    { asset: 'root/undergrowth', at: [0, FLOOR, 0], yaw: 0, seed: 11 },
     greatRoot(135 * DEG, 5),
     greatRoot(-135 * DEG, 6),
     // The grove beds: 4 x 9 m, 1 m tall, either side of the Root's east-west
