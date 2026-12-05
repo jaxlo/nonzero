@@ -35,6 +35,13 @@ also respawns you. The top-right HUD shows frame rate, player count, ping,
 and two netcode diagnostics: how many times the server has corrected your
 predicted position, and how many of your inputs it has not acknowledged yet.
 
+**P** opens the profiler panel: a frame-time graph, the CPU time of each
+stage of a frame, draw calls, the resolution scale, and a control for every
+switchable feature (resolution, a wireframe-only view, and up to 1000 fake
+players that exist only in your browser, for measuring what a crowd costs to
+draw). Opening it frees the mouse for the controls; click the game to carry
+on. See "Features and the profiler" in [CLAUDE.md](CLAUDE.md).
+
 ## How it works
 
 The server owns the truth. Clients only ever send **inputs** ("during tick 812
