@@ -15,12 +15,13 @@
 // Most rules are questions about what is above and below a spot on the map.
 // So the site is cut into square cells of 0.5 m, and for each cell the checker
 // records its COLUMN: every solid thing whose outline contains the cell's
-// centre, as a vertical interval { name, bottom, top, walkable, deck }. A building is
-// one tall interval; the ground is an interval from -4 m up to 0; a catwalk
-// deck is a thin interval at +6 m; a ramp is an interval whose top depends on
-// where along the ramp the cell is. Props count as solid boxes of their
-// kind's nominal size. Volumes of kind `lane` and `prop-area` are air and do
-// not appear in columns.
+// centre, as a vertical interval { name, bottom, top, walkable, deck }. A
+// building is one tall interval; the ground is an interval from -4 m up to
+// 0; a catwalk deck is a thin interval at +6 m (and the only kind with
+// `deck` set); a ramp is an interval whose top depends on where along the
+// ramp the cell is. Props count as solid boxes of their kind's nominal size.
+// Volumes of kind `lane` and `prop-area` are air and do not appear in
+// columns.
 //
 // With columns in hand the rules are short:
 //   - two intervals in one column that overlap vertically are two solids in
@@ -197,7 +198,7 @@ function gridOf(scene, cell = RULES.cell) {
       for (let i = i0; i <= i1; i++) {
         const [x, z] = centre(i, j)
         if (!contains(s.outline, x, z) || s.holes.some((h) => contains(h, x, z))) continue
-        columns[i + j * nx].push({ name: s.name, bottom: s.bottom, top: s.topAt(x, z), walkable: s.walkable, deck: s.deck === true })
+        columns[i + j * nx].push({ name: s.name, bottom: s.bottom, top: s.topAt(x, z), walkable: s.walkable, deck: s.deck })
       }
     }
   }
