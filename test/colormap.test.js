@@ -112,6 +112,42 @@ test('the mood is dim even at noon, and night is a change of tone, not darkness'
   assert.ok(luminance(cell(colormap, NIGHT, 0, white)) > 0.05, 'the darkest night level of white is still readable')
 })
 
+test('each keyframe lights white in its own tone: peach dawn, green-yellow noon, pink dusk, cyan night', () => {
+  // Pins which mood belongs to which keyframe name: with dawn and dusk
+  // swapped, every other test here would still pass.
+  const lit = (keyframe) => cell(colormap, keyframe, LIT, indexOf('white'))
+  /** The channel names from strongest to weakest, e.g. 'rgb' for a warm colour. */
+  const tone = (keyframe) => {
+    const [r, g, b] = lit(keyframe)
+    return Object.entries({ r, g, b }).sort((x, y) => y[1] - x[1]).map(([channel]) => channel).join('')
+  }
+  assert.equal(tone(DAWN), 'rgb', `dawn ${lit(DAWN)}`)
+  assert.equal(tone(NOON), 'grb', `noon ${lit(NOON)}`)
+  assert.equal(tone(DUSK), 'rbg', `dusk ${lit(DUSK)}`)
+  assert.equal(tone(NIGHT), 'bgr', `night ${lit(NIGHT)}`)
+})
+
+test('black stays black at every level and time of day', () => {
+  for (let keyframe = 0; keyframe < colormap.keyframes; keyframe++) {
+    for (let level = 0; level <= LIT; level++) assert.deepEqual(cell(colormap, keyframe, level, indexOf('black')), [0, 0, 0, 0])
+  }
+})
+
+test('a full palette of 256 fills every entry, the last one included', () => {
+  const full = Array.from({ length: 256 }, (_, i) => ({ name: `c${i}`, rgb: [i, 255 - i, 128], emissive: i === 255 }))
+  const map = buildColormap(full)
+  // Emissive at night is the palette colour itself, which identifies the entry.
+  assert.deepEqual(cell(map, NIGHT, 0, 255), [255, 0, 128, 255])
+  assert.deepEqual(cell(map, NIGHT, LIT, 255), [255, 0, 128, 255])
+  for (let entry = 0; entry < 255; entry++) {
+    const [r, g, , a] = cell(map, NOON, LIT, entry)
+    assert.equal(a, 0, `entry ${entry}`)
+    // Red rises and green falls with the index, so a shifted or missing entry shows.
+    if (entry > 0) assert.ok(r >= cell(map, NOON, LIT, entry - 1)[0] && g <= cell(map, NOON, LIT, entry - 1)[1], `entry ${entry}`)
+  }
+  assert.ok(cell(map, NOON, LIT, 0)[1] > 200 && cell(map, NOON, LIT, 254)[0] > 200)
+})
+
 test('emissive entries ignore the light level and are marked in alpha', () => {
   SAMPLE_PALETTE.forEach(({ name, emissive }, entry) => {
     for (let keyframe = 0; keyframe < colormap.keyframes; keyframe++) {
