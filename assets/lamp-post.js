@@ -20,11 +20,19 @@
 //
 // The lamp itself is a 'neon.amber' sphere: an emissive palette entry, so it
 // will stay bright at night once the world shader exists.
+//
+// What a player bumps into is not this mesh. At 5 cm cells it is thousands
+// of triangles, most of them in the arm and the lamp 4 m up where nobody
+// reaches, and the physics engine would walk all of them. So build() also
+// returns a `collisionTree`: one plain post as wide as the foot, meshed on a
+// coarser grid (`collisionCellSize`). src/bake/asset.js describes the
+// options.
 
 import { box, capsule, cylinder, smoothUnion, sphere, translate, union } from '../src/bake/sdf.js'
 
 export default {
   cellSize: 0.05,
+  collisionCellSize: 0.125,
 
   build({ height = 4 } = {}) {
     const foot = translate([0, 0.2, 0], cylinder(0.18, 0.4, 'metal.dark'))
@@ -38,6 +46,9 @@ export default {
     const stayWire = capsule([0.07, height - 1, 0], [0.65, height + 0.05, 0], 0.012, 'rubber')
 
     // The foot flares into the pole; everything else just touches.
-    return union(smoothUnion(0.15, foot, pole), arm, hood, lamp, stayWire)
+    return {
+      tree: union(smoothUnion(0.15, foot, pole), arm, hood, lamp, stayWire),
+      collisionTree: translate([0, height / 2, 0], cylinder(0.18, height)),
+    }
   },
 }
