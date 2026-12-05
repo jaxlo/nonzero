@@ -68,3 +68,12 @@ test('paletteRGB is 256 RGB triples indexed by palette index, black past the end
   assert.deepEqual([...rgb.subarray(magenta * 3, magenta * 3 + 3)], [0xff, 0x2b, 0xd6])
   assert.deepEqual([...rgb.subarray(PALETTE.length * 3)], new Array((256 - PALETTE.length) * 3).fill(0))
 })
+
+test('every material has its line in docs/authoring.md, the authors\' vocabulary', async () => {
+  // Authors pick names from that table; a name appended here without a line
+  // there is a colour nobody knows to use.
+  const { readFile } = await import('node:fs/promises')
+  const doc = await readFile(new URL('../docs/authoring.md', import.meta.url), 'utf8')
+  const missing = PALETTE.map((entry) => entry.name).filter((name) => !doc.includes(`\`${name}\``))
+  assert.deepEqual(missing, [], 'add these to section 6 of docs/authoring.md')
+})
