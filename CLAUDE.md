@@ -67,7 +67,7 @@ The report (`<file>.json`):
 
 ### Debug URL parameters
 
-Defined in `src/client/debug.js`. All of them are ignored unless the URL contains `debug`.
+Defined in `src/client/debug.js`. All of them are ignored unless the URL contains `debug`. (`set=` and `panel`, described under "Features and the profiler" below, work with or without it.)
 
 | Parameter | Effect |
 |---|---|
@@ -77,7 +77,7 @@ Defined in `src/client/debug.js`. All of them are ignored unless the URL contain
 
 A script is a comma-separated list of `<letters>:<seconds>` steps, played in order from the moment the server's welcome arrives; afterwards the player stands still. Letters: `w a s d` are the movement keys, `q` / `e` turn left / right at 90 degrees per second (they stand in for the mouse), `r` presses R once at the start of the step, `-` holds nothing. Steps are counted in ticks, so a script always produces the same inputs.
 
-`state` holds: `connected`, `playerId`, `spawn`, `position`, `velocity`, `grounded`, `yaw`, `scriptDone`, `remotes` (id to drawn position of every other player), `corrections`, `largestMismatch`, `pending`, `hud` (the HUD text), `drawCalls`, `triangles`, `gpu`. When a new feature has something worth checking, add a field there; keep the hooks themselves few.
+`state` holds: `connected`, `playerId`, `spawn`, `position`, `velocity`, `grounded`, `yaw`, `scriptDone`, `remotes` (id to drawn position of every other player, fake players included as `fake-N`), `corrections`, `largestMismatch`, `pending`, `hud` (the HUD text), `features` (name to current value of every registered feature), `profiler` (`frameMs`, `simMs`, `sceneMs`, `renderMs` averaged over half a second, plus `gpuMs`, `drawCalls`, `triangles`; null in the first half second), `drawCalls`, `triangles`, `gpu`. When a new feature has something worth checking, add a field there; keep the hooks themselves few.
 
 Geometry to aim the camera with: +Y is up, yaw 0 faces +Z, the floor spans -20 to 20 on x and z with its top at y = 0, a standing player's centre is at y = 1.02 (the capsule hovers `CHARACTER_SKIN` above the ground), and players spawn at random within 4 units of the origin.
 
@@ -90,6 +90,9 @@ node scripts/shot.mjs --url 'http://127.0.0.1:9100/?debug&script=w:0.5,wq:4' --o
 
 # Walk off the +Z edge, fall, and respawn (side view of the edge)
 node scripts/shot.mjs --url 'http://127.0.0.1:9100/?debug&cam=40,4,24,0,-8,24&script=w:3.5' --out "$OUT/fall.png" --wait 8000
+
+# The profiler panel open, 200 fake players, the wireframe-only view, half resolution
+node scripts/shot.mjs --url 'http://127.0.0.1:9100/?debug&panel&cam=0,25,-25,0,0,0&set=fakePlayers:200,wireframe:1,resolution:0.5' --out "$OUT/crowd.png" --wait 5000
 
 # Two players: start the one being watched first, in the background, with the LONGER wait
 # (a client is gone as soon as its own picture is taken), then photograph it from the other.
@@ -105,11 +108,40 @@ Things that look like bugs and are not:
 
 - Players walk straight through each other. That is the design (design.md D20), and it is why a crowd causes no corrections.
 - Four Firefoxes at once load this machine enough to add real jitter. Two at a time is fine.
+- On a busy machine a single client sometimes shows 1 to 3 corrections, each about one tick of motion (0.33 while walking, 0.08 while falling onto the floor at start-up). One frame of 60 ms or more, or a stalled server tick, is enough. Measured on 2026-12-05 with other agents working on the machine (load average 3 to 9): 5 of 32 runs of the code before the profiler existed, 7 of 50 runs with it. Rerun on a quiet machine before suspecting the code.
+- Spawning a large crowd of fake players at once can cost long frames while their meshes are created (133 and 186 ms seen with `set=fakePlayers:1000` on a loaded machine, none with 50), and `resolution:auto` may then dip one step for a second. Do not combine a big crowd with a script when checking that corrections stay 0.
 - `[client] Pointer lock failed` appears in `errors` only if something clicks the canvas: a headless window has no focus, so pointer lock, mouse look and Esc cannot be exercised here. Scripted input bypasses `client/input.js` entirely; the real key handlers are covered by `test/client-input.test.js`.
 
-Facts about headless Firefox 161 on the development machine: WebGL2 runs on the real GPU (`state.gpu` reads "Intel(R) HD Graphics, or similar"; "llvmpipe" there would mean software rendering) while the page is composited in software; `requestAnimationFrame` is capped at 60 Hz, so the HUD's FPS cannot show headroom above that; `EXT_disjoint_timer_query_webgl2` is not available.
+Facts about headless Firefox 161 on the development machine: WebGL2 runs on the real GPU (`state.gpu` reads "Intel(R) HD Graphics, or similar"; "llvmpipe" there would mean software rendering) while the page is composited in software; `requestAnimationFrame` is capped at 60 Hz, so the HUD's FPS cannot show headroom above that; `performance.now()` is rounded to 1 ms, so the profiler's CPU stages are averages of zeros and ones (fine over half a second, meaningless for one frame); no GPU timer extension is available with a default profile (the profiler shows `gpu n/a`), but setting `webgl.enable-privileged-extensions` in the profile exposes `EXT_disjoint_timer_query`, which `client/gpu-timer.js` accepts.
 
 Checked this way on 2026-12-05 (replacing manual checks 1, 2 and part of 3 and 5 in handoff.md section 7): the scene renders, two clients connect and each draws the other at the other's exact position, corrections stay 0 while walking and turning, R and falling off the floor both return the player to its spawn without a correction, a window blur stops a held key, and Ctrl+R is left to the browser. Repeated after the move to the kinematic character controller: walking, turning, R and falling off all end grounded at y = 1.02 with 0 corrections, also with two players moving at once. Still unchecked: pointer lock and mouse look, Esc while moving, behaviour under network throttling, and the container image.
+
+### Features and the profiler
+
+Anything that can be switched or tuned while the game runs is a **feature**: a named boolean, choice or range registered in `src/client/features.js` (its header documents the whole API). Registering one gives it a control in the profiler panel and a URL override. New visual work should register a feature for every effect, so its cost can be measured by switching it off (design.md D15):
+
+```js
+features.boolean('fog', true, (on) => { material.uniforms.fogOn.value = on })
+```
+
+The callback runs once at registration and on every change. Register in `client/main.js` above the "Features and profiler" check for unknown names.
+
+| URL parameter | Effect |
+|---|---|
+| `set=name:value,name:value` | presets features: booleans as `1`/`0`, choices by option, ranges as a number. A bad value throws and an unknown name is a `console.error`, so either lands in the report's `errors`. |
+| `panel` | opens the profiler panel at start (nobody can press P in a headless browser) |
+
+Features so far:
+
+| Name | Values | Effect |
+|---|---|---|
+| `resolution` | `auto` (default), `1`, `0.85`, `0.7`, `0.6`, `0.5` | drawing-buffer scale. `auto` is dynamic resolution (`client/resolution.js`): one step down when the median frame of the last second is over 36 ms, one step up when under 22 ms. A number pins it; pin it when comparing frame times. |
+| `wireframe` | `0` (default), `1` | wireframe-only view through `scene.overrideMaterial`. Lines (forward markers) are not drawn in it, and custom vertex shaders are bypassed. |
+| `fakePlayers` | `0` (default) to `1000` | client-side crowd fed into `client/remote-players.js` like real remotes (`client/fake-players.js`). Rendering only: no network, no physics. They count in the HUD's player number. |
+
+The panel (`client/profiler.js`, key P) shows a frame-time graph, `frame` (frame to frame, everything included), the CPU stages `sim` / `scene` / `render` timed in `client/loop.js`, `gpu`, draw calls and triangles, and the scale with the drawing-buffer size. `render` is the CPU cost of `renderer.render()`, not the GPU's drawing time. A long `frame` with short stages means GPU-bound or waiting for vsync. Dynamic resolution cannot tell a slow GPU from a slow CPU: when draw calls are the bottleneck it lowers the scale without gaining anything.
+
+Measured in headless Firefox on the development machine (2026-12-05, capsule-and-line remotes, 2 draw calls each): 200 fake players are 406 draw calls, about 2.3 ms in `render` and 1.1 ms of GPU time; 1000 are 2006 draw calls, about 10 ms and 6.9 ms; both still 60 FPS.
 
 ## Looking at a mesh
 
@@ -153,7 +185,7 @@ Tests: `png`, `report` and `preview` (the last reads the sheet's pixels back; ha
 - `shared/` is imported by both sides and is the point of the design: anything that affects a player's motion lives here so client prediction and server authority run the same code. `constants.js` (every shared tunable, with reasoning; the render-only tunables for correction smoothing and the clock estimate sit at the top of `client/smoothing.js` and `client/clock.js`), `physics.js` (builds the world from a level description, and a player's character), `orientation.js`, `movement.js`, `rules.js` (the per-tick sequence), `input.js`, `protocol.js`, `timestep.js`.
 - `server/`: `game.js` is the transport-free simulation (`createGame()` with a plain `tick()`), `loop.js` the stoppable timer, `network.js` wires any `ws.WebSocketServer` to the game, `input-queue.js` the per-player input policy, `players.js` the registry. `index.js` is the dev entry (standalone WebSocket server on `WS_PORT`).
 - `src/prod.js` is the production entry: one HTTP server for `dist/` plus WebSocket upgrades on `WS_PATH`, reusing the same three server modules. Only static serving and shutdown live here.
-- `client/`: `main.js` wires everything; `loop.js` runs fixed ticks inside requestAnimationFrame; `prediction.js`, `smoothing.js`, `clock.js`, `remote-players.js`, `input.js`, `network.js`, `renderer.js`, `hud.js`, `physics.js`, `player.js`; `debug.js` holds the `?debug` hooks (fixed camera, scripted input), see "Looking at the game".
+- `client/`: `main.js` wires everything; `loop.js` runs fixed ticks inside requestAnimationFrame and times the stages of a frame; `prediction.js`, `smoothing.js`, `clock.js`, `remote-players.js`, `input.js`, `network.js`, `renderer.js`, `hud.js`, `physics.js`, `player.js`; `debug.js` holds the `?debug` hooks (fixed camera, scripted input), see "Looking at the game". The measuring tools are `features.js` (the registry of runtime switches), `profiler.js` (the panel, key P), `resolution.js` (the dynamic-resolution decision, no DOM), `gpu-timer.js` and `fake-players.js`, see "Features and the profiler".
 - `scripts/shot.mjs` (outside `src/`) is the headless-Firefox screenshot tool.
 
 ### The per-tick contract (why prediction is exact)
@@ -192,7 +224,7 @@ Defined once in `shared/protocol.js` (JSON). `parseClientMessage()` is the only 
 
 All under `test/`, run by `npm test`:
 
-- Unit tests against real Rapier worlds: `orientation`, `movement`, `rules`, `physics`, `character` (slopes, kerbs, walls and ledges on the synthetic level in `test/helpers/level.js`, and prediction against a crowded server on it), `input-queue`, `prediction`, `smoothing`, `clock`, `protocol`, `client-input` (EventTarget fakes), `client-network`, `debug` (URL parsing and scripted input), `shot` (the screenshot tool's command line only; no browser).
+- Unit tests against real Rapier worlds: `orientation`, `movement`, `rules`, `physics`, `character` (slopes, kerbs, walls and ledges on the synthetic level in `test/helpers/level.js`, and prediction against a crowded server on it), `input-queue`, `prediction`, `smoothing`, `clock`, `protocol`, `client-input` (EventTarget fakes), `client-network`, `debug` (URL parsing and scripted input), `shot` (the screenshot tool's command line only; no browser), `features`, `resolution` (made-up frame times), `gpu-timer` (a fake WebGL context), `fake-players` (against the real `remote-players.js`). The profiler panel itself is DOM and has no unit test; it is checked with screenshots.
 - `server.test.js` starts the real server in-process on a free port and talks to it with `ws` clients (`test/helpers/ws-client.js` has promise helpers). `prod.test.js` runs `src/prod.js` as a child process with `PORT=0` and a temporary dist directory.
 - `acceptance.test.js` is the whole-system simulation in **virtual time**: real server and client stacks over a simulated link with seeded jitter and hitches. It encodes what "no jitter" means (zero corrections on an ideal link, one-tick corrections at most under jitter, no frozen or jumping remotes, bounded backlogs, respawns without corrections, and zero corrections on a ramp and a kerb). Add a scenario there when changing netcode behaviour; its client reproduces `client/loop.js` logic, so keep the two in step.
 

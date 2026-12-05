@@ -8,9 +8,14 @@
 //
 // With `?debug` in the URL, the hooks in client/debug.js apply: a fixed
 // camera, scripted input, and window.debugState() for scripts/shot.mjs.
+//
+// Anything that can be switched or tuned while the game runs is registered
+// in the feature registry (client/features.js) and shows up in the profiler
+// panel (client/profiler.js, press P). `?set=name:value,...` presets features
+// and `?panel` opens the panel, with or without `?debug`.
 
 import { initClientPhysics } from './physics.js'
-import { createRenderer, createFloor } from './renderer.js'
+import { createRenderer, createFloor, setWireframeOnly } from './renderer.js'
 import { createInput } from './input.js'
 import { startClientLoop } from './loop.js'
 import { createNetwork } from './network.js'
@@ -18,6 +23,11 @@ import { createClock } from './clock.js'
 import { createPredictor } from './prediction.js'
 import { createRemotePlayers } from './remote-players.js'
 import { createHud } from './hud.js'
+import { createFeatures } from './features.js'
+import { createProfiler } from './profiler.js'
+import { createResolutionController, SCALE_STEPS } from './resolution.js'
+import { createFakePlayers } from './fake-players.js'
+import { createGpuTimer } from './gpu-timer.js'
 import { parseDebugParams, createScriptedInput } from './debug.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
 import { setCharacterState } from '../shared/physics.js'
@@ -35,6 +45,7 @@ const script = debug?.script ? createScriptedInput(debug.script) : null
 const input = script ?? createInput({ canvas })
 const hudElement = document.getElementById('hud')
 const hud = createHud(hudElement)
+const features = createFeatures(location.search)
 
 const { world, character } = await initClientPhysics()
 const playerBody = character.body // the loop only reads its position
@@ -99,6 +110,50 @@ const pingInterval = setInterval(() => {
   if (network.isConnected()) network.send(buildPingMessage(performance.now() / 1000))
 }, 1000)
 
+// --- Features and profiler ---------------------------------------------------
+
+// Resolution scale (design.md D3). 'auto' lets the controller in
+// client/resolution.js lower the scale when frames are slow and raise it
+// again when they are fast; a number pins it, which is what a measurement
+// wants. A scale of 1 is one rendered pixel per CSS pixel, as before.
+let pinnedScale = null
+let resolutionController = createResolutionController()
+features.choice('resolution', ['auto', ...SCALE_STEPS.map(String).reverse()], 'auto', (mode) => {
+  pinnedScale = mode === 'auto' ? null : Number(mode)
+  resolutionController = createResolutionController() // auto starts over from full resolution
+})
+
+/** Called at the start of every frame, before drawing: resizing clears the canvas. */
+function applyResolution(frameMs) {
+  const scale = pinnedScale ?? resolutionController.frame(frameMs)
+  // Three.js reallocates the drawing buffer on every setPixelRatio call, even
+  // for an unchanged value, so only call it on a real change.
+  if (scale !== renderer.getPixelRatio()) renderer.setPixelRatio(scale)
+}
+
+features.boolean('wireframe', false, (on) => setWireframeOnly(scene, on))
+
+// A crowd that exists only in this browser, to measure what drawing one costs
+// (design.md D13). Nothing is sent to the server.
+const fakePlayers = createFakePlayers({ remotePlayers, clock })
+features.range('fakePlayers', { min: 0, max: 1000, step: 10 }, 0, fakePlayers.setCount)
+
+// Register features above this line (or in the modules created above), so
+// that the check for misspelt names in `?set=` sees all of them.
+const unknownFeatures = features.unknownOverrides()
+if (unknownFeatures.length > 0) {
+  console.error(`[client] ?set= names no feature: ${unknownFeatures.join(', ')}`)
+}
+
+const gpuTimer = createGpuTimer(renderer.getContext()) // null in browsers without the timer extension
+const profiler = createProfiler({
+  element: document.getElementById('profiler'),
+  renderer,
+  features,
+  gpuTimer,
+  open: new URLSearchParams(location.search).has('panel'),
+})
+
 // --- Start the loop ----------------------------------------------------------
 
 const loop = startClientLoop({
@@ -106,7 +161,10 @@ const loop = startClientLoop({
   input, network, predictor, remotePlayers,
   isReady: () => localPlayerId !== null,
   fixedCamera: debug?.camera,
-  onFrame: () => {
+  gpuTimer,
+  onFrame: (timings) => {
+    profiler.frame(timings)
+    applyResolution(timings.frameMs)
     hud.frame()
     hud.update(() => ({
       connected: localPlayerId !== null,
@@ -143,6 +201,8 @@ if (debug) {
       largestMismatch: predictor.stats.largestMismatch,
       pending: predictor.pending,
       hud: hudElement.textContent,
+      features: Object.fromEntries(features.list().map((f) => [f.name, f.value])),
+      profiler: profiler.stats(), // frameMs, simMs, sceneMs, renderMs (half-second averages), gpuMs, drawCalls, triangles
       drawCalls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
       // "llvmpipe" or "SwiftShader" here means software rendering, and frame

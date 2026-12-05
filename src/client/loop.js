@@ -21,6 +21,14 @@
 // (client/smoothing.js) so the drawn player glides to the corrected place over
 // a few frames instead of popping. The camera follows the drawn position, so
 // it glides too.
+//
+// The loop also times itself for the profiler (client/profiler.js): how long
+// the frame took in total and how much of that was spent on the CPU in each of
+// three stages (fixed ticks, scene update, render submit). onFrame receives
+// those numbers for the frame that just ENDED, at the start of the next one,
+// before anything is drawn. That order matters: a listener may resize the
+// drawing buffer (dynamic resolution), which clears the canvas, and a canvas
+// cleared after its frame was drawn would be shown blank.
 
 import { FixedTimestepAccumulator } from '../shared/timestep.js'
 import { orientationFromYawPitch, getCameraBasisFromYaw } from '../shared/orientation.js'
@@ -41,18 +49,23 @@ export function startClientLoop({
   playerBody, playerMesh, camera, renderer, scene,
   input, network, predictor, remotePlayers, isReady, onFrame,
   fixedCamera = null, // debug only: { position: [x,y,z], target: [x,y,z] }, see client/debug.js
+  gpuTimer = null,    // from client/gpu-timer.js; null where the browser cannot time the GPU
 }) {
   const acc = new FixedTimestepAccumulator()
   const smoother = createCorrectionSmoother()
   let prevPos = { ...playerBody.translation() }
   let lastTime = performance.now()
+  let stages = { simMs: 0, sceneMs: 0, renderMs: 0 } // CPU time per stage of the previous frame
 
   function renderLoop() {
     const now = performance.now()
+    if (onFrame) onFrame({ frameMs: now - lastTime, ...stages })
     const frameDt = Math.min((now - lastTime) / 1000, MAX_FRAME_DELTA)
     acc.update(frameDt)
     lastTime = now
 
+    // --- Simulate ---
+    const simStart = performance.now() // after onFrame, so its own cost is in no stage
     let steps = 0
     while (acc.shouldStep() && steps < MAX_STEPS_PER_FRAME) {
       prevPos = { ...playerBody.translation() }
@@ -70,7 +83,8 @@ export function startClientLoop({
     }
     if (acc.shouldStep()) acc.reset() // still behind after the cap: shed the backlog
 
-    // --- Render ---
+    // --- Update the scene ---
+    const sceneStart = performance.now()
     const alpha = acc.alpha()
     const cur = playerBody.translation()
     const visual = smoother.advance(frameDt) // fading remainder of recent corrections
@@ -98,8 +112,17 @@ export function startClientLoop({
     }
 
     remotePlayers.update()
+
+    // --- Render ---
+    // "Render" is the CPU side only: Three.js walking the scene and issuing
+    // WebGL calls. The GPU does the actual drawing later, on its own time,
+    // which only the GPU timer can see.
+    const renderStart = performance.now()
+    gpuTimer?.begin()
     renderer.render(scene, camera)
-    if (onFrame) onFrame()
+    gpuTimer?.end()
+    const renderEnd = performance.now()
+    stages = { simMs: sceneStart - simStart, sceneMs: renderStart - sceneStart, renderMs: renderEnd - renderStart }
     requestAnimationFrame(renderLoop)
   }
 

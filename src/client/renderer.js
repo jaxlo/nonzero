@@ -50,3 +50,27 @@ export function createFloor(scene) {
     }
   }
 }
+
+// The one material of the wireframe-only view. A single colour, so the view
+// is recognisable at a glance even in a scene that is already made of lines.
+const WIREFRAME_MATERIAL = new THREE.MeshBasicMaterial({ color: 0x33ff88, wireframe: true })
+
+/**
+ * Wireframe-only view: draw every object as the edges of its triangles, to
+ * see how dense a mesh is and to take fragment shading out of the frame time.
+ *
+ * It uses Three.js's scene.overrideMaterial, which swaps the material of
+ * everything at draw time. That is why it works for whatever is in the scene,
+ * including objects added while it is on, and why turning it off needs no
+ * bookkeeping. The price is twofold. The override replaces each object's own
+ * shader, so anything a custom vertex shader does (moving vertices, posing an
+ * avatar) is not shown; such an object appears as its untransformed geometry.
+ * And THREE.Line objects (the players' forward markers) disappear: Three.js
+ * builds a wireframe from an object's triangles, and a line has none.
+ *
+ * @param {THREE.Scene} scene
+ * @param {boolean} on
+ */
+export function setWireframeOnly(scene, on) {
+  scene.overrideMaterial = on ? WIREFRAME_MATERIAL : null
+}

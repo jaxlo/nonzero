@@ -9,12 +9,21 @@
 		canvas.webgl { display: block; width: 100vw; height: 100vh; cursor: pointer; }
 		#hud { position: fixed; top: 10px; right: 10px; color: white; font-family: monospace; z-index: 100; pointer-events: none; text-shadow: 2px 2px 5px purple; }
 		#help { position: fixed; bottom: 10px; left: 10px; color: #ccc; font-family: monospace; z-index: 100; pointer-events: none; text-shadow: 2px 2px 5px purple; }
+		/* The profiler panel (src/client/profiler.js). Unlike the HUD it takes mouse input. No `display` here: that would defeat the `hidden` attribute. */
+		#profiler { position: fixed; top: 10px; left: 10px; z-index: 100; padding: 8px; background: rgba(0, 0, 0, 0.8); border: 1px solid #555; color: #ddd; font: 12px monospace; }
+		#profiler .graph { position: relative; }
+		#profiler .graph canvas { display: block; }
+		#profiler .graph span { position: absolute; left: 3px; color: #aaa; font-size: 10px; }
+		#profiler pre { margin: 6px 0; font: inherit; }
+		#profiler label { display: block; margin-top: 4px; }
+		#profiler input, #profiler select { vertical-align: middle; font: inherit; }
 	</style>
 </head>
 <body>
 	<canvas class="webgl"></canvas>
 	<div id="hud"></div>
-	<div id="help">click to look around &middot; WASD move &middot; R respawn &middot; Esc release mouse</div>
+	<div id="help">click to look around &middot; WASD move &middot; R respawn &middot; Esc release mouse &middot; P profiler</div>
+	<div id="profiler" hidden></div>
 
 	<script type="module" src="./src/client/main.js" ></script>
 </body>
