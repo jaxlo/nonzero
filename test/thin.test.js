@@ -210,10 +210,11 @@ test('hairpins and reversals stay finite, closed and near the path', () => {
   ]) {
     const mesh = tube(path, radius)
     assert.equal(unmatchedEdges(mesh), 0)
+    assert.ok(signedVolume(mesh) > 0, 'wound outward')
     for (const p of vertices(mesh)) {
       let d = Infinity
       for (let i = 0; i + 1 < path.length; i++) d = Math.min(d, distanceTo(p, path[i], path[i + 1]))
-      assert.ok(d <= 2 * radius + 1e-5, `vertex ${d} m from the path`) // the mitre limit
+      assert.ok(d <= 2 * radius + 1e-5, `vertex ${d} m from the path`) // the reach of the sharpest mitre
     }
   }
 })
