@@ -1,30 +1,42 @@
 // Client-side WebSocket transport.
 //
 // Uses the browser's built-in WebSocket; the `ws` package is server-only.
+//
+// The URL to connect to is derived from the page's own origin, so one build
+// works in every environment without configuration:
+//
+//   page origin               WebSocket URL
+//   http://localhost:5173     ws://localhost:5173/ws    (Vite proxies it to the game server)
+//   https://example.com       wss://example.com/ws      (one origin; TLS ends at the reverse proxy)
+//
+// `ws:` is to `http:` what `wss:` is to `https:`, and the two cannot be mixed:
+// a plain-HTTP page that asks for wss:// gets a TLS handshake failure. That
+// is exactly what happened before this derivation existed, so `npm run dev`
+// could never connect. The VITE_WS_URL build-time variable overrides the
+// derivation entirely, for example when the game server lives on another host.
 
 import { MSG } from '../shared/protocol.js'
+import { WS_PATH } from '../shared/constants.js'
 
-// Derive the WebSocket URL from the page origin.
-//
-//   - Dev (http):           ws://hostname:port/ws
-//   - Prod (same-origin):   wss://page-host/ws  (e.g. behind Caddy/nginx)
-//   - Override:             VITE_WS_URL env var (full URL, e.g. wss://example.com/ws)
-function defaultUrl(port) {
-  try {
-    const envUrl = import.meta?.env?.VITE_WS_URL
-    if (envUrl) return envUrl
-  } catch { /* import.meta.env unavailable outside bundler */ }
-
-  if (typeof location === 'undefined') return `ws://localhost:${port}/ws`
-
-  // Same-origin: inherit scheme + host from the page, add the port + /ws path.
-  // Caddy/reverse-proxies typically forward all requests from :443 → upstream :8080,
-  // so wss://example.com works even though the app listens on a different port.
-  return `wss://${location.host}/ws`
+/**
+ * Build the WebSocket URL for a page served from `loc` (a Location-like
+ * object with `protocol` and `host`). Exported so it can be unit-tested in
+ * Node without a browser.
+ *
+ * @param {{ protocol: string, host: string }} loc
+ * @param {string|undefined} [override] a full URL that wins when set
+ * @returns {string}
+ */
+export function deriveWebSocketUrl(loc, override) {
+  if (override) return override
+  const scheme = loc.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${scheme}//${loc.host}${WS_PATH}`
 }
 
-export function createNetwork({ url, port } = {}) {
-  const wsUrl = url || defaultUrl(port || 8787)
+export function createNetwork({ url } = {}) {
+  // import.meta.env is injected by Vite; the optional chaining keeps this
+  // module importable outside Vite (tests), where import.meta.env is undefined.
+  const wsUrl = url || deriveWebSocketUrl(globalThis.location, import.meta.env?.VITE_WS_URL)
   const ws = new WebSocket(wsUrl)
 
   const handlers = {
@@ -45,7 +57,7 @@ export function createNetwork({ url, port } = {}) {
     handlers._disconnect?.()
   }
 
-  ws.onerror = () => console.error('[client] WebSocket error')
+  ws.onerror = () => console.error(`[client] WebSocket error (${wsUrl})`)
 
   return {
     on(type, cb) { handlers[type] = cb },

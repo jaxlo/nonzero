@@ -12,7 +12,7 @@ import { createNetwork } from './network.js'
 import { createClock } from './clock.js'
 import { createReconciler } from './reconcile.js'
 import { createRemotePlayers } from './remote-players.js'
-import { TICK_RATE_HZ, WS_PORT } from '../shared/constants.js'
+import { TICK_RATE_HZ } from '../shared/constants.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
 import { buildPingMessage } from '../shared/protocol.js'
 import player from './player.js'
@@ -33,7 +33,7 @@ const reconciler = createReconciler({ world, body: playerBody, clock })
 const remotePlayers = createRemotePlayers(scene, clock)
 
 let localPlayerId = null
-const network = createNetwork({ port: WS_PORT })
+const network = createNetwork()
 
 network.onWelcome((msg) => {
   localPlayerId = msg.playerId
