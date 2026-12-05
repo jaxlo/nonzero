@@ -49,6 +49,7 @@ export function startClientLoop({
   playerBody, playerMesh, camera, renderer, scene,
   input, network, predictor, remotePlayers, isReady, onFrame,
   fixedCamera = null, // debug only: { position: [x,y,z], target: [x,y,z] }, see client/debug.js
+  gpuTimer = null,    // from client/gpu-timer.js; null where the browser cannot time the GPU
 }) {
   const acc = new FixedTimestepAccumulator()
   const smoother = createCorrectionSmoother()
@@ -114,9 +115,12 @@ export function startClientLoop({
 
     // --- Render ---
     // "Render" is the CPU side only: Three.js walking the scene and issuing
-    // WebGL calls. The GPU does the actual drawing later, on its own time.
+    // WebGL calls. The GPU does the actual drawing later, on its own time,
+    // which only the GPU timer can see.
     const renderStart = performance.now()
+    gpuTimer?.begin()
     renderer.render(scene, camera)
+    gpuTimer?.end()
     const renderEnd = performance.now()
     stages = { simMs: sceneStart - simStart, sceneMs: renderStart - sceneStart, renderMs: renderEnd - renderStart }
     requestAnimationFrame(renderLoop)

@@ -27,6 +27,7 @@ import { createFeatures } from './features.js'
 import { createProfiler } from './profiler.js'
 import { createResolutionController, SCALE_STEPS } from './resolution.js'
 import { createFakePlayers } from './fake-players.js'
+import { createGpuTimer } from './gpu-timer.js'
 import { parseDebugParams, createScriptedInput } from './debug.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
 import { buildPingMessage } from '../shared/protocol.js'
@@ -142,10 +143,12 @@ if (unknownFeatures.length > 0) {
   console.error(`[client] ?set= names no feature: ${unknownFeatures.join(', ')}`)
 }
 
+const gpuTimer = createGpuTimer(renderer.getContext()) // null in browsers without the timer extension
 const profiler = createProfiler({
   element: document.getElementById('profiler'),
   renderer,
   features,
+  gpuTimer,
   open: new URLSearchParams(location.search).has('panel'),
 })
 
@@ -156,6 +159,7 @@ const loop = startClientLoop({
   input, network, predictor, remotePlayers,
   isReady: () => localPlayerId !== null,
   fixedCamera: debug?.camera,
+  gpuTimer,
   onFrame: (timings) => {
     profiler.frame(timings)
     applyResolution(timings.frameMs)
@@ -195,7 +199,7 @@ if (debug) {
       pending: predictor.pending,
       hud: hudElement.textContent,
       features: Object.fromEntries(features.list().map((f) => [f.name, f.value])),
-      profiler: profiler.stats(), // half-second averages: frameMs, simMs, sceneMs, renderMs, drawCalls, triangles
+      profiler: profiler.stats(), // frameMs, simMs, sceneMs, renderMs (half-second averages), gpuMs, drawCalls, triangles
       drawCalls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
       // "llvmpipe" or "SwiftShader" here means software rendering, and frame

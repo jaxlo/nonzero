@@ -13,6 +13,8 @@
 //   scene     CPU time placing the player, the camera and the remote players
 //   render    CPU time in renderer.render(): Three.js walking the scene and
 //             issuing WebGL calls. NOT how long the GPU took to draw.
+//   gpu       time the GPU spent drawing a recent frame (client/gpu-timer.js),
+//             or "n/a" in a browser that does not allow measuring it
 //   draws     draw calls and triangles of the last frame (renderer.info).
 //             Draw calls cost CPU; triangles are comparatively cheap
 //             (design.md section 2).
@@ -62,9 +64,10 @@ function msToPixels(ms) {
  * @param {HTMLElement} options.element   the empty, hidden container from index.html
  * @param {import('three').WebGLRenderer} options.renderer
  * @param {ReturnType<import('./features.js').createFeatures>} options.features
+ * @param {ReturnType<import('./gpu-timer.js').createGpuTimer>} options.gpuTimer  null when unavailable
  * @param {boolean} [options.open]        start with the panel open
  */
-export function createProfiler({ element, renderer, features, open = false }) {
+export function createProfiler({ element, renderer, features, gpuTimer, open = false }) {
   // --- Build the DOM once ---
   const graphBox = document.createElement('div')
   graphBox.className = 'graph'
@@ -106,11 +109,14 @@ export function createProfiler({ element, renderer, features, open = false }) {
   function drawText() {
     const s = latest
     const canvas = renderer.domElement
+    // "n/a": this browser cannot time the GPU. "...": it can, no result yet.
+    const gpu = !gpuTimer ? 'n/a' : s.gpuMs === null ? '...' : `${s.gpuMs.toFixed(2)} ms`
     text.textContent = [
       `frame   ${s.frameMs.toFixed(1).padStart(6)} ms  ${Math.round(1000 / s.frameMs)} FPS`,
       `  sim   ${s.simMs.toFixed(2).padStart(6)} ms`,
       `  scene ${s.sceneMs.toFixed(2).padStart(6)} ms`,
       `  render${s.renderMs.toFixed(2).padStart(6)} ms`,
+      `gpu     ${gpu.padStart(9)}`,
       `draws ${s.drawCalls}  triangles ${s.triangles}`,
       `scale ${renderer.getPixelRatio().toFixed(2)}  ${canvas.width} x ${canvas.height}`,
     ].join('\n')
@@ -183,6 +189,7 @@ export function createProfiler({ element, renderer, features, open = false }) {
       for (const key in sum) sum[key] += timings[key]
       frames++
       if (open) drawBar(timings.frameMs)
+      const gpuMs = gpuTimer ? gpuTimer.read() : null // every frame, so a finished query is freed promptly
       if (sum.frameMs < STATS_WINDOW_MS) return
 
       latest = {
@@ -190,7 +197,9 @@ export function createProfiler({ element, renderer, features, open = false }) {
         simMs: sum.simMs / frames,
         sceneMs: sum.sceneMs / frames,
         renderMs: sum.renderMs / frames,
-        // Not averaged: renderer.info holds the counts of the last render() call.
+        // Not averaged: the GPU timer's latest reading, and the counts of the
+        // last render() call from renderer.info.
+        gpuMs,
         drawCalls: renderer.info.render.calls,
         triangles: renderer.info.render.triangles,
       }
@@ -201,7 +210,7 @@ export function createProfiler({ element, renderer, features, open = false }) {
 
     isOpen() { return open },
 
-    /** Averages over the last half second, or null during the first half second. */
+    /** Averages over the last half second (see frame()), or null during the first half second. */
     stats() { return latest },
   }
 }
