@@ -18,8 +18,8 @@
 //   - a stained plinth 1 m tall and 0.125 m proud along the foot, where the
 //     wall stays damp;
 //   - a weep hole either side of the pilaster: a dark square with a stub of
-//     drain pipe and a narrow seeded stain, rust or algae, running from it
-//     down to the floor; a dark joint line 2 m up between two pours;
+//     drain pipe and a dark seeded drip of stain narrowing down from it;
+//     a dark joint line 2 m up between two pours;
 //   - seeded streaks of soot and algae running down from under the coping,
 //     and vines hanging over the rim from a strip of moss on the coping's top
 //     (the plaza's planting spilling over the edge).
@@ -59,15 +59,22 @@ export default {
       const x = side * length / 4
       // The hole: a small dark square and a stub of plastic drain pipe in it.
       thin.push(onWall([x - 0.1, x + 0.1], [x - 0.1, x + 0.1], WEEP_Y + 0.1, WEEP_Y - 0.1, off(0), 'void'))
-      thin.push(tube([[x, WEEP_Y - 0.03, -0.05], [x, WEEP_Y - 0.03, 0.15]], 0.05, { material: rng.pick(['plastic.white', 'rust', 'metal.dark']), sides: 6 }))
-      // A narrow run of stain from the hole down the wall and on down the
-      // plinth's face to the floor. Narrow on purpose: a wide fan under a
-      // dark square reads as a hooded figure (it did, in the first version).
-      const w = rng.range(0.04, 0.07)
-      const lean = rng.range(-0.06, 0.06)
-      const stain = rng.pick(['rust.streak', 'algae', 'rust.light'])
-      thin.push(onWall([x - w, x + w], [x + lean - 1.5 * w, x + lean + 1.5 * w], WEEP_Y - 0.1, PLINTH, off(0), stain))
-      thin.push(onWall([x + lean - 1.5 * w, x + lean + 1.5 * w], [x + lean - 2 * w, x + lean + 2 * w], PLINTH, 0.02, off(0.125), stain))
+      thin.push(tube([[x, WEEP_Y - 0.03, -0.05], [x, WEEP_Y - 0.03, 0.15]], 0.05, { material: rng.pick(['rust', 'metal.dark', 'plastic.black']), sides: 6 }))
+      // A drip of stain under the hole, as wide as the hole where it leaves
+      // it and narrowing as it runs down, dark like the hole, so hole and
+      // stain read as one wet mark. Two earlier versions read as people from
+      // the plaza: a fan widening under the dark square was a hooded figure,
+      // and a narrow rust strip to the floor under it, with a white pipe
+      // stub, was a small figure with a head and an arm. Anything that
+      // widens downward under a dark square does; this narrows.
+      // It runs down the wall to the plinth and on down the plinth's face.
+      const top = WEEP_Y - 0.1
+      const end = PLINTH - rng.range(0.25, 0.55)
+      const lean = rng.range(-0.04, 0.04)
+      const at = (y) => { const k = (top - y) / (top - end); return [x + lean * k - 0.1 + 0.07 * k, x + lean * k + 0.1 - 0.07 * k] }
+      const stain = rng.pick(['concrete.black', 'algae', 'moss.wet'])
+      thin.push(onWall(at(top), at(PLINTH), top, PLINTH, off(0), stain))
+      thin.push(onWall(at(PLINTH), at(end), PLINTH, end, off(0.125), stain))
     }
     // The joint between two lifts of the pour, 2 m up: a dark line along
     // the stretch, broken by the pilaster.
@@ -75,14 +82,15 @@ export default {
       thin.push(onWall([side * 0.25, side * length / 2], [side * 0.25, side * length / 2], 2.02, 1.98, off(0), 'concrete.dark'))
     }
 
-    // Streaks down from under the coping, clear of the pilaster.
+    // Streaks down from under the coping, clear of the pilaster. They narrow
+    // only a little: tapered to a point they read as hanging pennants.
     const clearOf = (x, half) => Math.abs(x) > 0.25 + half + 0.05
     for (let i = 0; i < streaks; i++) {
       const w = rng.range(0.15, 0.35)
       const x = rng.range(-length / 2 + w + 0.1, length / 2 - w - 0.1)
       if (!clearOf(x, w)) continue
       const bottom = rng.range(PLINTH + 0.25, height - 1)
-      thin.push(onWall([x - w, x + w], [x - w * 0.3, x + w * 0.2], height - PROUD - 0.01, bottom, off(0), rng.pick(['concrete.black', 'algae', 'concrete.stained', 'rust.streak'])))
+      thin.push(onWall([x - w, x + w], [x - w * 0.7, x + w * 0.5], height - PROUD - 0.01, bottom, off(0), rng.pick(['concrete.black', 'algae', 'concrete.stained', 'rust.streak'])))
     }
 
     // Moss along the coping's top, a hair above the plaza.
