@@ -40,6 +40,7 @@ const CAMERA_HEIGHT = 3
 export function startClientLoop({
   playerBody, playerMesh, camera, renderer, scene,
   input, network, predictor, remotePlayers, isReady, onFrame,
+  fixedCamera = null, // debug only: { position: [x,y,z], target: [x,y,z] }, see client/debug.js
 }) {
   const acc = new FixedTimestepAccumulator()
   const smoother = createCorrectionSmoother()
@@ -86,10 +87,15 @@ export function startClientLoop({
     playerMesh.position.set(pos.x, pos.y, pos.z)
     playerMesh.quaternion.copy(orientationFromYawPitch(yaw, 0))
 
-    const { forward } = getCameraBasisFromYaw(yaw, pitch)
-    camera.position.copy(playerMesh.position).addScaledVector(forward, -CAMERA_DISTANCE)
-    camera.position.y += CAMERA_HEIGHT
-    camera.lookAt(playerMesh.position)
+    if (fixedCamera) {
+      camera.position.set(...fixedCamera.position)
+      camera.lookAt(...fixedCamera.target)
+    } else {
+      const { forward } = getCameraBasisFromYaw(yaw, pitch)
+      camera.position.copy(playerMesh.position).addScaledVector(forward, -CAMERA_DISTANCE)
+      camera.position.y += CAMERA_HEIGHT
+      camera.lookAt(playerMesh.position)
+    }
 
     remotePlayers.update()
     renderer.render(scene, camera)

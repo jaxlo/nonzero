@@ -149,5 +149,15 @@ export function createRemotePlayers(scene, clock) {
     },
 
     count() { return remotes.size },
+
+    /** Where each remote that has been placed is drawn right now (for window.debugState). */
+    drawnPositions() {
+      const out = {}
+      for (const [id, remote] of remotes) {
+        const { x, y, z } = remote.group.position
+        if (remote.group.visible) out[id] = { x, y, z }
+      }
+      return out
+    },
   }
 }

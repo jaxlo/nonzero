@@ -5,6 +5,9 @@
 //                 corrected against server states by exact replay.
 // Remote players: wireframes interpolated between server snapshots
 //                 (client/remote-players.js).
+//
+// With `?debug` in the URL, the hooks in client/debug.js apply: a fixed
+// camera, scripted input, and window.debugState() for scripts/shot.mjs.
 
 import { initClientPhysics } from './physics.js'
 import { createRenderer, createFloor } from './renderer.js'
@@ -15,6 +18,7 @@ import { createClock } from './clock.js'
 import { createPredictor } from './prediction.js'
 import { createRemotePlayers } from './remote-players.js'
 import { createHud } from './hud.js'
+import { parseDebugParams, createScriptedInput } from './debug.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
 import { buildPingMessage } from '../shared/protocol.js'
 import player from './player.js'
@@ -24,8 +28,11 @@ import player from './player.js'
 const canvas = document.querySelector('canvas.webgl')
 const { scene, camera, renderer } = createRenderer(canvas)
 createFloor(scene)
-const input = createInput({ canvas })
-const hud = createHud(document.getElementById('hud'))
+const debug = parseDebugParams(location.search) // null unless the URL asks for it
+const script = debug?.script ? createScriptedInput(debug.script) : null
+const input = script ?? createInput({ canvas })
+const hudElement = document.getElementById('hud')
+const hud = createHud(hudElement)
 
 const { world, playerBody } = await initClientPhysics()
 assertValidBasis(getBasis(0), 'init yaw=0') // dev-only sanity check of the orientation convention
@@ -36,12 +43,14 @@ const predictor = createPredictor({ world, body: playerBody })
 const remotePlayers = createRemotePlayers(scene, clock)
 
 let localPlayerId = null
+let spawn = null // from the welcome message; only read by window.debugState
 const network = createNetwork()
 
 // --- Network events ----------------------------------------------------------
 
 network.onWelcome((msg) => {
   localPlayerId = msg.playerId
+  spawn = msg.spawn
   player.material.color.set(msg.color)
 
   // Start from the server's spawn with no velocity and no stale predictions:
@@ -51,6 +60,7 @@ network.onWelcome((msg) => {
   predictor.setSpawn(msg.spawn)
   predictor.reset()
   loop.snapToBody()
+  script?.start() // a debug script plays from the spawn point
 
   remotePlayers.clear()
   for (const p of msg.players) remotePlayers.addPlayer(p.playerId, p.color)
@@ -93,6 +103,7 @@ const loop = startClientLoop({
   playerBody, playerMesh: player, camera, renderer, scene,
   input, network, predictor, remotePlayers,
   isReady: () => localPlayerId !== null,
+  fixedCamera: debug?.camera,
   onFrame: () => {
     hud.frame()
     hud.update(() => ({
@@ -104,3 +115,36 @@ const loop = startClientLoop({
     }))
   },
 })
+
+// --- Debug state -------------------------------------------------------------
+
+// What a screenshot cannot show, as plain data. scripts/shot.mjs calls this
+// and stores the result next to the picture. Add to it freely when a new
+// feature has something worth checking; it only exists with ?debug.
+if (debug) {
+  const gl = renderer.getContext()
+  const gpuInfo = gl.getExtension('WEBGL_debug_renderer_info')
+  window.debugState = () => {
+    const p = playerBody.translation()
+    const v = playerBody.linvel()
+    return {
+      connected: localPlayerId !== null,
+      playerId: localPlayerId,
+      spawn,
+      position: { x: p.x, y: p.y, z: p.z },
+      velocity: { x: v.x, y: v.y, z: v.z },
+      yaw: input.getYaw(),
+      scriptDone: script ? script.done() : null,
+      remotes: remotePlayers.drawnPositions(),
+      corrections: predictor.stats.corrections,
+      largestMismatch: predictor.stats.largestMismatch,
+      pending: predictor.pending,
+      hud: hudElement.textContent,
+      drawCalls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      // "llvmpipe" or "SwiftShader" here means software rendering, and frame
+      // times measured on it say nothing about a real GPU.
+      gpu: gpuInfo ? gl.getParameter(gpuInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+    }
+  }
+}
