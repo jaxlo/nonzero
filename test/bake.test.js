@@ -71,8 +71,13 @@ test('the demo assets bake into decodable, outward-facing meshes, with the thin-
   const outDir = tempDir()
   const seen = []
   const results = await bakeAll({ outDir, onResult: (result) => seen.push(result.name) })
-  const names = readdirSync(new URL('../assets', import.meta.url)).map((file) => path.basename(file, '.js')).sort()
-  assert.deepEqual(results.map((r) => r.name), names, 'one result per file in assets/, in name order')
+  // Only the .js files directly in assets/ are assets; a directory there
+  // (assets/avatar/) holds data for another bake step.
+  const names = readdirSync(new URL('../assets', import.meta.url))
+    .filter((file) => file.endsWith('.js'))
+    .map((file) => path.basename(file, '.js'))
+    .sort()
+  assert.deepEqual(results.map((r) => r.name), names, 'one result per .js file in assets/, in name order')
   assert.deepEqual(seen, names, 'onResult reports each as it finishes')
   for (const demo of ['boulder', 'kiosk', 'lamp-post']) assert.ok(names.includes(demo), `${demo} is one of the assets`)
 
