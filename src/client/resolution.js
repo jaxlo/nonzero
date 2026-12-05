@@ -26,13 +26,24 @@
 //   none of which a lower resolution would fix.
 // - Hysteresis: step down when the median is above SLOW_FRAME_MS, step up only
 //   when it is below FAST_FRAME_MS, do nothing in between. The gap is wide
-//   enough that a step up cannot itself cause the next step down (see the
-//   constants).
+//   enough that a step up does not cause the next step down IF frame time
+//   were the cost of the frame (see the constants).
+// - It is not: the browser shows a frame at the display's next refresh, so
+//   what arrives here is the cost rounded up to a whole number of refresh
+//   intervals. On a 50 Hz display an 18 ms frame is seen as 20 ms (fast, step
+//   up), costs 26 ms at the next scale and is seen as 40 ms (slow, step back
+//   down), every second, forever. No pair of thresholds is right for every
+//   refresh rate. So the controller notices the pattern instead: when a step
+//   up is undone by the very next decision, it does not try again for
+//   RETRY_WINDOWS windows.
 //
-// Known limit: it cannot tell WHY frames are slow. If the CPU is the
-// bottleneck (too many draw calls, say), it walks down to the smallest scale
-// without gaining anything. The profiler panel shows the CPU stages so that
-// case can be recognised; the `resolution` feature can pin the scale.
+// Known limits:
+// - It cannot tell WHY frames are slow. If the CPU is the bottleneck (too
+//   many draw calls, say), it walks down to the smallest scale without
+//   gaining anything. The profiler panel shows the CPU stages so that case
+//   can be recognised; the `resolution` feature can pin the scale.
+// - On a display of 45 Hz or less even a perfect frame is longer than
+//   FAST_FRAME_MS, so the scale can go down there and never comes back up.
 
 /** The scales the controller may choose, smallest first. From design.md D3. */
 export const SCALE_STEPS = Object.freeze([0.5, 0.6, 0.7, 0.85, 1])
@@ -49,6 +60,12 @@ export const SLOW_FRAME_MS = 36
 // step up never triggers an immediate step back down.
 export const FAST_FRAME_MS = 22
 
+// After a step up that had to be undone one window later, wait this many
+// windows before trying again. Whatever made the higher scale too expensive
+// may have gone (a crowd left), so the wait is not forever; half a minute
+// keeps the two buffer reallocations of a failed attempt rare.
+export const RETRY_WINDOWS = 30
+
 const WINDOW_MS = 1000
 // A window also needs this many frames, so that a single very long frame
 // (which fills a "second" on its own) cannot be judged as if it were typical.
@@ -58,6 +75,8 @@ export function createResolutionController() {
   let step = SCALE_STEPS.length - 1 // start at full resolution
   let frames = []                   // durations in the current window, ms
   let elapsed = 0                   // their sum
+  let steppedUp = false             // the previous window ended with a step up
+  let wait = 0                      // windows left before a step up may be tried again
 
   return {
     /**
@@ -71,8 +90,16 @@ export function createResolutionController() {
       if (elapsed >= WINDOW_MS && frames.length >= WINDOW_MIN_FRAMES) {
         frames.sort((a, b) => a - b)
         const median = frames[frames.length >> 1]
-        if (median > SLOW_FRAME_MS && step > 0) step--
-        else if (median < FAST_FRAME_MS && step < SCALE_STEPS.length - 1) step++
+        const wasSteppedUp = steppedUp
+        steppedUp = false
+        if (wait > 0) wait--
+        if (median > SLOW_FRAME_MS && step > 0) {
+          step--
+          if (wasSteppedUp) wait = RETRY_WINDOWS // that step up was one too many
+        } else if (median < FAST_FRAME_MS && step < SCALE_STEPS.length - 1 && wait === 0) {
+          step++
+          steppedUp = true
+        }
         frames = []
         elapsed = 0
       }
