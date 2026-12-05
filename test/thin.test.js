@@ -335,6 +335,11 @@ test('a railing has posts at every corner and within the spacing, and rails up t
   assert.equal(triangleCount(more) - triangleCount(mesh), (10 - 6) * tubeTriangles(1))
   const oneRail = railing(path, { rails: 1 })
   assert.equal(triangleCount(mesh) - triangleCount(oneRail), tubeTriangles(2))
+
+  // No gap may exceed the spacing: 4.4 m at 2 m needs three gaps (four
+  // posts), where rounding to the nearest count would give two.
+  const odd = railing([[0, 0, 0], [4.4, 0, 0]], { rails: 1 })
+  assert.equal(triangleCount(odd), 4 * tubeTriangles(1) + tubeTriangles(1))
 })
 
 test('a railing around a closed loop does not double the post where the loop closes', () => {
@@ -350,6 +355,10 @@ test('a railing on a ramp slopes its rails and keeps its posts vertical', () => 
   const b = bounds(mesh)
   assertClose(b.min[1], 0, 1e-6, 'lowest foot')
   assertClose(b.max[1], 4 + 1 + 0.03, 1e-5, 'top of the highest post')
+  // The rails run the sloped length (8.94 m), not the level 8 m: two rails
+  // of radius 0.03 plus six posts (five gaps) of radius 0.045, 1.03 m tall.
+  const expected = 2 * polygonArea(4, 0.03) * Math.hypot(8, 4) + 6 * polygonArea(4, 0.045) * 1.03
+  assertClose(signedVolume(mesh), expected, 1e-4, 'rail and post volume')
 })
 
 test('railing rejects bad input', () => {
@@ -374,6 +383,17 @@ test('a grating is a grid of closed bars inside its footprint with its top at y 
   assertClose(signedVolume(mesh), 13 * 2 * 0.05 * 0.05 + 5 * 0.05 * 0.025 * 5.95, 1e-5, 'bar volume')
 
   assert.equal(triangleCount(grating(2, 6, { spacing: 0.25 })), (24 + 1 + 8 + 1) * 12)
+  // Spacing is a target, rounded to the nearest whole number of gaps: 1.15 m
+  // between the outer main bars at 0.5 m is two gaps, not three.
+  assert.equal(triangleCount(grating(1.2, 1.2)), (3 + 3) * 12)
+
+  // The cross bars (the only vertices strictly inside the main bars' depth)
+  // stop half a bar short of the main bars' ends and at the outer bars'
+  // centre lines, so no cross-bar face lies in the plane of a main-bar face.
+  const cross = vertices(mesh).filter((p) => p[1] < -0.001 && p[1] > -0.049)
+  assert.equal(cross.length, 5 * 12 * 3)
+  assertClose(Math.max(...cross.map((p) => Math.abs(p[0]))), 1 - 0.025, 1e-6, 'cross bar reach in X')
+  assertClose(Math.max(...cross.map((p) => Math.abs(p[2]))), 3 - 0.025, 1e-6, 'cross bar reach in Z')
 })
 
 test('grating rejects bad input', () => {
