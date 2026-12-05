@@ -177,6 +177,27 @@ test('each feature reaches the shader: defines for the modes, uniforms for the r
   assert.deepEqual(world.uniforms.grainShift.value.toArray(), [0, 0])
 })
 
+test('the pulsing dither holds its matrix still and moves it four times a second', async (t) => {
+  const { features, drawn, frame } = await setup(t, WITH_LEVEL)
+  const shift = drawn[0].material.uniforms.grainShift.value
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  features.set('grain', 'pulse')
+  const seen = new Set()
+  let changes = 0
+  let previous = null
+  for (now = 0; now < 4000; now += 1000 / 60) {
+    frame()
+    const offset = shift.toArray()
+    assert.ok(offset.every((value) => [0, 1, 2, 3].includes(value)), `an offset of the 4 x 4 matrix: ${offset}`)
+    if (previous !== null && String(offset) !== previous) changes++
+    previous = String(offset)
+    seen.add(previous)
+  }
+  assert.equal(changes, 15, 'four seconds, sixteen positions, each held for a quarter of a second')
+  assert.ok(seen.size >= 8, `not the same two positions over and over: ${seen.size} different ones`)
+})
+
 test('a fixed day fraction sets the light, the keyframes and the sky colours of that moment', async (t) => {
   const { features, drawn, sky, frame, world } = await setup(t, WITH_LEVEL)
   const uniforms = drawn[0].material.uniforms
