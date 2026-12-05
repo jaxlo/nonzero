@@ -8,6 +8,11 @@
 //
 // With `?debug` in the URL, the hooks in client/debug.js apply: a fixed
 // camera, scripted input, and window.debugState() for scripts/shot.mjs.
+//
+// Anything that can be switched or tuned while the game runs is registered
+// in the feature registry (client/features.js) and shows up in the profiler
+// panel (client/profiler.js, press P). `?set=name:value,...` presets features
+// and `?panel` opens the panel, with or without `?debug`.
 
 import { initClientPhysics } from './physics.js'
 import { createRenderer, createFloor } from './renderer.js'
@@ -18,6 +23,8 @@ import { createClock } from './clock.js'
 import { createPredictor } from './prediction.js'
 import { createRemotePlayers } from './remote-players.js'
 import { createHud } from './hud.js'
+import { createFeatures } from './features.js'
+import { createProfiler } from './profiler.js'
 import { parseDebugParams, createScriptedInput } from './debug.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
 import { buildPingMessage } from '../shared/protocol.js'
@@ -33,6 +40,7 @@ const script = debug?.script ? createScriptedInput(debug.script) : null
 const input = script ?? createInput({ canvas })
 const hudElement = document.getElementById('hud')
 const hud = createHud(hudElement)
+const features = createFeatures(location.search)
 
 const { world, playerBody } = await initClientPhysics()
 assertValidBasis(getBasis(0), 'init yaw=0') // dev-only sanity check of the orientation convention
@@ -97,6 +105,22 @@ const pingInterval = setInterval(() => {
   if (network.isConnected()) network.send(buildPingMessage(performance.now() / 1000))
 }, 1000)
 
+// --- Features and profiler ---------------------------------------------------
+
+// Register features above this line (or in the modules created above), so
+// that the check for misspelt names in `?set=` sees all of them.
+const unknownFeatures = features.unknownOverrides()
+if (unknownFeatures.length > 0) {
+  console.error(`[client] ?set= names no feature: ${unknownFeatures.join(', ')}`)
+}
+
+const profiler = createProfiler({
+  element: document.getElementById('profiler'),
+  renderer,
+  features,
+  open: new URLSearchParams(location.search).has('panel'),
+})
+
 // --- Start the loop ----------------------------------------------------------
 
 const loop = startClientLoop({
@@ -104,7 +128,8 @@ const loop = startClientLoop({
   input, network, predictor, remotePlayers,
   isReady: () => localPlayerId !== null,
   fixedCamera: debug?.camera,
-  onFrame: () => {
+  onFrame: (timings) => {
+    profiler.frame(timings)
     hud.frame()
     hud.update(() => ({
       connected: localPlayerId !== null,
@@ -140,6 +165,8 @@ if (debug) {
       largestMismatch: predictor.stats.largestMismatch,
       pending: predictor.pending,
       hud: hudElement.textContent,
+      features: Object.fromEntries(features.list().map((f) => [f.name, f.value])),
+      profiler: profiler.stats(), // half-second averages: frameMs, simMs, sceneMs, renderMs, drawCalls, triangles
       drawCalls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
       // "llvmpipe" or "SwiftShader" here means software rendering, and frame
