@@ -19,6 +19,8 @@
 //
 // What is written per asset
 // -------------------------
+// (plus one file for the whole directory, assets.txt, see "Deleted and
+// renamed assets")
 //   <name>.mesh.bin   the triangles (src/shared/mesh-format.js)
 //   <name>.png        four views of the mesh with a 2 m figure for scale
 //                     (src/bake/preview.js explains how to read the sheet)
@@ -73,6 +75,17 @@
 // with it, a bake error hidden). Baking it every time is the rule that
 // cannot go wrong.
 //
+// Deleted and renamed assets
+// --------------------------
+// The output directory also holds assets.txt, the names of the assets of the
+// last run, one per line. At the start of a run, a name on that list with no
+// asset file any more has its three files deleted; otherwise a deleted or
+// renamed asset would be served, and copied into dist/, forever. The list is
+// what makes this safe: the bake deletes only what a bake wrote, so other
+// files in the directory, whoever put them there, are left alone. (Output
+// from before this list existed is therefore not cleaned up; delete
+// public/baked/ once if that matters.)
+//
 // Watch mode
 // ----------
 // --watch re-runs the same bake when a file directly in assets/ changes; the
@@ -87,7 +100,7 @@
 
 import { createHash } from 'node:crypto'
 import { watch } from 'node:fs'
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildAsset, meshAsset } from '../src/bake/asset.js'
@@ -99,6 +112,17 @@ import { isMain } from './is-main.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const USAGE = 'usage: node scripts/bake.mjs [--watch]'
+
+// Every file the bake writes for one asset. removeStale() deletes exactly
+// these, so a new kind of output belongs here.
+const outputFiles = (outDir, name) => ({
+  meshFile: path.join(outDir, `${name}.mesh.bin`),
+  previewFile: path.join(outDir, `${name}.png`),
+  infoFile: path.join(outDir, `${name}.json`),
+})
+
+// The names of the assets of the last run; see "Deleted and renamed assets".
+const ASSET_LIST = 'assets.txt'
 
 // The hash of the bake code, taken once, when this process loads that code.
 // Not per bake: in watch mode the files can change on disk while the process
@@ -122,6 +146,7 @@ export async function bakeAll({
 } = {}) {
   await mkdir(outDir, { recursive: true })
   const files = (await readdir(assetsDir)).filter((file) => file.endsWith('.js')).sort()
+  await removeStale(outDir, files.map((file) => path.basename(file, '.js')))
   const results = []
   for (const file of files) {
     let result
@@ -136,6 +161,24 @@ export async function bakeAll({
   return results
 }
 
+/**
+ * Delete the output of assets that were on the last run's list and are not
+ * among `names`, then write the new list. The list is written before
+ * anything is baked: a name on it means "files for this asset may exist",
+ * which stays true if the bake fails half way.
+ */
+async function removeStale(outDir, names) {
+  const listFile = path.join(outDir, ASSET_LIST)
+  const before = (await readFile(listFile, 'utf8').catch(() => '')).split('\n').filter(Boolean)
+  for (const name of before) {
+    // A line that is not a plain file name did not come from this script;
+    // never let it steer a delete outside the output directory.
+    if (names.includes(name) || name !== path.basename(name)) continue
+    for (const file of Object.values(outputFiles(outDir, name))) await rm(file, { force: true })
+  }
+  await writeFile(listFile, names.map((name) => `${name}\n`).join(''))
+}
+
 /** Bake one asset module into its three files, unless the cache says they are current. */
 async function bakeFile(file, outDir) {
   const started = performance.now()
@@ -148,9 +191,7 @@ async function bakeFile(file, outDir) {
   const built = buildAsset(asset) // default params ({}) and seed
   const hash = sha256(JSON.stringify([TOOL_HASH, built.hash]))
 
-  const meshFile = path.join(outDir, `${name}.mesh.bin`)
-  const previewFile = path.join(outDir, `${name}.png`)
-  const infoFile = path.join(outDir, `${name}.json`)
+  const { meshFile, previewFile, infoFile } = outputFiles(outDir, name)
   const previous = await readJson(infoFile)
   // An asset that is not cacheable is never skipped: see "The cache".
   const unchanged = previous?.hash === hash && built.cacheable

@@ -236,5 +236,48 @@ test('a broken asset stops the bake with an error that names the file', async ()
   await assert.rejects(bad(`{ build: () => sphere(1, 'unobtainium') }`), /broken\.js: unknown material "unobtainium"/)
   await assert.rejects(bad(`{ build: () => sphere(-1) }`), /broken\.js: sdf: sphere radius must be a positive number/)
   await assert.rejects(bad(`{ name: 'no build function' }`), /broken\.js: an asset module must "export default \{ build/)
-  assert.deepEqual(readdirSync(outDir), [], 'and nothing is written for it')
+  assert.deepEqual(readdirSync(outDir), ['assets.txt'], 'and nothing is written for it but its name on the list')
+})
+
+test('the output of a deleted or renamed asset is removed, and files the bake did not write are left alone', async () => {
+  const assetsDir = tempDir()
+  const outDir = tempDir()
+  const ballFile = writeAsset(assetsDir, 'ball', `{ build: () => sphere(1, 'stone') }`)
+  writeAsset(assetsDir, 'crate', `{ build: () => box([1, 1, 1], 'wood') }`)
+  await bakeAll({ assetsDir, outDir })
+  // Somebody else's files in the same directory, one of them named like an asset's.
+  writeFileSync(path.join(outDir, 'world.mesh.bin'), 'not ours')
+  writeFileSync(path.join(outDir, 'palette.bin'), 'not ours')
+  const all = ['assets.txt', 'ball.json', 'ball.mesh.bin', 'ball.png', 'crate.json', 'crate.mesh.bin', 'crate.png', 'palette.bin', 'world.mesh.bin']
+  assert.deepEqual(readdirSync(outDir).sort(), all)
+
+  // Renamed: ball becomes globe.
+  rmSync(ballFile)
+  writeAsset(assetsDir, 'globe', `{ build: () => sphere(1, 'stone') }`)
+  const renamed = await bakeAll({ assetsDir, outDir })
+  assert.deepEqual(renamed.map((r) => [r.name, r.skipped]), [['crate', true], ['globe', false]])
+  assert.deepEqual(
+    readdirSync(outDir).sort(),
+    ['assets.txt', 'crate.json', 'crate.mesh.bin', 'crate.png', 'globe.json', 'globe.mesh.bin', 'globe.png', 'palette.bin', 'world.mesh.bin']
+  )
+
+  // Deleted, and the bake then fails on another asset: the delete still happens.
+  rmSync(path.join(assetsDir, 'globe.js'))
+  writeAsset(assetsDir, 'broken', `{ build: () => sphere(1, 'unobtainium') }`)
+  await assert.rejects(bakeAll({ assetsDir, outDir }), /broken\.js/)
+  assert.deepEqual(readdirSync(outDir).sort(), ['assets.txt', 'crate.json', 'crate.mesh.bin', 'crate.png', 'palette.bin', 'world.mesh.bin'])
+  assert.equal(readFileSync(path.join(outDir, 'assets.txt'), 'utf8'), 'broken\ncrate\n')
+})
+
+test('a line in assets.txt that is not a plain name deletes nothing', async () => {
+  const assetsDir = tempDir()
+  const outDir = tempDir()
+  const elsewhere = tempDir()
+  writeAsset(assetsDir, 'crate', `{ build: () => box([1, 1, 1], 'wood') }`)
+  const victim = path.join(elsewhere, 'victim.json')
+  writeFileSync(victim, '{}')
+  writeFileSync(path.join(outDir, 'assets.txt'), `${path.join(elsewhere, 'victim')}\n${path.relative(outDir, path.join(elsewhere, 'victim'))}\n`)
+  await bakeAll({ assetsDir, outDir })
+  assert.equal(readFileSync(victim, 'utf8'), '{}')
+  assert.equal(readFileSync(path.join(outDir, 'assets.txt'), 'utf8'), 'crate\n')
 })
