@@ -58,10 +58,14 @@
 //              (default false: corners and creases stay sharp)
 //   simplify   merge flat areas into few triangles (default: on, unless soft)
 //
-// A separate collision mesh (a `collisionTree`, or the same tree on its own
-// `collisionCellSize`) is meshed with the same `soft` and `simplify`: there
-// is one way an asset becomes triangles, and a merged flat floor is also
-// what a physics engine likes best (fewer edges under the capsule).
+// The same tree on its own `collisionCellSize` is meshed with the same
+// `soft` and `simplify` as the drawn mesh. A separate `collisionTree` is
+// always meshed sharp and simplified, even for a soft asset: it is the plain
+// stand-in for an organic shape (a trunk's post, a root's blocks), rounding
+// its every edge only multiplies triangles (a great root's blocks: 836 soft,
+// 180 sharp), and a merged flat floor is what a physics engine likes best.
+// The server's cost per player follows the triangles under the capsule
+// (design.md D9).
 //
 // Two steps
 // ---------
@@ -181,7 +185,8 @@ export function meshAsset({ tree, thin, cellSize, soft, simplify, collisionTree,
   if (collisionTree === tree && collisionCellSize === cellSize) {
     collision = solid
   } else if (collisionTree) {
-    collision = meshTree(collisionTree, { cellSize: collisionCellSize, soft, simplify })
+    const own = collisionTree !== tree
+    collision = meshTree(collisionTree, { cellSize: collisionCellSize, soft: own ? false : soft, simplify: own ? true : simplify })
     warnings.push(...thinWarnings(collisionTree, collisionCellSize).map((warning) => `collision: ${warning}`))
   }
   return { mesh, collision, warnings }

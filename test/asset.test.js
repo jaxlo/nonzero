@@ -180,6 +180,14 @@ test('collisionTree replaces the shape that is collided with, also for an asset 
   assert.equal(buildAsset({ build: () => ({ tree: crate.build(), collisionTree: blob }) }).cacheable, false)
 })
 
+test('a soft asset meshes its own collisionTree sharp: a block stays a block', () => {
+  const post = () => translate([0, 1, 0], box([0.5, 2, 0.5], 'metal'))
+  const blob = { soft: true, build: () => ({ tree: sphere(1, 'bark'), collisionTree: post() }) }
+  const { collision } = bakeAsset(blob)
+  assert.deepEqual(collision, bakeAsset({ build: post }).mesh, 'the same triangles as the box baked sharp')
+  assert.equal(collision.materials.length, 12)
+})
+
 test('a collision tree too thin for its grid gets its own warning', () => {
   const thinPost = { build: () => ({ tree: crate.build(), collisionTree: translate([0, 1, 0], box([0.1, 2, 0.1], 'metal')) }) }
   const { warnings } = meshAsset(buildAsset(thinPost))

@@ -12,11 +12,16 @@
 //
 // Keep it off the spawns: on a bearing 15 degrees from a spawn's (the
 // diagonals are), the root and its wiggle pass 2 m from the spawn's centre.
-// It is a wall a metre high that players walk round; it collides as plain
-// capsules on a half-metre grid. Soft, on half-metre cells like the fig, and
-// every part at least a metre thick.
+// It is a wall a metre high that players walk round. It collides as one
+// plain box per segment of the spine, square to the asset's own axes, which
+// the sharp mesher makes exactly in a few triangles. As capsules it cost 816
+// collision triangles per root, and the server's per-player cost follows
+// the triangles under the capsule: with 200 walking bots the two roots were
+// the most expensive ground on the plaza. The rootlets are low (half a metre
+// over the ground at most) and do not collide. Soft, on half-metre cells
+// like the fig, and every part at least a metre thick.
 
-import { capsule, displace, smoothUnion, union } from '../../src/bake/sdf.js'
+import { box, capsule, displace, smoothUnion, translate, union } from '../../src/bake/sdf.js'
 import { groundAt } from './_plan.js'
 
 const FROM_AXIS = 4.5
@@ -24,7 +29,6 @@ const FROM_AXIS = 4.5
 export default {
   cellSize: 0.5,
   soft: true,
-  collisionCellSize: 0.5,
 
   build(params, rng) {
     const { reach = 10 } = params
@@ -42,8 +46,19 @@ export default {
     ].map(([z, h, r]) => [rng.range(-0.4, 0.4), ground(z) + h, z, r])
     spine[0][0] = 0
     const parts = []
+    const blocks = []
     const link = (a, b, material) => parts.push(capsule(a.slice(0, 3), b.slice(0, 3), Math.min(a[3], b[3]), material))
-    for (let i = 1; i < spine.length; i++) link(spine[i - 1], spine[i], i < 3 ? 'bark' : 'root')
+    for (let i = 1; i < spine.length; i++) {
+      const [a, b] = [spine[i - 1], spine[i]]
+      link(a, b, i < 3 ? 'bark' : 'root')
+      // The segment's bounding box, from below the ground to the top of the
+      // thicker end: a block the capsule stands in.
+      const r = Math.min(a[3], b[3])
+      const lo = [Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - 1, Math.min(a[2], b[2])]
+      const hi = [Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + r, Math.max(a[2], b[2])]
+      const size = hi.map((h, k) => h - lo[k])
+      blocks.push(translate(lo.map((l, k) => l + size[k] / 2), box(size, 'root')))
+    }
     // Two rootlets from beyond the spawn ring, out and down.
     for (const [i, side] of [[4, 1], [5, -1]]) {
       const [x, y, z] = spine[i]
@@ -51,6 +66,6 @@ export default {
       link(spine[i], [x + side * rng.range(1.75, 2.5), ground(tipZ) - 0.5, tipZ, 0.5], 'root')
     }
     const tree = displace({ amplitude: 0.08, wavelength: 1.2, seed: 11 }, smoothUnion(0.3, ...parts))
-    return { tree, collisionTree: union(...parts) }
+    return { tree, collisionTree: union(...blocks) }
   },
 }
