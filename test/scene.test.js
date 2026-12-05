@@ -308,6 +308,36 @@ test('checkBounds: spawns, points and camera targets lie inside the scene', () =
   assert.match(problems[3], /^the target of camera view 'broken' /)
 })
 
+test('the checks refuse what would reach the game as nonsense: text for a number, a camera view with no eye, a seed that is no whole number', () => {
+  const { info } = bake(yard)
+  const problems = checkBounds(
+    {
+      points: { quoted: { x: '0', y: 0, z: 0 }, listed: [0, 0, 0] },
+      cameraViews: [
+        { name: 'quoted', position: [0, 2, 0], target: ['0', '0', '0'] },
+        { name: 'blind', target: [0, 0, 0] },
+        { name: 'dizzy', position: [NaN, 2, 0], target: [0, 0, 0] },
+        { name: 'flat', position: [0, 2], target: [0, 0, 0] },
+      ],
+    },
+    info.bounds
+  )
+  assert.equal(problems.length, 6, problems.join('\n'))
+  assert.match(problems[0], /^point 'quoted' must be three numbers, got \(0,0,0\)/)
+  assert.match(problems[1], /^point 'listed' must be three numbers/)
+  assert.match(problems[2], /^the target of camera view 'quoted' must be three numbers/)
+  assert.match(problems[3], /^the position of camera view 'blind' must be three numbers/)
+  assert.match(problems[4], /^the position of camera view 'dizzy' must be three numbers/)
+  assert.match(problems[5], /^the position of camera view 'flat' must be three numbers/)
+
+  // A seed is cut down to a whole number by the generator, so 1.5 would
+  // silently be the same boulder as 1, and any text the same as 0.
+  const seeded = (seed) => checkPlacements({ placements: [{ asset: 'pebble', at: [0, 0, 0], seed }] }, assets)
+  assert.deepEqual([seeded(0), seeded(7), seeded(undefined)], [[], [], []])
+  assert.match(seeded(1.5)[0], /placement 0 \('pebble'\): 'seed' must be a whole number/)
+  assert.match(seeded('mossy')[0], /'seed' must be a whole number/)
+})
+
 test('checkScene is the spawn and bounds checks together', () => {
   const baked = bake(yard)
   assert.deepEqual(checkScene(yard, baked), [])

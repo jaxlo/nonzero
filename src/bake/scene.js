@@ -61,7 +61,8 @@
 //
 //   checkPlacements   every placement names an asset that exists, and says where
 //   checkSpawns       every spawn stands on the collision mesh with room for a player
-//   checkBounds       no spawn, named point or camera target lies outside the scene
+//   checkBounds       no spawn, named point or camera target lies outside the scene,
+//                     and every position in the scene's data is three numbers
 //   checkBudget       the triangle counts are within the budgets below
 //
 // The first three stop the bake. The budget is a warning: too many triangles
@@ -181,17 +182,23 @@ export function checkScene(scene, { collision, info }) {
 // ---------------------------------------------------------------------------
 // The checks. Each returns a list of sentences; empty means no problem.
 
-/** Every placement names an asset that exists and gives a position (and a yaw, if any) made of numbers. */
+/**
+ * Every placement names an asset that exists and gives a position made of
+ * numbers, and its yaw and seed, if it has them, are a number and a whole
+ * number. (The generator cuts a seed down to a whole number, so 1.5 would
+ * silently give the same shape as 1, and any text the same as 0.)
+ */
 export function checkPlacements(scene, assets) {
   if (!Array.isArray(scene?.placements) || scene.placements.length === 0) {
     return ['a scene needs a list of placements: [{ asset, at: [x, y, z], yaw }]']
   }
   const problems = []
-  scene.placements.forEach(({ asset, at, yaw = 0 }, index) => {
+  scene.placements.forEach(({ asset, at, yaw = 0, seed = DEFAULT_SEED }, index) => {
     const where = `placement ${index} ('${asset}')`
     if (!Object.hasOwn(assets, asset)) problems.push(`${where}: there is no asset of that name`)
-    if (!Array.isArray(at) || at.length !== 3 || !at.every(Number.isFinite)) problems.push(`${where}: 'at' must be [x, y, z]`)
+    if (!isPosition(at)) problems.push(`${where}: 'at' must be [x, y, z]`)
     if (!Number.isFinite(yaw)) problems.push(`${where}: 'yaw' must be a number of radians`)
+    if (!Number.isInteger(seed)) problems.push(`${where}: 'seed' must be a whole number`)
   })
   return problems
 }
@@ -248,20 +255,25 @@ export function checkSpawns(scene, collision) {
   return problems
 }
 
-/** No spawn, named point or camera target lies outside the box around the scene's meshes. */
+/**
+ * No spawn, named point or camera target lies outside the box around the
+ * scene's meshes, and each of them is three numbers. So is the position of a
+ * camera view, which may be anywhere: a view is often from above the scene.
+ */
 export function checkBounds(scene, bounds) {
   const things = [
     ...(scene.spawns ?? []).map(({ x, y, z }, index) => [`spawn ${index}`, [x, y, z]]),
     ...Object.entries(scene.points ?? {}).map(([name, { x, y, z }]) => [`point '${name}'`, [x, y, z]]),
-    ...(scene.cameraViews ?? []).map(({ name, target }) => [`the target of camera view '${name}'`, target]),
+    ...(scene.cameraViews ?? []).flatMap(({ name, position, target }) => [
+      [`the target of camera view '${name}'`, target],
+      [`the position of camera view '${name}'`, position, true],
+    ]),
   ]
   const problems = []
-  for (const [what, position] of things) {
-    const inside =
-      Array.isArray(position) &&
-      position.length === 3 &&
-      position.every((value, axis) => value >= bounds.min[axis] - GROUND_TOLERANCE && value <= bounds.max[axis] + GROUND_TOLERANCE)
-    if (!inside) {
+  for (const [what, position, anywhere] of things) {
+    if (!isPosition(position)) {
+      problems.push(`${what} must be three numbers, got (${position})`)
+    } else if (!anywhere && !position.every((value, axis) => value >= bounds.min[axis] - GROUND_TOLERANCE && value <= bounds.max[axis] + GROUND_TOLERANCE)) {
       problems.push(`${what} at (${position}) is outside the scene, which spans (${bounds.min.map(short)}) to (${bounds.max.map(short)})`)
     }
   }
@@ -288,6 +300,9 @@ function variantKey({ asset, params = {}, seed = DEFAULT_SEED }) {
 }
 
 const short = (value) => Number(value.toFixed(2))
+
+// [x, y, z] as real numbers: not text, which JSON would carry into the game as it is.
+const isPosition = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite)
 
 // Where the vertical line through (x, z) meets a mesh: one { y, up } per
 // surface it passes through, `up` saying whether the surface faces upward
