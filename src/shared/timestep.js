@@ -1,55 +1,62 @@
-// Shared fixed-timestep utilities.
-// Both client and server use the same accumulator pattern so that
-// Rapier steps with an identical FIXED_DT regardless of real-frame time.
+// Shared fixed-timestep accumulator.
 //
-// Per netcode.md §1:
-//   "Accumulate real time and step in fixed chunks"
-//   "Never call world.step() with a variable dt"
+// Both the client and the server step their physics world with the same
+// FIXED_DT, never with the time that happened to pass since the last frame.
+// Physics engines give different answers for different step sizes, so a
+// variable dt would make the client's prediction impossible to reproduce on
+// the server. The accumulator pattern turns irregular real time (frames at
+// 60, 120 or 144 Hz, a server wake-up that came late) into an exact number of
+// whole FIXED_DT steps, and leaves the fractional remainder for rendering.
+//
+// Usage:
+//   const acc = new FixedTimestepAccumulator()
+//   function frame(realDeltaSeconds) {
+//     acc.update(realDeltaSeconds)
+//     while (acc.shouldStep()) {
+//       stepSimulation()          // world.step() with FIXED_DT
+//       acc.consume()
+//     }
+//     render(acc.alpha())         // how far we are into the next step, in [0, 1)
+//   }
+//
+// The callers (client/loop.js, server/loop.js) add two guards on top: a clamp
+// on how much real time one frame may add, and a cap on steps per frame, so a
+// long stall does not spiral into ever-longer catch-up frames.
 
 import { FIXED_DT } from './constants.js'
 
-/**
- * A reusable fixed-timestep accumulator.
- *
- * Usage:
- *   const acc = new FixedTimestepAccumulator()
- *   function loop(realDeltaSeconds) {
- *     acc.update(realDeltaSeconds)
- *     while (acc.shouldStep()) {
- *       stepSimulation(FIXED_DT)
- *       acc.consume()
- *     }
- *     render(acc.alpha())
- *   }
- */
 export class FixedTimestepAccumulator {
   constructor() {
     this.accumulator = 0
-    this.tick = 0
+    this.tick = 0 // number of steps consumed so far; the client uses it as the input seq
   }
 
-  /** Add real elapsed time (in seconds) to the accumulator. */
+  /** Add real elapsed time (seconds) to the accumulator. */
   update(realDeltaSeconds) {
     this.accumulator += realDeltaSeconds
   }
 
-  /** True when enough accumulated time has passed for one fixed step. */
+  /** True when at least one whole fixed step of time has accumulated. */
   shouldStep() {
     return this.accumulator >= FIXED_DT
   }
 
-  /** Consume one FIXED_DT from the accumulator and advance the tick counter. */
+  /** Consume one FIXED_DT and advance the tick counter. */
   consume() {
     this.accumulator -= FIXED_DT
     this.tick++
   }
 
-  /** Interpolation alpha in [0, 1) for the render frame. */
+  /**
+   * Fraction of the next step that has already elapsed, in [0, 1). Rendering
+   * interpolates between the previous and current physics states by this
+   * amount so 30 Hz physics looks smooth at any frame rate.
+   */
   alpha() {
     return this.accumulator / FIXED_DT
   }
 
-  /** Reset the accumulator (e.g. on init or after a large hitch). */
+  /** Drop any accumulated time (after a long stall, to avoid catching up). */
   reset() {
     this.accumulator = 0
   }

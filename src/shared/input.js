@@ -18,7 +18,7 @@
  * A snapshot of discrete input for a single fixed tick.
  *
  * @typedef {Object} InputSnapshot
- * @property {number} tick       the client's fixed-tick index this input belongs to
+ * @property {number} seq        the client's tick index; the server acknowledges inputs by it
  * @property {boolean} forward   W
  * @property {boolean} backward  S
  * @property {boolean} left      A
@@ -30,12 +30,12 @@
 
 /**
  * Create an empty (all-false) input snapshot.
- * @param {number} tick
+ * @param {number} seq
  * @returns {InputSnapshot}
  */
-export function createEmptyInput(tick = 0) {
+export function createEmptyInput(seq = 0) {
   return {
-    tick,
+    seq,
     forward: false,
     backward: false,
     left: false,
