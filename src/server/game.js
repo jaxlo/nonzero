@@ -33,6 +33,7 @@ const OPEN = 1 // WebSocket.readyState for an open socket
  * @property {() => void} broadcast  send the current state to every player now
  * @property {() => void} destroy    free the physics world (call once, at shutdown)
  * @property {number} tickCount      ticks simulated so far
+ * @property {number} dayStart       server time (seconds, on the `now` clock) at which a day began
  * @property {(line: string) => void} log
  */
 
@@ -56,6 +57,14 @@ export async function createGame({ now = () => performance.now() / 1000, log = c
   const world = createPhysicsWorld(level)
   const players = createPlayersRegistry(world, { log, random })
   let tickCount = 0
+  // The day/night cycle (design.md D14) needs no simulation: the time of day
+  // is a pure function of the clock and of when a day began
+  // (shared/daytime.js). So the game only remembers that moment, and the
+  // welcome message hands it to each client. A day begins when the game is
+  // created, which means a freshly started server opens at dawn. It is the
+  // start of the FIRST day and never changes; the day fraction wraps, so
+  // clients get the same answer as from the start of the current day.
+  const dayStart = now()
 
   /** Read every player's character into the plain object the state message carries. */
   function snapshotPlayers() {
@@ -128,6 +137,7 @@ export async function createGame({ now = () => performance.now() / 1000, log = c
     broadcast,
     destroy,
     log,
+    dayStart,
     get tickCount() { return tickCount },
   }
 }

@@ -50,7 +50,7 @@ async function leave(...joined) {
 const inputMessage = (seq, keys = {}, yaw = 0) =>
   ({ type: 'input', seq, forward: false, backward: false, left: false, right: false, ...keys, yaw })
 
-test('each client is welcomed with a unique id, a unique color, a spawn point and the roster', async () => {
+test('each client is welcomed with a unique id, a unique color, a spawn point, the roster and the start of the day', async () => {
   const a = await join()
   const b = await join()
   try {
@@ -62,6 +62,12 @@ test('each client is welcomed with a unique id, a unique color, a spawn point an
       assert.equal(w.spawn.y, SPAWN_HEIGHT)
       assert.equal(typeof w.spawn.z, 'number')
     }
+    // The start of the day is one moment on the server's clock: every client
+    // is told the same number, and it lies before any state's serverTime.
+    assert.ok(Number.isFinite(a.welcome.dayStart), `dayStart is ${a.welcome.dayStart}`)
+    assert.equal(a.welcome.dayStart, game.dayStart)
+    assert.equal(b.welcome.dayStart, a.welcome.dayStart)
+    assert.ok((await a.client.nextOfType('state')).serverTime > a.welcome.dayStart, 'the day started before now')
     assert.deepEqual(a.welcome.players, [], 'A was first: nobody else present')
     assert.deepEqual(b.welcome.players, [{ playerId: a.welcome.playerId, color: a.welcome.color }], 'B sees A in the roster')
   } finally {

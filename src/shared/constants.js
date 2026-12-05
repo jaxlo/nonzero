@@ -35,6 +35,14 @@ export const BROADCAST_EVERY_TICKS = Math.round(TICK_RATE_HZ / BROADCAST_RATE_HZ
 // late, which the player cannot perceive without a reference.
 export const INTERPOLATION_DELAY = 0.2
 
+// --- Day and night (see shared/daytime.js) -----------------------------------
+// Length of one full day/night cycle, in seconds of server time. 20 minutes:
+// short enough that someone who stays for one visit sees the light change and
+// the neon come up, long enough that the sun's movement is not noticed while
+// looking at it (a time-lapse). It is shared because every client derives the
+// time of day from the server's clock, so they all see the same sky.
+export const DAY_LENGTH_SECONDS = 20 * 60
+
 // --- Client-side prediction and reconciliation -------------------------------
 // Position mismatch (units) between the client's prediction and the server's
 // result for the SAME input before the client corrects itself. Replay is

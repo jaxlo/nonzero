@@ -1,0 +1,219 @@
+// The lighting colormap: every colour the world can ever show, worked out
+// once at bake time (design.md D4, mood from D11).
+//
+// What it is
+// ----------
+// A face of the world stores one byte, an index into the palette. The shader
+// does not multiply that colour by a brightness. It LOOKS UP the final colour
+// in this table, by three coordinates:
+//
+//   entry      0..255  which palette colour
+//   level      0..31   how much sun the face gets; 31 = facing the sun, 0 = none
+//   keyframe   0..K-1  time of day: dawn, noon, dusk, night (KEYFRAME_NAMES)
+//
+// Doom did the same with its COLORMAP lump. Because a shaded colour is looked
+// up, not computed, it can be any colour: shadows here turn cool and a little
+// grey by day and deep blue-violet at night, which "multiply by 0.4" cannot
+// do. It also keeps the picture strictly on-palette, and gives the dither a
+// clear job: choosing between two neighbouring levels.
+//
+// For the shader author: layout of `data`
+// ---------------------------------------
+// RGBA, 8 bits per channel, laid out as a 3D texture that is 256 wide
+// (entry), 32 high (level) and K deep (keyframe), in the order WebGL and
+// THREE.Data3DTexture(data, 256, 32, K) expect: entry varies fastest.
+//
+//   offset = ((keyframe * 32 + level) * 256 + entry) * 4
+//
+// - RGB is the final display colour, sRGB-encoded. Write it to the screen as
+//   it is: no lighting on top, no colour-space conversion (texture colorSpace
+//   NoColorSpace), no tone mapping.
+// - Level 0 is NOT black. It is what a face turned away from the sun looks
+//   like, so the ambient light is already in the table. A shader computes
+//   light = sunIntensity * max(0, dot(normal, sunDirection)) in 0..1 and uses
+//   level = light * 31; it adds no ambient term of its own.
+// - Alpha is 255 for emissive entries (neon) and 0 for all others. Emissive
+//   entries hold the same colour on all 32 levels, so the lookup needs no
+//   branch; alpha is there for effects that want to know (halos, D17).
+// - Entries beyond the end of the palette are transparent black.
+// - Time of day: shared/daytime.js gives the two keyframes and the blend
+//   weight. Either fetch both with texelFetch and mix them, or sample once
+//   with a LINEAR filter and REPEAT wrapping on the depth axis at
+//   r = (dayFraction * K + 0.5) / K, with the other two coordinates on texel
+//   centres ((entry + 0.5) / 256, (level + 0.5) / 32) so that nothing blends
+//   across entries or levels. REPEAT is what blends night back into dawn.
+// - Multiply mode (D4) reads level 31 only and darkens it itself.
+//
+// How the colours are made
+// ------------------------
+// In OKLab, a colour space built so that equal steps in its numbers look like
+// equal steps to the eye: L is lightness, (a, b) is the colour's position on
+// a green-red and a blue-yellow axis, and the length of (a, b) is how
+// colourful it is. Two properties make the code below short:
+//
+//   - scaling all three numbers by s is exactly what dimming the light does
+//     (it multiplies linear RGB by s cubed), so "darker" is one multiply;
+//   - adding to (a, b) moves the hue without changing the lightness, so a
+//     shadow can be made bluer without also making it darker or brighter.
+//
+// Each keyframe is a MOOD: six numbers (see MOODS). For one palette colour
+// and one level, with t = level / 31:
+//
+//   1. dim     scale the colour by mix(mood.shade, mood.lit, t)
+//   2. drain   scale its colourfulness by mix(mood.shadeColour, 1, t)
+//   3. tint    add mix(mood.shadeTint, mood.litTint, t) * L to (a, b)
+//
+// The tint is proportional to the lightness L, so black stays black and no
+// colour is pushed further than its brightness can show. Lightness depends
+// only on step 1, which rises with t, so a darker level is never brighter
+// than a lighter one. Rounding to 8 bits can still break that by one step
+// (red rounds up on one level, green and blue round down on the next), so
+// buildColormap() checks the stored bytes and repeats the level above
+// wherever it happens. The order of the levels is therefore exact.
+//
+// Emissive entries skip all of this: they are their palette colour scaled by
+// mood.glow on every level.
+//
+// Everything here is plain arithmetic on its arguments (no clock, no random
+// numbers), so the same palette always bakes to the same bytes (D8).
+
+import { KEYFRAME_NAMES } from '../shared/daytime.js'
+
+export const COLORMAP_ENTRIES = 256
+// 32 levels: with the dither choosing between neighbours, steps this fine no
+// longer show as bands, and 256 x 32 x 4 keyframes x 4 bytes is only 128 KiB.
+export const COLORMAP_LIGHT_LEVELS = 32
+
+// One mood per keyframe. The brief (D11): an overgrown neon district, dim
+// even at noon; the day is a shift in TONE and neon strength, not a swing
+// from bright to dark. So `lit` never reaches 1 and night's `lit` is not far
+// below noon's.
+//
+//   lit          brightness of a face square-on to the sun (1 = the palette colour itself)
+//   shade        brightness of a face that gets no sun (the ambient light)
+//   shadeColour  how much of its colourfulness a shaded face keeps
+//   litTint      (a, b) cast of the direct light, per unit of lightness
+//   shadeTint    (a, b) cast of the shade, per unit of lightness
+//   glow         brightness of emissive entries
+//
+// Reading (a, b): +a is red/magenta, -a is green/teal; +b is yellow, -b is
+// blue. A tint of length 0.02 is a hint, 0.06 is unmistakable.
+const MOODS = {
+  // Low pink-orange sun through haze; shade still holds the night's blue.
+  dawn: { lit: 0.88, shade: 0.66, shadeColour: 0.7, litTint: [0.02, 0.04], shadeTint: [-0.012, -0.05], glow: 0.9 },
+  // Overcast, smog-filtered light with a green-yellow cast from the plants;
+  // cool, slightly grey shade.
+  noon: { lit: 0.92, shade: 0.72, shadeColour: 0.8, litTint: [-0.012, 0.022], shadeTint: [-0.018, -0.035], glow: 0.82 },
+  // Magenta-amber sun; the shade goes purple as the neon takes over.
+  dusk: { lit: 0.86, shade: 0.62, shadeColour: 0.7, litTint: [0.05, 0.01], shadeTint: [0.025, -0.065], glow: 0.95 },
+  // No sun: "lit" is sky glow and neon spill, cold cyan. Shade is deep
+  // blue-violet, and stays readable instead of going to black.
+  night: { lit: 0.76, shade: 0.48, shadeColour: 0.5, litTint: [-0.03, -0.04], shadeTint: [0.045, -0.11], glow: 1 },
+}
+
+// --- sRGB <-> OKLab (Björn Ottosson, https://bottosson.github.io/posts/oklab/) ---
+// sRGB bytes are gamma-encoded; the matrices work on linear light, so the
+// transfer function is undone first and reapplied at the end.
+
+const toLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+const fromLinear = (c) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055)
+
+function rgbToOklab([red, green, blue]) {
+  const r = toLinear(red / 255), g = toLinear(green / 255), b = toLinear(blue / 255)
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ]
+}
+
+/** OKLab to sRGB bytes. Colours no screen can show are clipped per channel. */
+function oklabToRgb(L, a, b) {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ].map((c) => Math.round(255 * fromLinear(Math.min(1, Math.max(0, c)))))
+}
+
+const mix = (from, to, t) => from + (to - from) * t
+
+/** Relative luminance (Rec. 709) of sRGB bytes: how much light the colour puts out. */
+const luminance = ([r, g, b]) => 0.2126 * toLinear(r / 255) + 0.7152 * toLinear(g / 255) + 0.0722 * toLinear(b / 255)
+
+/** One palette colour (already in OKLab) at light amount t in 0..1 under a mood, as sRGB bytes. */
+function shadeColour([L, a, b], mood, t) {
+  const dim = mix(mood.shade, mood.lit, t)
+  const keep = dim * mix(mood.shadeColour, 1, t)
+  const lightness = L * dim
+  return oklabToRgb(
+    lightness,
+    a * keep + lightness * mix(mood.shadeTint[0], mood.litTint[0], t),
+    b * keep + lightness * mix(mood.shadeTint[1], mood.litTint[1], t),
+  )
+}
+
+/**
+ * Build the colormap for a palette.
+ *
+ * @param {{name:string, rgb:[number,number,number], emissive?:boolean}[]} palette
+ *   Up to 256 entries; an entry's position in the array is its index. `rgb`
+ *   is sRGB, 0..255 per channel: the colour as it should look in full light
+ *   (for emissive entries: at night, when neon is strongest).
+ * @returns {{data:Uint8Array, entries:number, lightLevels:number, keyframes:number}}
+ *   `data` is laid out as described in the header of this file.
+ */
+export function buildColormap(palette) {
+  if (palette.length > COLORMAP_ENTRIES) {
+    throw new Error(`palette has ${palette.length} entries; a face stores one byte, so ${COLORMAP_ENTRIES} is the limit`)
+  }
+  const keyframes = KEYFRAME_NAMES.length
+  const data = new Uint8Array(COLORMAP_ENTRIES * COLORMAP_LIGHT_LEVELS * keyframes * 4)
+
+  palette.forEach(({ name, rgb, emissive }, entry) => {
+    if (rgb?.length !== 3 || !rgb.every((c) => Number.isInteger(c) && c >= 0 && c <= 255)) {
+      throw new Error(`palette entry ${entry} (${name}): rgb must be three integers from 0 to 255`)
+    }
+    const colour = rgbToOklab(rgb)
+    KEYFRAME_NAMES.forEach((keyframeName, keyframe) => {
+      const mood = MOODS[keyframeName]
+      // From the brightest level down, so each level can be held to the one
+      // above it: where rounding made it brighter, it repeats that level.
+      let above = null
+      for (let level = COLORMAP_LIGHT_LEVELS - 1; level >= 0; level--) {
+        let out = emissive
+          ? oklabToRgb(colour[0] * mood.glow, colour[1] * mood.glow, colour[2] * mood.glow)
+          : shadeColour(colour, mood, level / (COLORMAP_LIGHT_LEVELS - 1))
+        if (above && luminance(out) > luminance(above)) out = above
+        above = out
+        data.set([...out, emissive ? 255 : 0], ((keyframe * COLORMAP_LIGHT_LEVELS + level) * COLORMAP_ENTRIES + entry) * 4)
+      }
+    })
+  })
+
+  return { data, entries: COLORMAP_ENTRIES, lightLevels: COLORMAP_LIGHT_LEVELS, keyframes }
+}
+
+/**
+ * The colormap as a picture, for looking at: palette entries across, light
+ * levels down (darkest at the top of each band, fully lit at the bottom), one
+ * band per keyframe stacked in KEYFRAME_NAMES order.
+ *
+ * That is the colormap's own memory order, so the picture is `data` made
+ * opaque: the alpha channel, which marks emissive entries in the texture,
+ * would otherwise hide every ordinary colour.
+ *
+ * @param {{data:Uint8Array, entries:number, lightLevels:number, keyframes:number}} colormap
+ * @returns {{width:number, height:number, data:Uint8Array}} RGBA, row 0 at the top
+ */
+export function renderColormapImage({ data, entries, lightLevels, keyframes }) {
+  const image = Uint8Array.from(data)
+  for (let i = 3; i < image.length; i += 4) image[i] = 255
+  return { width: entries, height: lightLevels * keyframes, data: image }
+}
