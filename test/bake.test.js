@@ -451,3 +451,49 @@ test('the repository\'s scenes bake, the same bytes every time, and the test yar
   assert.deepEqual(Object.keys(info.spawns[0]), ['x', 'y', 'z', 'yaw'])
   assert.deepEqual(Object.keys(info.cameraViews[0]), ['name', 'position', 'target'])
 })
+
+// --- The sandbox -------------------------------------------------------------------
+
+test('"npm run bake" runs asset code where it cannot write outside public/baked/, read outside the repository or start a process', () => {
+  // A private copy of the tool again, so that "the repository" is a directory of our own.
+  const root = tempDir()
+  const elsewhere = tempDir()
+  const repo = fileURLToPath(new URL('..', import.meta.url))
+  for (const part of ['scripts/bake.mjs', 'scripts/is-main.mjs', 'src/bake', 'src/shared/mesh-format.js', 'src/shared/constants.js']) {
+    cpSync(path.join(repo, part), path.join(root, part), { recursive: true })
+  }
+  mkdirSync(path.join(root, 'assets'))
+  const secret = path.join(elsewhere, 'secret.txt')
+  writeFileSync(secret, 'a secret')
+
+  // The command exactly as package.json has it, run from the copy's root as npm would.
+  const command = JSON.parse(readFileSync(path.join(repo, 'package.json'), 'utf8')).scripts.bake
+  const [node, ...args] = command.match(/"[^"]*"|\S+/g).map((word) => word.replaceAll('"', ''))
+  assert.equal(node, 'node')
+  assert.ok(args.includes('--permission'), `the bake script runs with --permission: ${command}`)
+  const bake = () => execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8', stdio: 'pipe' })
+  // An asset whose build() first does `misdeed`.
+  const writeBall = (misdeed) =>
+    writeFileSync(
+      path.join(root, 'assets', 'ball.js'),
+      `import fs from 'node:fs'\nimport { execFileSync } from 'node:child_process'\nimport { sphere } from '../src/bake/sdf.js'\n` +
+        `export default { build: () => { ${misdeed}; return sphere(1, 'stone') } }\n`
+    )
+  const denied = (misdeed, what) => {
+    writeBall(misdeed)
+    assert.throws(bake, (error) => /bake failed: ball\.js: Access to this API has been restricted/.test(error.stderr), what)
+  }
+
+  // An honest asset bakes, also from a tree that has no public/ directory yet.
+  writeBall('')
+  assert.match(bake(), /ball\s+\d+ triangles\s+\d+\.\d+ s/)
+  assert.ok(statSync(path.join(root, 'public', 'baked', 'ball.mesh.bin')).size > 0)
+
+  denied(`fs.writeFileSync(${JSON.stringify(path.join(root, 'assets', 'planted.js'))}, 'x')`, 'writing into the repository')
+  denied(`fs.writeFileSync(${JSON.stringify(path.join(elsewhere, 'planted.txt'))}, 'x')`, 'writing outside the repository')
+  denied(`fs.rmSync(${JSON.stringify(secret)})`, 'deleting outside the repository')
+  denied(`fs.readFileSync(${JSON.stringify(secret)})`, 'reading outside the repository')
+  denied(`execFileSync(process.execPath, ['--version'])`, 'starting a process')
+  assert.deepEqual(readdirSync(path.join(root, 'assets')), ['ball.js'])
+  assert.deepEqual(readdirSync(elsewhere), ['secret.txt'])
+})

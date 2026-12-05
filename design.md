@@ -738,6 +738,22 @@ purity rules, triangle budgets, and two or three worked examples.
 **A8. Sandbox the bake `DECIDED`.** Generated asset modules are executed
 at build time. Run the bake under Node's permission model with file writes
 limited to the output directory and no network or child processes.
+As implemented (2026-12-05), in part: `npm run bake` is
+`node --permission --allow-fs-read=. "--allow-fs-write=public/baked/*"
+scripts/bake.mjs`. Asset and scene code can read only the repository, write
+only `public/baked/`, and start no child process or worker thread;
+`test/bake.test.js` runs hostile assets against exactly those flags.
+**The network is not closed.** Node 22.23.1 (the development machine) has
+no permission for it: `node --help` offers `--allow-fs-read`,
+`--allow-fs-write`, `--allow-child-process`, `--allow-worker`,
+`--allow-addons` and `--allow-wasi` only, and under `--permission` a TCP
+connection and a listening socket both still worked when tried. What is
+left open is therefore: an asset can send what it can read (the
+repository) to another machine. Closing it needs a Node release that has a
+network permission, or the bake run in a container without a network.
+Also open: the Containerfile starts the script directly, without the
+flags (its build stage is already a container, but one with a network);
+and `--permission` under that name needs Node 22.13 or later.
 
 ### What would change this verdict
 
@@ -989,3 +1005,7 @@ lookups built behind a toggle, D4).
   - A5: the overlap and reachability checks are not done.
   - Section 4: the scene files are named after the scene, under
     `public/baked/scenes/`, and both use the existing mesh container.
+- 2026-12-05: A8 done in part: `npm run bake` runs under Node's permission
+  model (reads limited to the repository, writes to `public/baked/`, no
+  child processes or workers). The network cannot be closed with Node 22;
+  see the note under A8.

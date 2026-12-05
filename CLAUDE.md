@@ -274,6 +274,8 @@ npm run bake -- --watch   # the same, then re-bake when a file in assets/ or sce
 - Per scene it writes, into `public/baked/scenes/`: `<name>.mesh.bin` (to draw), `<name>.col.bin` (to collide with, same format), `<name>.json` (`{ name, bounds, spawns, points, cameraViews }` for the game, plus `triangles`, `collisionTriangles`, `chunks`, `warnings` and the cache `hash`), and the sheets `<name>.png` and `<name>.col.png`. A scene is re-baked when its own data changes, when any asset it places changes, or when the bake code changes; a change to an asset it does not place leaves it alone. It meshes its assets itself, with each placement's params and seed, and does not read the per-asset files. A failed check stops the bake with the problem as the error, and nothing new is written for that scene.
 - `public/baked/assets.txt` and `public/baked/scenes/scenes.txt`: the asset and scene names of the last run. A name on a list that has no file any more gets its output deleted at the start of the next run, so a deleted or renamed asset or scene does not linger. The bake deletes only what these lists name; other files in `public/baked/` are left alone.
 
+`npm run bake` runs the script under Node's permission model (design.md A8; the flags are in `package.json`): asset and scene code can read only the repository, write only `public/baked/`, and start no process or worker; an attempt stops the bake with "Access to this API has been restricted". The network is not closed, because Node 22 has no switch for it. `node scripts/bake.mjs` started directly (the tests, the Containerfile) is not sandboxed. The flag needs Node 22.13 or later.
+
 `npm run build` and the Containerfile run the bake first, so the files are served at `/baked/<name>.mesh.bin` and `/baked/scenes/<name>.mesh.bin`, `.col.bin` and `.json`. Loading a scene as the level (the physics world on both sides, the drawn mesh on the client) is separate work; `scripts/bake.mjs` only produces the files.
 
 Things that are easy to get wrong:
@@ -288,7 +290,7 @@ Things that are easy to get wrong:
 - `npm test` bakes into temporary directories only, never into `public/baked/`.
 - `--watch` does not pick up edits to the bake code itself (`src/bake/`, the mesher included): the running process keeps the modules it loaded. Restart it after such an edit. Its output is stamped with the code it really ran, so the next fresh `npm run bake` redoes everything.
 
-Tests: `sdf`, `mesher`, `mesh-format`, `palette`, `random`, `thin`, `asset`, `scene` (hand-sized boxes, then the real test yard: every named point can be stood on, and the inside of every solid cannot), and `bake` (the script, including the cache, the removal of stale output, every asset in `assets/` and every scene in `scenes/`).
+Tests: `sdf`, `mesher`, `mesh-format`, `palette`, `random`, `thin`, `asset`, `scene` (hand-sized boxes, then the real test yard: every named point can be stood on, and the inside of every solid cannot), and `bake` (the script, including the cache, the removal of stale output, every asset in `assets/`, every scene in `scenes/`, and the sandbox with the flags read from `package.json`).
 
 ### Bake modules that nothing calls yet
 

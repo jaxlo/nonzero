@@ -121,6 +121,18 @@
 // public/baked/ once if that matters.) Scenes are handled the same way, with
 // their own list, scenes/scenes.txt.
 //
+// The sandbox
+// -----------
+// Asset and scene modules are code, they will be written by models, and the
+// bake runs them. So "npm run bake" starts this script under Node's
+// permission model (the flags are in package.json; design.md A8): the
+// process can read only the repository, write only public/baked/, and start
+// no child process or worker thread. A module that tries gets an
+// ERR_ACCESS_DENIED error, which stops the bake with the file's name like
+// any other error. The network is NOT closed: Node 22 has no switch for it.
+// Starting the script directly ("node scripts/bake.mjs", which is what the
+// tests and the Containerfile do) runs it without the sandbox.
+//
 // Watch mode
 // ----------
 // --watch re-runs the same bake when a file directly in assets/ or scenes/ changes; the
