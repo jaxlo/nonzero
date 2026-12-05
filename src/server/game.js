@@ -45,12 +45,14 @@ const OPEN = 1 // WebSocket.readyState for an open socket
  *   performance.now()/1000, which is monotonic (never jumps when the system
  *   clock is adjusted), unlike Date.now().
  * @param {(line: string) => void} [options.log] defaults to console.log
+ * @param {() => number} [options.random] source for colors and spawn points;
+ *   defaults to Math.random, tests inject a deterministic one
  * @returns {Promise<Game>}
  */
-export async function createGame({ now = () => performance.now() / 1000, log = console.log } = {}) {
+export async function createGame({ now = () => performance.now() / 1000, log = console.log, random = Math.random } = {}) {
   await initRapier() // idempotent: safe even if another world was already created
   const world = createPhysicsWorld()
-  const players = createPlayersRegistry(world, { log })
+  const players = createPlayersRegistry(world, { log, random })
   let tickCount = 0
 
   /** Read every player's body into the plain object the state message carries. */
