@@ -42,16 +42,24 @@ I held W and faced 1.3 rad"); the server applies them to its physics world and
 broadcasts everyone's position ten times a second.
 
 To make your own movement feel instant despite the round trip, the client runs
-the same movement code on its own copy of your body (**prediction**) and
+the same movement code on its own copy of your player (**prediction**) and
 remembers every input it applied. Each input carries a sequence number; the
 server applies each exactly once and acknowledges the last one in every state
 message. The client compares its stored prediction for that exact input with
 the server's result. If they differ, it rewinds to the server's state and
 replays the inputs the server has not seen yet (**reconciliation**). Because
 both sides run identical code on identical inputs, they normally agree to the
-last bit, and corrections only happen for real causes: a late packet, or
-another player bumping into you. Small corrections are hidden by letting the
-drawn player glide for a few frames; physics itself is never fudged.
+last bit, and corrections only happen for a real cause: inputs that arrived
+late or not at all. Small corrections are hidden by letting the drawn player
+glide for a few frames; physics itself is never fudged.
+
+A player is a capsule moved by Rapier's kinematic character controller: each
+tick the shared movement code asks it how far the capsule can travel through
+the static level, so players slide along walls, walk up slopes of up to 45
+degrees and step onto kerbs of up to 0.35 m. Gravity is integrated by the
+same code. Players collide with the level only and pass through each other,
+which is what keeps prediction exact in a crowd: a client never needs to know
+where anyone else is to work out its own motion.
 
 Other players are not predicted. They are drawn 200 ms in the past,
 interpolated between the two server snapshots that bracket that moment
@@ -61,7 +69,7 @@ motion.
 Read the modules in this order to follow the whole path:
 
 1. `src/shared/constants.js` – every shared tunable, with the reasoning for each value (the render-only tunables for smoothing and the clock sit at the top of `src/client/smoothing.js` and `src/client/clock.js`)
-2. `src/shared/orientation.js`, `movement.js`, `rules.js` – what a tick does to a player, identically on both sides
+2. `src/shared/physics.js`, `orientation.js`, `movement.js`, `rules.js` – what a player is and what a tick does to one, identically on both sides
 3. `src/server/input-queue.js`, `game.js` – how the server consumes inputs and acknowledges them
 4. `src/client/prediction.js` – prediction and replay reconciliation
 5. `src/client/smoothing.js`, `clock.js`, `remote-players.js` – what the viewer sees
@@ -77,6 +85,9 @@ the only module allowed to turn an angle into a direction.
 
 - unit tests for orientation, movement, the gameplay rules, the input queue,
   prediction, smoothing and the clock estimate, all against real Rapier worlds;
+- `test/character.test.js`, the character on a small synthetic level: a
+  30 degree ramp, a slope too steep to climb, a kerb, a wall and a ledge, and
+  a predicted client that must match a crowded server to the last bit on it;
 - an end-to-end test that starts the real server in-process and talks to it
   with real WebSocket clients, plus a test that runs `src/prod.js` as a child
   process (static files, upgrade routing, shutdown);
@@ -92,8 +103,11 @@ the only module allowed to turn an angle into a direction.
 - No reconnect: if the connection drops the page must be reloaded.
 - The wire format is JSON. It is a few KB/s per player; a binary encoding is
   the obvious next optimisation once that matters.
-- A client cannot predict collisions with other players (their bodies only
-  exist on the server), so bumping into someone causes a small correction.
+- Players pass through each other. Nothing can push a player, and nothing
+  moves but players; solid crowds or props would need the client to predict
+  bodies it does not have today.
+- There is no jump, and the only level in the game is a flat floor; ramps
+  and steps exist in the tests so far.
 - The interpolation delay for remote players is fixed at 200 ms; a link with
   more than ~100 ms of jitter will occasionally make them pause briefly.
 - There is no authentication or per-client rate limiting beyond the bounded
