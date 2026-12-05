@@ -74,6 +74,7 @@
 //                   draws something better in its place
 //   dayStart()      server time at which a day began, from the welcome
 //                   message; null until it has arrived (shared/daytime.js)
+//   avatars         what draws every player (client/avatars.js)
 //   onFrame(fn)     have fn({ frameMs, simMs, sceneMs, renderMs }) called at
 //                   the start of every frame, before anything is drawn, with
 //                   the timings of the frame that just ended. For work that
@@ -86,7 +87,8 @@
 // the field in main.js and to this list. The existing ones to copy from:
 // registerResolution (client/resolution.js, uses onFrame), registerWireframe
 // (client/renderer.js), registerFakePlayers (client/fake-players.js),
-// registerWorld (client/world.js, several features of one material).
+// registerWorld (client/world.js, several features of one material),
+// registerAvatars (client/avatars.js).
 
 const BOOLEAN_WORDS = { 1: true, true: true, 0: false, false: false }
 

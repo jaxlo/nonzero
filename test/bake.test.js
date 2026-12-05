@@ -175,10 +175,10 @@ test('a running bake stamps its output with the bake code it loaded, so a later 
   const root = tempDir()
   const repo = fileURLToPath(new URL('..', import.meta.url))
   // Whole directories, so a module the bake starts to import needs no edit here.
-  for (const part of ['scripts', 'src/bake', 'src/shared']) {
+  // (assets/avatar is the source of the avatar stage, which the script imports.)
+  for (const part of ['scripts', 'src/bake', 'src/shared', 'assets/avatar']) {
     cpSync(path.join(repo, part), path.join(root, part), { recursive: true })
   }
-  mkdirSync(path.join(root, 'assets'))
   mkdirSync(path.join(root, 'scenes'))
   writeFileSync(path.join(root, 'assets', 'ball.js'), `import { sphere } from '../src/bake/sdf.js'\nexport default { build: () => sphere(1, 'stone') }\n`)
   writeFileSync(path.join(root, 'scenes', 'yard.js'), `export default { name: 'yard', placements: [{ asset: 'ball', at: [0, 1, 0] }], spawns: [{ x: 0, y: 2, z: 0 }] }\n`)
@@ -487,10 +487,9 @@ test('"npm run bake" runs asset code where it cannot write outside public/baked/
   const root = tempDir()
   const elsewhere = tempDir()
   const repo = fileURLToPath(new URL('..', import.meta.url))
-  for (const part of ['scripts', 'src/bake', 'src/shared']) {
+  for (const part of ['scripts', 'src/bake', 'src/shared', 'assets/avatar']) {
     cpSync(path.join(repo, part), path.join(root, part), { recursive: true })
   }
-  mkdirSync(path.join(root, 'assets'))
   const secret = path.join(elsewhere, 'secret.txt')
   writeFileSync(secret, 'a secret')
 
@@ -522,6 +521,6 @@ test('"npm run bake" runs asset code where it cannot write outside public/baked/
   denied(`fs.rmSync(${JSON.stringify(secret)})`, 'deleting outside the repository')
   denied(`fs.readFileSync(${JSON.stringify(secret)})`, 'reading outside the repository')
   denied(`execFileSync(process.execPath, ['--version'])`, 'starting a process')
-  assert.deepEqual(readdirSync(path.join(root, 'assets')), ['ball.js'])
+  assert.deepEqual(readdirSync(path.join(root, 'assets')), ['avatar', 'ball.js'])
   assert.deepEqual(readdirSync(elsewhere), ['secret.txt'])
 })

@@ -1,10 +1,12 @@
 // Tests for the fake-player spawner (src/client/fake-players.js). The path
-// function is pure; the spawner is run against the REAL remote-players module
-// (Three.js scene objects work in Node without a GPU), which is the point of
-// the fakes: they must go down the same path as real remote players.
+// function is pure; the spawner is run against the REAL remote-players and
+// avatars modules (Three.js scene objects work in Node without a GPU), which
+// is the point of the fakes: they must go down the same path as real remote
+// players. The avatars get no baked figure here, so they would draw capsules.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
+import { createAvatars } from '../src/client/avatars.js'
 import { createFakePlayers, fakePlayerAt } from '../src/client/fake-players.js'
 import { createRemotePlayers } from '../src/client/remote-players.js'
 import { FLOOR_SIZE, MOVEMENT_SPEED } from '../src/shared/constants.js'
@@ -17,7 +19,7 @@ function manualClock() {
 /** Real remote players plus a spawner, cleaned up when the test ends. */
 function setup(t) {
   const clock = manualClock()
-  const remotePlayers = createRemotePlayers(new THREE.Scene(), clock)
+  const remotePlayers = createRemotePlayers(createAvatars(new THREE.Scene(), null), clock)
   const fakes = createFakePlayers({ remotePlayers, clock })
   t.after(() => fakes.setCount(0)) // stops the timer, or the test run would never end
   return { clock, remotePlayers, fakes }

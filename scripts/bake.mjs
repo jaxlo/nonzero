@@ -23,7 +23,8 @@
 // What is written per asset
 // -------------------------
 // (plus one file for the whole directory, assets.txt, see "Deleted and
-// renamed assets")
+// renamed assets", and the player avatar in avatar/, which is not an asset
+// module and has its own stage: scripts/bake-avatar.mjs)
 //   <name>.mesh.bin   the triangles that are drawn (src/shared/mesh-format.js)
 //   <name>.png        four views of the mesh with a 2 m figure for scale
 //                     (src/bake/preview.js explains how to read the sheet)
@@ -157,6 +158,7 @@ import { renderViews } from '../src/bake/preview.js'
 import { analyseMesh } from '../src/bake/report.js'
 import { buildScene, checkScene, meshScene } from '../src/bake/scene.js'
 import { encodeMesh } from '../src/shared/mesh-format.js'
+import { bakeAvatarFiles } from './bake-avatar.mjs'
 import { bakeColormap } from './bake-colormap.mjs'
 import { isMain } from './is-main.mjs'
 
@@ -414,6 +416,9 @@ async function main() {
     process.exit(2)
   }
   await bakeColormap() // colormap.bin, the lighting table: see scripts/bake-colormap.mjs
+  // The player avatar is a stage of its own, see scripts/bake-avatar.mjs. It
+  // runs once, also in watch mode: the watch does not follow assets/avatar/.
+  printResult(await bakeAvatarFiles(path.join(ROOT, 'public', 'baked')))
   if (!args.includes('--watch')) {
     await bakeEverything()
     return

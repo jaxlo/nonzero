@@ -3,7 +3,7 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -91,14 +91,13 @@ test('the bake stage writes the real palette as colormap.bin, with a picture, th
 test('the bake command writes the colormap next to the meshes', async () => {
   // The stage is one line in the main() of scripts/bake.mjs, a file several
   // people edit. Without that line every other test passes and the game
-  // draws nothing. So: a private copy of the tool with no assets, run as
-  // "npm run bake" runs it.
+  // draws nothing. So: a private copy of the tool with no assets (only the
+  // avatar's source, which the script imports), run as "npm run bake" runs it.
   const root = tempDir()
   const repo = fileURLToPath(new URL('..', import.meta.url))
-  for (const part of ['scripts', 'src/bake', 'src/shared']) {
+  for (const part of ['scripts', 'src/bake', 'src/shared', 'assets/avatar']) {
     cpSync(path.join(repo, part), path.join(root, part), { recursive: true })
   }
-  mkdirSync(path.join(root, 'assets'))
   execFileSync(process.execPath, [path.join(root, 'scripts', 'bake.mjs')], { encoding: 'utf8' })
 
   const expected = tempDir()

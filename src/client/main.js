@@ -3,12 +3,16 @@
 //
 // Local player:   predicted locally for responsiveness (client/prediction.js),
 //                 corrected against server states by exact replay.
-// Remote players: wireframes interpolated between server snapshots
+// Remote players: interpolated between server snapshots
 //                 (client/remote-players.js).
+// Both are drawn as animated figures by client/avatars.js, all of them in
+// one draw call.
+//
 // The level:      its collision mesh is fetched before the physics world is
 //                 created (client/load-level.js). The welcome message says
 //                 which level the server runs on; if this page has another
-//                 one, or none, the HUD says so in red.
+//                 one, or none, the HUD says so in red. Its drawn mesh, the
+//                 sky and the time of day are client/world.js.
 //
 // With `?debug` in the URL, the hooks in client/debug.js apply: a fixed
 // camera, scripted input, and window.debugState() for scripts/shot.mjs.
@@ -34,6 +38,7 @@ import { createFeatures } from './features.js'
 import { createProfiler } from './profiler.js'
 import { registerResolution } from './resolution.js'
 import { registerFakePlayers } from './fake-players.js'
+import { createAvatars, loadAvatar, registerAvatars } from './avatars.js'
 import { registerWorld } from './world.js'
 import { createGpuTimer } from './gpu-timer.js'
 import { createCameraBoom, registerCameraCollision } from './camera.js'
@@ -45,7 +50,6 @@ import { levelMismatch } from '../shared/level.js'
 import { isGrounded } from '../shared/movement.js'
 import { buildPingMessage } from '../shared/protocol.js'
 import { LEVEL_NAME } from '../shared/constants.js'
-import player from './player.js'
 
 // --- Bootstrap ---------------------------------------------------------------
 
@@ -68,12 +72,17 @@ let levelProblem = missingLevel // a sentence for the HUD while something is wro
 const { world, character } = await initClientPhysics(level)
 const playerBody = character.body // the loop only reads its position
 assertValidBasis(getBasis(0), 'init yaw=0') // dev-only sanity check of the orientation convention
-scene.add(player)
+
+// Everyone on screen is drawn by `avatars`: the local player through
+// `playerFigure` (grey until the server assigns a colour), the others through
+// remotePlayers.
+const avatars = createAvatars(scene, await loadAvatar())
+const playerFigure = avatars.createFigure('#888888')
 
 const clock = createClock()
 const predictor = createPredictor({ world, character })
 const cameraBoom = createCameraBoom(world) // only asks the world questions; see client/camera.js
-const remotePlayers = createRemotePlayers(scene, clock)
+const remotePlayers = createRemotePlayers(avatars, clock)
 
 let localPlayerId = null
 let spawn = null // from the welcome message; only read by window.debugState
@@ -86,7 +95,7 @@ network.onWelcome((msg) => {
   localPlayerId = msg.playerId
   spawn = msg.spawn
   dayStart = msg.dayStart
-  player.material.color.set(msg.color)
+  playerFigure.color.set(msg.color)
 
   // Prediction is only exact on the server's own geometry. On any other the
   // player would be corrected again and again, so say what is wrong instead.
@@ -147,7 +156,7 @@ const pingInterval = setInterval(() => {
 // module needs something else.
 const frameListeners = []
 const context = {
-  features, scene, camera, renderer, clock, remotePlayers, cameraBoom, level, floor,
+  features, scene, camera, renderer, clock, remotePlayers, avatars, cameraBoom, level, floor,
   onFrame: (listener) => { frameListeners.push(listener) },
   dayStart: () => dayStart,
 }
@@ -158,6 +167,7 @@ const context = {
 registerResolution(context)
 registerWireframe(context)
 registerFakePlayers(context)
+registerAvatars(context)
 registerCameraCollision(context)
 registerCollisionView(context)
 const drawnWorld = registerWorld({ ...context, levelName: LEVEL_NAME })
@@ -183,7 +193,9 @@ const profiler = createProfiler({
 // --- Start the loop ----------------------------------------------------------
 
 const loop = startClientLoop({
-  playerBody, playerMesh: player, camera, renderer, scene,
+  playerBody, camera, renderer, scene,
+  // In the air means a vertical velocity that is not 0 (shared/movement.js).
+  drawPlayer: (position, yaw) => avatars.draw(playerFigure, position.x, position.y, position.z, yaw, !isGrounded(character)),
   input, network, predictor, remotePlayers, cameraBoom,
   isReady: () => localPlayerId !== null,
   fixedCamera: debug?.camera,
@@ -233,6 +245,10 @@ if (debug) {
       hud: hudElement.textContent,
       features: Object.fromEntries(features.list().map((f) => [f.name, f.value])),
       profiler: profiler.stats(), // frameMs, simMs, sceneMs, renderMs (half-second averages), gpuMs, drawCalls, triangles
+      // figures: the baked figure is what is drawn (false: capsules); drawn:
+      // players drawn in the last frame, the local one included; clip: the
+      // local player's animation (idle, run or fall).
+      avatars: { ...avatars.stats(), clip: playerFigure.clip },
       world: drawnWorld.debugState(), // level (null: the demo assets), triangles, dayFraction, lightIntensity; {} while loading
       drawCalls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,

@@ -455,6 +455,16 @@ Design rules that follow:
   every new animation.
 - **Revisit when:** segmented joints look too toy-like, or 200 instances
   cost more than expected (drop bones, or add a far level of detail).
+- **As implemented (2026-12-05):** 13 bones, one or two bevelled boxes per
+  bone, 1364 triangles; the local player, remotes and fake players are one
+  `InstancedMesh` and one draw call (`src/client/avatars.js`). Differences
+  from A4: clips switch without a cross-fade, so a vertex costs two texel
+  fetches, not four (mixing two poses of a rigid figure shortens its limbs
+  mid-fade); the instance carries one row of the pose texture, worked out
+  on the CPU, instead of a clip and a phase; and the grounded state comes
+  from the vertical velocity the wire already carries, not from the drawn
+  velocity. The shading is a fixed light in the avatar's own shader until
+  it joins the world shader (D1, D4).
 
 ### D13. Crowd size: design for 200, fall back to 50 `DECIDED`
 
@@ -1162,3 +1172,8 @@ lookups built behind a toggle, D4).
   camera is kept out of walls. Notes added under D9, D18 and R3. Not in
   the plan: a `collisionMesh` feature that draws the collision mesh, and
   the flat floor kept as a loud fallback when no level is baked.
+- 2026-12-05: avatars drawn (D12, D13, A4), on `overnight/w2-avatar`: body
+  parts in `assets/avatar/parts.js`, the avatar stage of the bake, and
+  `src/client/avatars.js`. The palette gained `player`. The differences
+  from the plan are listed under D12. The wireframe capsules remain as the
+  `avatars` feature's other value.
