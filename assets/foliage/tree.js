@@ -15,7 +15,7 @@
 // Only the trunk collides: `collisionTree` is a 0.5 m square post up to the
 // first fork. The crown never does (the camera and the player pass under
 // and through it), so a tree is placed off the routes, with its crown
-// above head height: the lowest leaves are at about 0.45 x height, 2.2 m
+// above head height: the lowest leaves are at about 0.5 x height, 2.5 m
 // for the 5 m default. Origin: the foot of the trunk, on the ground.
 
 import { box, displace, smoothUnion, sphere, translate } from '../../src/bake/sdf.js'
@@ -44,25 +44,36 @@ export default {
 
     // Trunk: a slight lean in a seeded direction, up to the fork.
     const lean = rng.range(0, 2 * Math.PI)
-    const fork = height * 0.5
+    // The fork is low (0.42 x height) and the crown's lumps sit high on the
+    // branch ends, so the limbs show between trunk and crown: without them
+    // the tree read as a lollipop (a stick under a ball).
+    const fork = height * 0.42
     const tilt = height * 0.06
     const top = [Math.cos(lean) * tilt, fork, Math.sin(lean) * tilt]
-    thin.push(tube([[0, -0.3, 0], [top[0] * 0.3, fork * 0.5, top[2] * 0.3], top], 0.16, { material: trunk, sides: 6 }))
+    const waist = [top[0] * 0.3, fork * 0.5, top[2] * 0.3]
+    // Thicker below the middle than above it, and three roots flaring out
+    // over the soil, so the foot grips the ground.
+    thin.push(tube([[0, -0.3, 0], waist], 0.21, { material: trunk, sides: 6 }))
+    thin.push(tube([waist, top], 0.15, { material: trunk, sides: 6 }))
+    for (let k = 0; k < 3; k++) {
+      const a = lean + (k / 3) * 2 * Math.PI + rng.range(-0.3, 0.3)
+      thin.push(tube([[0, 0.45, 0], [Math.cos(a) * 0.35, 0.08, Math.sin(a) * 0.35], [Math.cos(a) * 0.7, -0.05, Math.sin(a) * 0.7]], 0.08, { material: trunk, sides: 4 }))
+    }
 
     // Branches from the fork, each ending in a clump of the crown.
-    const spread = height * 0.36
+    const spread = height * 0.4
     const branches = 3 + Math.floor(rng.next() * 2)
     const turn = rng.range(0, 2 * Math.PI)
     for (let b = 0; b < branches; b++) {
       const a = turn + (b / branches) * 2 * Math.PI + rng.range(-0.4, 0.4)
       const r = spread * rng.range(0.5, 0.9)
-      const end = [top[0] + Math.cos(a) * r, height * rng.range(0.58, 0.7), top[2] + Math.sin(a) * r]
-      thin.push(tube([top, [(top[0] + end[0]) / 2, (fork + end[1]) / 2 + 0.2, (top[2] + end[2]) / 2], end], 0.08, { material: trunk, sides: 4 }))
-      lumps.push(translate(end, sphere(height * rng.range(0.18, 0.22), b % 2 ? low : mid)))
+      const end = [top[0] + Math.cos(a) * r, height * rng.range(0.62, 0.72), top[2] + Math.sin(a) * r]
+      thin.push(tube([top, [(top[0] + end[0]) / 2, (fork + end[1]) / 2 + 0.2, (top[2] + end[2]) / 2], end], 0.1, { material: trunk, sides: 4 }))
+      lumps.push(translate([end[0], end[1] + height * 0.04, end[2]], sphere(height * rng.range(0.15, 0.19), b % 2 ? low : mid)))
     }
     // The top of the crown, above the fork, in the sunlit green.
     lumps.push(translate([top[0], height * 0.8, top[2]], sphere(height * 0.2, high)))
-    lumps.push(translate([top[0] + rng.range(-0.4, 0.4), height * 0.68, top[2] + rng.range(-0.4, 0.4)], sphere(height * 0.24, mid)))
+    lumps.push(translate([top[0] + rng.range(-0.4, 0.4), height * 0.74, top[2] + rng.range(-0.4, 0.4)], sphere(height * 0.22, mid)))
     const crown = displace({ amplitude: height * 0.025, wavelength: height * 0.12, seed: Math.floor(rng.next() * 1000) }, smoothUnion(height * 0.05, ...lumps))
 
     // Leaves standing out of the crown, all round and mostly on top.
