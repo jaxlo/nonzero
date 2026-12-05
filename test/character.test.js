@@ -313,6 +313,40 @@ test('client prediction matches a crowded server bit for bit on ramps, kerbs, le
   serverWorld.free(); clientWorld.free()
 })
 
+test('a correction is replayed exactly while the player is turning', () => {
+  // The server applies input k twice (a held input, see server/input-queue.js).
+  // The client is 6 ticks further on and by now faces another way; it is
+  // corrected, and its replay of those 6 inputs must land on the server's
+  // state bit for bit. It does only if a tick depends on nothing but the
+  // motion state and that tick's input. The capsule's rotation used to be a
+  // third thing: the controller saw the yaw of the PREVIOUS input, which a
+  // rewind does not restore. The walk goes toward the kerb, where a last-bit
+  // difference decides whether the capsule steps up this tick or the next.
+  const spawn = { x: KERB_X, y: STANDING, z: 0 }
+  const script = (seq) => ({ ...createEmptyInput(seq), seq, forward: true, yaw: 0.04 * seq })
+  const AHEAD = 6
+  for (let k = 0; k < 30; k++) { // one second: across the floor and onto the kerb
+    const serverWorld = createPhysicsWorld(TEST_LEVEL)
+    const clientWorld = createPhysicsWorld(TEST_LEVEL)
+    const server = createCharacter(serverWorld, spawn.x, spawn.y, spawn.z)
+    const client = createCharacter(clientWorld, spawn.x, spawn.y, spawn.z)
+    const predictor = createPredictor({ world: clientWorld, character: client, spawn })
+    const serverTick = (input) => {
+      applyPlayerInput(server, input, spawn)
+      serverWorld.step()
+      settleAfterStep(server, spawn)
+    }
+
+    for (let seq = 0; seq <= k + AHEAD; seq++) predictor.step(script(seq))
+    for (let seq = 0; seq <= k; seq++) serverTick(script(seq))
+    serverTick(script(k)) // the hold
+    assert.ok(predictor.reconcile(getCharacterState(server), k), `hold at ${k}: the client was not corrected`)
+    for (let seq = k + 1; seq <= k + AHEAD; seq++) serverTick(script(seq))
+    assert.deepEqual(getCharacterState(client), getCharacterState(server), `hold at ${k}: the replay missed the server's state`)
+    serverWorld.free(); clientWorld.free()
+  }
+})
+
 test('a seeded random walk among 40 other players, who come and go, never differs from the lone client', () => {
   // The scripted test above only goes where its script goes. This one wanders:
   // into corners, under the ramps, off the edges. It is the scenario that

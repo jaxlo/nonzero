@@ -94,6 +94,18 @@
 //      Nothing else rotates a kinematic body, so what we read is what we wrote.
 //   3. Hand the basis to inputToMoveDirection(), which knows nothing about
 //      angles. It only combines forward/right with the WASD intents.
+//
+// The collider is turned in the same breath as the body. Rapier would do
+// that by itself, but only inside world.step(), so without it the controller
+// sweeps a capsule that still has the yaw of the PREVIOUS input. A capsule
+// looks the same from every side, yet its yaw changes the last bits of the
+// sweep, and on a kerb or a slope the last bits decide whether the capsule
+// steps or slides this tick or the next. That made the previous yaw a piece
+// of motion state outside { x, y, z, vx, vy, vz }: nothing sends it and a
+// rewind does not restore it, so a correction replayed from the right state
+// still missed the server (by up to 1.1 m in a test that turns while walking
+// onto the kerb). With the collider turned here, a tick depends on the
+// motion state and its own input and on nothing else.
 
 import RAPIER from '@dimforge/rapier3d-compat'
 import {
@@ -144,8 +156,11 @@ export function applyMovementInput(character, input) {
   const { world, body, collider, controller, velocity } = character
 
   // 1. Face the way the player is looking. Only yaw: the capsule never pitches.
+  //    The second line turns the collider too, now instead of inside
+  //    world.step(); see "Orientation" above for why that is not optional.
   const orientation = orientationFromYawPitch(input.yaw, 0)
   body.setRotation({ x: orientation.x, y: orientation.y, z: orientation.z, w: orientation.w }, true)
+  world.propagateModifiedBodyPositionsToColliders()
 
   // 2. Derive the horizontal movement basis from the body's actual rotation,
   //    never from a separate yaw float that could drift out of sync.
