@@ -497,8 +497,8 @@ export function mergeMeshes(meshes) {
  */
 export function transformMesh(mesh, { translate = [0, 0, 0], yaw = 0, scale = 1 } = {}) {
   requirePositive('transformMesh', 'scale', scale)
-  if (![...translate, yaw].every(Number.isFinite)) {
-    throw new RangeError(`transformMesh: translate and yaw must be finite, got [${translate}] and ${yaw}`)
+  if (translate.length !== 3 || ![...translate, yaw, scale].every(Number.isFinite)) {
+    throw new RangeError(`transformMesh: needs a finite [x, y, z] translate, yaw and scale, got [${translate}], ${yaw} and ${scale}`)
   }
   const sin = Math.sin(yaw)
   const cos = Math.cos(yaw)

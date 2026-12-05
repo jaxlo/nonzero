@@ -509,3 +509,12 @@ test('panel rejects corners that do not run in order round a convex quad', () =>
   assert.equal(triangleCount(panel([...SIGN].reverse())), 4)
   assertSolid(panel([[0, 0, 0], [2, 0, 0], [2, 1, 0.05], [0, 1, 0]], { thickness: 0.1 }), 'warped panel')
 })
+
+test('transformMesh rejects a translate without three numbers and an infinite scale', () => {
+  // Both used to pass the checks and write NaN into every vertex.
+  const mesh = panel(SIGN)
+  assert.throws(() => transformMesh(mesh, { translate: [1, 2] }), RangeError)
+  assert.throws(() => transformMesh(mesh, { translate: [1, 2, 3, 4] }), RangeError)
+  assert.throws(() => transformMesh(mesh, { scale: Infinity }), RangeError)
+  assert.throws(() => transformMesh(mesh, { scale: NaN }), RangeError)
+})
