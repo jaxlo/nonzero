@@ -9,7 +9,7 @@
 // a run that is the same on both sides.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Quaternion, Vector3 } from 'three'
+import { Object3D, Quaternion, Vector3 } from 'three'
 import { quatFromAxisAngle, quatIdentity, quatMultiply, quatNormalize, quatRotate } from '../src/bake/quat.js'
 import { applyBone, createRig, sampleAnimations, solvePose } from '../src/bake/rig.js'
 import { JOINTS, RIG, SOLES } from '../assets/avatar/skeleton.js'
@@ -140,6 +140,45 @@ test('the root offset moves the whole figure without rotating it', () => {
   assertClose(joints[2], [2, 1.25, -1], 1e-12, 'wrist')
   assert.deepEqual(q[2], [0, 0, 0, 1])
   assertClose(t[2], [0, 0.25, -1], 1e-12, 'translation')
+})
+
+test('forward kinematics composes rotations around different axes the way a Three.js scene graph does', () => {
+  // Rotations around one axis commute, so the planar arm above cannot tell
+  // "parent * local" from "local * parent". This branching rig, bent around
+  // three different axes, can: the same hierarchy built from Object3D nodes
+  // is the reference.
+  const rig = createRig([
+    { name: 'a', parent: null, offset: [0.1, 1, -0.2] },
+    { name: 'b', parent: 'a', offset: [0.3, 0.5, 0.1] },
+    { name: 'c', parent: 'b', offset: [-0.2, 0.4, 0.6] },
+    { name: 'd', parent: 'b', offset: [0.5, -0.1, 0.2] },
+  ])
+  const rotations = {
+    a: quatFromAxisAngle([1, 0, 0], 0.9),
+    b: quatFromAxisAngle([0, 1, 0], -1.3),
+    c: quatNormalize([0.3, -0.2, 0.6, 0.7]),
+  }
+  const root = [0.5, -0.25, 2]
+  const { q, t, joints } = solvePose(rig, { rotations, root })
+
+  const nodes = rig.names.map(() => new Object3D())
+  nodes.forEach((node, i) => {
+    node.position.fromArray(rig.offsets[i])
+    if (rotations[rig.names[i]]) node.quaternion.fromArray(rotations[rig.names[i]])
+    if (rig.parents[i] >= 0) nodes[rig.parents[i]].add(node)
+  })
+  nodes[0].position.add(new Vector3(...root))
+  nodes[0].updateMatrixWorld(true)
+
+  for (let i = 0; i < nodes.length; i++) {
+    const name = rig.names[i]
+    assertClose(joints[i], nodes[i].getWorldPosition(new Vector3()).toArray(), 1e-12, `joint ${name}`)
+    // A point of the bone, given in character space in the bind pose: the
+    // scene graph wants it relative to the joint.
+    const [bx, by, bz] = rig.bindPositions[i]
+    const carried = nodes[i].localToWorld(new Vector3(0.2, -0.3, 0.4))
+    assertClose(applyBone(q[i], t[i], [bx + 0.2, by - 0.3, bz + 0.4]), carried.toArray(), 1e-12, `a point on bone ${name}`)
+  }
 })
 
 test('a pose is normalised on the way in and may not name an unknown joint', () => {
