@@ -15,7 +15,8 @@
 //   - mid detail: the roller door (4 m by 3.5 m, its drum housing under the
 //     ledge, hazard-striped jambs, raised 0.75 m over a lit gap), a row of
 //     clerestory windows in the cladding with a gap in the middle for the
-//     fragment's sign, a red side door, an electrical cabinet;
+//     fragment's sign, a red side door, an electrical cabinet, and a lit
+//     office window in each end wall;
 //   - small detail: the door's slats, the warm light under it, sodium lamps
 //     either side of it, downpipes, a drip line under the ledge, vines
 //     hanging off the cap, and conduits that run from the cabinet along the
@@ -55,6 +56,7 @@ const DOOR = { width: 4, height: 3.5, raised: 0.75 }
 const SIDE_DOOR = { x: 10, width: 1.5, height: 2.5 }
 const CABINET = { x: -11.5, width: 1, bottom: 0.75, top: 2.25 }
 const WINDOW = { width: 1.5, height: 1, y: 5.5, spacing: 3.5, xs: [5.25, 8.75, 12.25] }
+const END_WINDOW = { width: 2, height: 1.25, y: 2.5 }
 
 export default {
   collisionCellSize: 0.5,
@@ -99,6 +101,11 @@ export default {
       for (const sx of [-1, 1]) {
         cuts.push(translate([sx * x, WINDOW.y, cutZ], box([WINDOW.width, WINDOW.height, cutDepth])))
       }
+    }
+    // An office window in each end wall, so the ends seen from the north and
+    // south approaches are not blank (lit warm below, with the thin detail).
+    for (const sx of [-1, 1]) {
+      cuts.push(translate([sx * (WIDTH / 2 - cutDepth / 2 + 0.25), END_WINDOW.y, 0], box([cutDepth, END_WINDOW.height, END_WINDOW.width])))
     }
     // The roof: a well 0.5 m deep inside a parapet (the cap), so the roof
     // seen from the catwalks and the hab block has an edge, with a frosted
@@ -153,6 +160,15 @@ export default {
         if (rng.next() >= lit) continue
         thin.push(face(sx * x - WINDOW.width / 2, WINDOW.y - WINDOW.height / 2, sx * x + WINDOW.width / 2, WINDOW.y + WINDOW.height / 2, CORE + 0.01, 'window.cool'))
       }
+    }
+    // The end windows: lit warm on the core's end faces (corners
+    // counter-clockwise seen from outside).
+    for (const sx of [-1, 1]) {
+      const x = sx * (HW - 0.5 + 0.01)
+      const [y0, y1] = [END_WINDOW.y - END_WINDOW.height / 2, END_WINDOW.y + END_WINDOW.height / 2]
+      const [z0, z1] = [-END_WINDOW.width / 2, END_WINDOW.width / 2]
+      const quad = [[x, y0, z1], [x, y0, z0], [x, y1, z0], [x, y1, z1]]
+      thin.push(panel(sx > 0 ? quad : quad.slice().reverse(), { material: 'window.warm', doubleSided: false }))
     }
     // The lamps' light: the lower half of each housing's face, and its
     // underside (facing down: corners counter-clockwise seen from below).
