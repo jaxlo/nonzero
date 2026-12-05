@@ -80,6 +80,11 @@ export const PALETTE = [
   { name: 'neon.amber', color: 0xffb02e, emissive: true },
   { name: 'neon.white', color: 0xf4f1ff, emissive: true },
   { name: 'window.lit', color: 0xffd9a0, emissive: true },
+  // The parts of an avatar that take the player's own colour: the avatar
+  // shader swaps this entry for the colour the server gave the player
+  // (assets/avatar/parts.js). The blue here is only what the bake's preview
+  // pictures show.
+  { name: 'player', color: 0x4f8fd6 },
 ]
 
 /** The material a primitive gets when asset code does not name one. */
