@@ -61,6 +61,10 @@ export const RULES = Object.freeze({
   minLaneWidth: 3.5, // section 6: alleys are at least 3.5 m wide
   minClearance: 6, // section 6: nothing roofs a walkable area below 6 m
   maxDeckThickness: 0.25, // a catwalk this thin is measured to its deck level, a thicker one to its underside
+  // The exemption from the 6 m for a volume marked `underpass: true`, such as
+  // a footbridge over a trench. checkClearance says where the 3 m comes from.
+  maxUnderpassLength: 3, // the roof's shorter side on the plan: the stretch walked under
+  minUnderpassClearance: 2.5, // feet to underside: the 2 m capsule and half a metre of air
   minCatwalkWidth: 2,
   cameraHalfFovDegrees: 45, // a target this far off a camera's axis is out of frame
 })
@@ -148,9 +152,10 @@ function solids(scene) {
       bottom: v.centre[1] - v.size[1] / 2,
       topAt: () => top,
       walkable: v.walkable === true,
-      // Only a catwalk that is as thin as a deck gets the deck's exemption
-      // from the clearance rule.
+      // The two exemptions of the clearance rule, each only for a volume of
+      // the shape the exemption was written for: a thin deck, a short span.
       deck: v.kind === 'catwalk' && v.size[1] <= RULES.maxDeckThickness + EPS,
+      underpass: v.underpass === true && Math.min(v.size[0], v.size[2]) <= RULES.maxUnderpassLength + EPS,
     })
   }
   for (const r of scene.ramps) {
@@ -206,7 +211,7 @@ function gridOf(scene, cell = RULES.cell) {
       for (let i = i0; i <= i1; i++) {
         const [x, z] = centre(i, j)
         if (!contains(s.outline, x, z) || s.holes.some((h) => contains(h, x, z))) continue
-        columns[i + j * nx].push({ name: s.name, bottom: s.bottom, top: s.topAt(x, z), topAt: s.topAt, walkable: s.walkable, deck: s.deck })
+        columns[i + j * nx].push({ name: s.name, bottom: s.bottom, top: s.topAt(x, z), topAt: s.topAt, walkable: s.walkable, deck: s.deck, underpass: s.underpass })
       }
     }
   }
@@ -407,15 +412,38 @@ export function checkLaneWidths(scene) {
 /**
  * Nothing roofs a place where a player can stand with less than 6 m of
  * clearance. The clearance is measured from the feet to the underside of
- * whatever is overhead, with one exception: a catwalk deck is measured to its
- * DECK LEVEL (design.md: "the catwalk crosses ... at +6 m above the walking
- * surface"). The exception is for `catwalk` volumes no thicker than 0.25 m.
- * It is not for everything walkable, or a thick terrace with its top at +9 m
- * could hang 3 m over an alley and pass; and it is not for a catwalk of any
- * thickness, or a slab called a catwalk could do the same at +6 m.
+ * whatever is overhead, with two exceptions.
+ *
+ * A catwalk deck is measured to its DECK LEVEL (design.md: "the catwalk
+ * crosses ... at +6 m above the walking surface"). That is for `catwalk`
+ * volumes no thicker than 0.25 m. It is not for everything walkable, or a
+ * thick terrace with its top at +9 m could hang 3 m over an alley and pass;
+ * and it is not for a catwalk of any thickness, or a slab called a catwalk
+ * could do the same at +6 m.
+ *
+ * A volume marked `underpass: true` may be as low as 2.5 m if it is at most
+ * 3 m long. The 6 m is for the camera, which rides 8 m behind the player and
+ * 4 m above the feet and looks at the capsule's centre, 1 m up
+ * (src/client/loop.js); with the camera level, its line of sight is 1 + 3d/8 m
+ * above the floor at d metres behind the player. Take a 0.25 m deck at plaza
+ * level over a 3 m trench: underside at 2.75 m, top at 3 m. The line of sight
+ * is inside the deck's thickness only between d = 4.67 and 5.33 m, so a 3 m
+ * span hides the player from when its far edge is 4.67 m behind until its
+ * near edge is 5.33 m behind: 3.67 m of walking, under 0.4 s at 10 m/s,
+ * which camera collision (D18) is there to cover. Under the span itself the
+ * view is clear, and the camera passes a metre above the deck. A longer roof
+ * hides the player for its own length plus that 0.67 m, which is what the
+ * 6 m is there to prevent. "Long" is the roof's shorter side on the plan,
+ * because the checker does not know which way people walk: mark a volume
+ * only where the walk crosses it the short way.
  */
 export function checkClearance(scene) {
   const grid = gridOf(scene)
+  const problems = []
+  for (const v of scene.volumes.filter((v) => v.underpass === true)) {
+    const length = Math.min(v.size[0], v.size[2])
+    if (length > RULES.maxUnderpassLength + EPS) problems.push(`${v.name} is marked as an underpass but is ${length} m long; the limit is ${RULES.maxUnderpassLength}, so it is held to ${RULES.minClearance} m of clearance`)
+  }
   const worst = new Map()
   for (let j = 0; j < grid.nz; j++) {
     for (let i = 0; i < grid.nx; i++) {
@@ -424,13 +452,15 @@ export function checkClearance(scene) {
         for (const roof of column) {
           if (roof.bottom < floor.top + RULES.playerHeight - EPS) continue // not overhead
           const clearance = (roof.deck ? roof.top : roof.bottom) - floor.top
+          const minimum = roof.underpass ? RULES.minUnderpassClearance : RULES.minClearance
           const key = `${roof.name} roofs ${floor.name}`
-          if (clearance < RULES.minClearance - EPS && !(worst.get(key) <= clearance)) worst.set(key, clearance)
+          if (clearance < minimum - EPS && !(worst.get(key)?.clearance <= clearance)) worst.set(key, { clearance, minimum })
         }
       }
     }
   }
-  return [...worst].map(([pair, clearance]) => `${pair} with ${round2(clearance)} m of clearance; the minimum is ${RULES.minClearance}`)
+  for (const [pair, { clearance, minimum }] of worst) problems.push(`${pair} with ${round2(clearance)} m of clearance; the minimum is ${minimum}`)
+  return problems
 }
 
 /**

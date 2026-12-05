@@ -229,6 +229,29 @@ test('camera clearance: a roof lower than 6 m over a walkable place is reported'
   assert.deepEqual(checkClearance(decked), ['deck roofs trench-floor-west with 2.75 m of clearance; the minimum is 6'])
 })
 
+test('camera clearance: a short span marked as an underpass may be low, and nothing else may', () => {
+  // The same deck across the trench, 3 m long, with 2.75 m under it.
+  const decked = (edit) => broken((s) => {
+    const deck = { name: 'deck', zone: 'F', kind: 'floor', level: 'plaza', centre: [10, -0.125, 21], size: [3, 0.25, 6], yaw: 0, walkable: true, underpass: true }
+    edit(deck)
+    s.volumes.push(deck)
+  })
+  assert.deepEqual(checkClearance(decked(() => {})), [])
+  // Only `true` marks one.
+  assert.equal(checkClearance(decked((deck) => { deck.underpass = 'yes' })).length, 1)
+  // Too long: 4 m of deck is said so, and is held to the 6 m again.
+  assert.deepEqual(checkClearance(decked((deck) => { deck.size[0] = 4 })), [
+    'deck is marked as an underpass but is 4 m long; the limit is 3, so it is held to 6 m of clearance',
+    'deck roofs trench-floor-west with 2.75 m of clearance; the minimum is 6',
+  ])
+  // Too low: a 1 m thick deck leaves 2 m, which is the capsule and no air.
+  const low = decked((deck) => {
+    deck.size[1] = 1
+    deck.centre[1] = -0.5
+  })
+  assert.deepEqual(checkClearance(low), ['deck roofs trench-floor-west with 2 m of clearance; the minimum is 2.5'])
+})
+
 test('camera clearance: a prop hung on a wall is a roof too', () => {
   // The AC units in the alley hang at 7 m. Lowered to 4.6 m, one is above the
   // 4.5 m the lane keeps clear and below the 6 m the camera needs.
