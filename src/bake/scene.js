@@ -135,13 +135,16 @@ export function buildScene(scene, assets) {
  * Mesh every variant, move a copy to each placement, and merge.
  *
  * @param {ReturnType<typeof buildScene>} built
+ * @param {{ meshVariant?: (variant: object) => object }} [options]
+ *   `meshVariant` turns one buildAsset() result into meshAsset()'s answer;
+ *   the bake script passes one that keeps a cache across runs.
  * @returns {{ mesh: object, collision: object, info: object, warnings: string[] }}
  *   `mesh` and `collision` are in the shared mesh contract, in world space.
  *   `info` is the scene's JSON: { name, bounds, spawns, points, cameraViews,
  *   triangles, collisionTriangles, chunks }; `bounds` is the box around both
  *   meshes. `warnings` are the assets' own warnings and the budget's.
  */
-export function meshScene({ scene, variants }) {
+export function meshScene({ scene, variants }, { meshVariant = meshAsset } = {}) {
   const meshed = new Map()
   const visual = []
   const solid = []
@@ -149,7 +152,7 @@ export function meshScene({ scene, variants }) {
   for (const placement of scene.placements) {
     const key = variantKey(placement)
     if (!meshed.has(key)) {
-      const result = meshAsset(variants.get(key))
+      const result = meshVariant(variants.get(key))
       meshed.set(key, result)
       warnings.push(...result.warnings.map((warning) => `${placement.asset}: ${warning}`))
     }

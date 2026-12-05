@@ -58,6 +58,19 @@
 // own data changes, when any asset it places changes, and when the bake code
 // changes. It places assets by baking them itself, with the placement's
 // params and seed; it does not read the per-asset files above.
+//   <name>.variants.json   the scene's variant cache (below); not for the game
+//
+// The scene's variant cache
+// -------------------------
+// Re-baking a scene re-merges, re-checks and re-draws all of it, but meshing,
+// the expensive part, is done per variant: each distinct (asset, params,
+// seed). <name>.variants.json keeps the meshes of the last bake, keyed by
+// the variant's hash from buildAsset() and the bake code's hash (as for an
+// asset), and a re-bake meshes only the variants that are not in it. So
+// moving a placement or editing a camera view meshes nothing, and editing one
+// asset meshes only its variants. The file is rewritten with exactly the
+// variants of the new bake, so it never grows past one scene's worth. A
+// variant that is not cacheable (a custom() node) is meshed every time.
 //
 // What an asset module is
 // -----------------------
@@ -157,7 +170,7 @@ import { paletteRGB } from '../src/bake/palette.js'
 import { renderViews } from '../src/bake/preview.js'
 import { analyseMesh } from '../src/bake/report.js'
 import { buildScene, checkScene, meshScene } from '../src/bake/scene.js'
-import { encodeMesh } from '../src/shared/mesh-format.js'
+import { decodeMesh, encodeMesh } from '../src/shared/mesh-format.js'
 import { bakeAvatarFiles } from './bake-avatar.mjs'
 import { bakeColormap } from './bake-colormap.mjs'
 import { isMain } from './is-main.mjs'
@@ -180,6 +193,7 @@ const sceneFiles = (outDir, name) => ({
   previewFile: path.join(outDir, `${name}.png`),
   collisionPreviewFile: path.join(outDir, `${name}.col.png`),
   infoFile: path.join(outDir, `${name}.json`),
+  variantsFile: path.join(outDir, `${name}.variants.json`),
 })
 
 // The names of the assets, and of the scenes, of the last run; see "Deleted
@@ -331,12 +345,28 @@ async function bakeSceneFile(file, assets, outDir) {
   const present = await Promise.all(Object.values(files).map(exists))
   if (previous?.hash === hash && built.cacheable && present.every(Boolean)) {
     const { triangles, collisionTriangles, warnings } = previous
-    return { name, skipped: true, triangles, collisionTriangles, seconds: 0, warnings }
+    return { name, skipped: true, meshed: 0, triangles, collisionTriangles, seconds: 0, warnings }
   }
 
-  const baked = meshScene(built)
+  // Each variant (asset, params, seed) is meshed only if the last bake of
+  // this scene did not already mesh it; see "The scene's variant cache".
+  const cache = await readVariantCache(files.variantsFile)
+  const kept = new Map()
+  let meshed = 0
+  const meshVariant = (variant) => {
+    const key = sha256(JSON.stringify([TOOL_HASH, variant.hash]))
+    let result = variant.cacheable ? cache.get(key) : undefined
+    if (!result) {
+      result = meshAsset(variant)
+      meshed++
+    }
+    if (variant.cacheable) kept.set(key, result)
+    return result
+  }
+  const baked = meshScene(built, { meshVariant })
   const problems = checkScene(scene, baked)
   if (problems.length > 0) throw new Error(problems.join('; '))
+  await writeFile(files.variantsFile, writeVariantCache(kept))
 
   // As for an asset: the hash goes last, so an interrupted bake is redone.
   const preview = { paletteRGB: paletteRGB(), ...SCENE_PREVIEW }
@@ -346,7 +376,29 @@ async function bakeSceneFile(file, assets, outDir) {
   await writeFile(files.collisionPreviewFile, renderViews(baked.collision, preview))
   await writeFile(files.infoFile, JSON.stringify({ ...baked.info, warnings: baked.warnings, hash }, null, 2) + '\n')
   const { triangles, collisionTriangles } = baked.info
-  return { name, skipped: false, triangles, collisionTriangles, seconds: (performance.now() - started) / 1000, warnings: baked.warnings }
+  return { name, skipped: false, meshed, triangles, collisionTriangles, seconds: (performance.now() - started) / 1000, warnings: baked.warnings }
+}
+
+// The variant cache file: cache key -> { mesh, collision, warnings }, the
+// meshes as base64 of the mesh format. `collision` is 'mesh' when the
+// variant collides with the mesh it draws, null when nothing collides.
+// A missing or damaged file is an empty cache.
+async function readVariantCache(file) {
+  const entries = (await readJson(file)) ?? {}
+  const decode = (text) => decodeMesh(Buffer.from(text, 'base64'))
+  return new Map(Object.entries(entries).map(([key, { mesh, collision, warnings }]) => {
+    const drawn = decode(mesh)
+    return [key, { mesh: drawn, collision: collision === 'mesh' ? drawn : collision && decode(collision), warnings }]
+  }))
+}
+
+function writeVariantCache(variants) {
+  const encode = (mesh) => Buffer.from(encodeMesh(mesh)).toString('base64')
+  const entries = {}
+  for (const [key, { mesh, collision, warnings }] of variants) {
+    entries[key] = { mesh: encode(mesh), collision: collision === mesh ? 'mesh' : collision && encode(collision), warnings }
+  }
+  return JSON.stringify(entries)
 }
 
 // The default export of an asset or scene module. The query string makes

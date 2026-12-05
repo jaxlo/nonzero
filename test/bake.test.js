@@ -329,7 +329,7 @@ const YARD = {
   points: { crate: { x: 3, y: 1, z: 0 } },
   cameraViews: [{ name: 'overview', position: [0, 10, -10], target: [0, 0, 0] }],
 }
-const SCENE_FILES = ['scenes.txt', 'yard.col.bin', 'yard.col.png', 'yard.json', 'yard.mesh.bin', 'yard.png']
+const SCENE_FILES = ['scenes.txt', 'yard.col.bin', 'yard.col.png', 'yard.json', 'yard.mesh.bin', 'yard.png', 'yard.variants.json']
 
 test('a scene bakes into one mesh, one collision mesh and the JSON the game loads', async () => {
   const assetsDir = tempDir()
@@ -375,9 +375,10 @@ test('a scene is re-baked when its data or an asset it places changes, and not o
   const outDir = tempDir()
   writeYardAssets(assetsDir)
   writeScene(scenesDir, 'yard', YARD)
-  const skipped = async () => (await bakeScenes({ scenesDir, assetsDir, outDir }))[0].skipped
+  const bake = async () => (await bakeScenes({ scenesDir, assetsDir, outDir }))[0]
+  const skipped = async () => (await bake()).skipped
 
-  assert.equal(await skipped(), false)
+  assert.equal((await bake()).meshed, 2, 'the floor and the crate')
   const meshFile = path.join(outDir, 'yard.mesh.bin')
   const before = statSync(meshFile).mtimeMs
   const first = await bakeScenes({ scenesDir, assetsDir, outDir })
@@ -386,15 +387,27 @@ test('a scene is re-baked when its data or an asset it places changes, and not o
   assert.equal(statSync(meshFile).mtimeMs, before, 'the mesh file was not rewritten')
 
   writeScene(scenesDir, 'yard', { ...YARD, placements: [...YARD.placements, { asset: 'crate', at: [0, 0, 4] }] })
-  assert.equal(await skipped(), false, 'a placement was added')
+  assert.deepEqual(await bake().then((r) => [r.skipped, r.meshed]), [false, 0], 'a placement was added; the crate was meshed before')
   assert.equal(await skipped(), true)
+
+  writeScene(scenesDir, 'yard', { ...YARD, cameraViews: [{ name: 'low', position: [0, 2, -8], target: [0, 0, 0] }] })
+  assert.deepEqual(await bake().then((r) => [r.skipped, r.meshed]), [false, 0], 'a camera view changed')
+  // What came from the cache is what a fresh bake makes.
+  const fresh = tempDir()
+  await bakeScenes({ scenesDir, assetsDir, outDir: fresh })
+  for (const file of SCENE_FILES.filter((file) => file !== 'scenes.txt')) {
+    assert.ok(readFileSync(path.join(outDir, file)).equals(readFileSync(path.join(fresh, file))), `${file} is the same as from a fresh bake`)
+  }
+
+  writeScene(scenesDir, 'yard', { ...YARD, placements: [...YARD.placements, { asset: 'ball', at: [0, 0, 4] }] })
+  assert.equal((await bake()).meshed, 1, 'a new variant: the ball')
 
   writeScene(scenesDir, 'yard', { ...YARD, spawns: [{ x: 1, y: 0, z: 1, yaw: 0 }] })
   assert.equal(await skipped(), false, 'a spawn moved: the JSON has to follow')
   assert.deepEqual(JSON.parse(readFileSync(path.join(outDir, 'yard.json'), 'utf8')).spawns, [{ x: 1, y: 0, z: 1, yaw: 0 }])
 
   writeAsset(assetsDir, 'crate', `{ build: () => translate([0, 0.5, 0], box([1, 1, 1], 'stone')) }`)
-  assert.equal(await skipped(), false, 'an asset it places changed')
+  assert.deepEqual(await bake().then((r) => [r.skipped, r.meshed]), [false, 1], 'an asset it places changed, and only it is meshed')
   assert.equal(await skipped(), true)
 
   writeAsset(assetsDir, 'ball', `{ build: () => translate([0, 1, 0], sphere(1, 'moss')) }`)
@@ -457,7 +470,7 @@ test('the output of a deleted scene is removed, and a file that is not a scene m
   rmSync(yardFile)
   writeScene(scenesDir, 'court', { ...YARD, name: 'court' })
   assert.deepEqual((await bakeScenes({ scenesDir, assetsDir, outDir })).map((r) => r.name), ['court'])
-  assert.deepEqual(readdirSync(outDir).sort(), ['court.col.bin', 'court.col.png', 'court.json', 'court.mesh.bin', 'court.png', 'scenes.txt', 'theirs.bin'])
+  assert.deepEqual(readdirSync(outDir).sort(), ['court.col.bin', 'court.col.png', 'court.json', 'court.mesh.bin', 'court.png', 'court.variants.json', 'scenes.txt', 'theirs.bin'])
   assert.equal(readFileSync(path.join(outDir, 'scenes.txt'), 'utf8'), 'court\n')
 
   assert.deepEqual(await bakeScenes({ scenesDir: path.join(scenesDir, 'missing'), assetsDir, outDir }), [], 'no scenes directory is no scenes')
