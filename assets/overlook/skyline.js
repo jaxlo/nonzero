@@ -1,7 +1,7 @@
 // The skyline: the rest of the city in silhouette beyond the fog, seen from
 // the overlook (scenes/sump.blockout.js, zone O, 'skyline').
 //
-//   { asset: 'overlook/skyline', at: [-5, 0, -125], yaw: 0, seed: 3 }
+//   { asset: 'overlook/skyline', at: [-5, 0, -140], yaw: 0, seed: 3 }
 //
 // It is scenery nobody can reach, so it is the cheapest thing that makes a
 // horizon: a few dozen towers written directly as triangles (thin geometry),
@@ -20,11 +20,15 @@
 // and darker; the far row stands 30 m behind it and is taller and paler,
 // because the fog (src/client/world-material.js) has eaten more of it. Every
 // tower starts 100 m below the plaza, so its foot is lost in the void, and
-// rises to a seeded height above it. Some towers get a set-back crown, a
-// mast, or a few lit windows on their front: those emit, so at night the
-// skyline is a scatter of pale points through the fog. The middle 30 m of
-// the near row is kept low so the long view south from the Root's axis stays
-// open.
+// rises to a seeded height above it (near row -4 to 22 m, far row 12 to
+// 48 m). The towers stand apart, 10 to 28 m in the near row and 6 to 20 m in
+// the far one, so the sky shows between them: with gaps of 0 to 14 m and
+// heights up to 80 m the rows read from the overlook as one solid wall from
+// the foot of the view to the sky. Some towers get a set-back crown or a
+// mast, and most (`lit`, 0.8) carry 6 to 13 lit windows on their front:
+// those emit, so at night the skyline is a horizon of lit points through the
+// fog rather than a blank dark band. The middle 30 m of the near row is kept
+// low so the long view south from the Root's axis stays open.
 
 import { mergeMeshes, panel, tube } from '../../src/bake/thin.js'
 
@@ -45,12 +49,12 @@ function block(x0, x1, y0, y1, z0, z1, material) {
 export default {
   collision: false,
 
-  build({ width = 360, lit = 0.35 } = {}, rng) {
+  build({ width = 360, lit = 0.8 } = {}, rng) {
     if (!(width >= 60)) throw new Error(`overlook/skyline: width must be at least 60 m, got ${width}`)
     const parts = []
     const rows = [
-      { z: 0, depth: [8, 16], wide: [6, 14], gap: [3, 14], tall: [10, 40], material: ['concrete.dark', 'concrete.black', 'stone.dark'] },
-      { z: -30, depth: [12, 24], wide: [8, 20], gap: [0, 10], tall: [25, 80], material: ['concrete.cool', 'concrete', 'plaster.grey'] },
+      { z: 0, depth: [8, 16], wide: [6, 14], gap: [10, 28], tall: [-4, 22], material: ['concrete.dark', 'concrete.black', 'stone.dark'] },
+      { z: -30, depth: [12, 24], wide: [8, 20], gap: [6, 20], tall: [12, 48], material: ['concrete.cool', 'concrete', 'plaster.grey'] },
     ]
     for (const row of rows) {
       let x = -width / 2 + rng.range(0, 10)
@@ -76,7 +80,7 @@ export default {
         }
         // A few lit windows: single-sided quads just in front of the face.
         if (!axis && rng.next() < lit) {
-          const count = 2 + Math.floor(rng.next() * 4)
+          const count = 6 + Math.floor(rng.next() * 8)
           for (let i = 0; i < count; i++) {
             const wx = x + 1 + rng.next() * (w - 4)
             const wy = rng.range(Math.max(-10, h - 40), h - 3)
