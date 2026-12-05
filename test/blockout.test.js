@@ -13,7 +13,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { sump } from '../scenes/sump.blockout.js'
 import {
-  RULES, checks, corners, rampOutline, volumeOutline,
+  RULES, checks, checkBlockout, corners, rampOutline, volumeOutline,
   checkNames, checkInsideSite, checkNoOverlap, checkRampSlopes, checkLaneWidths, checkClearance,
   checkCatwalk, checkSpawns, checkReachable, checkFalls, checkCameras,
 } from '../src/bake/blockout-check.js'
@@ -47,6 +47,44 @@ test('the site is 90 m east-west by 70 m north-south on four levels', () => {
   assert.equal(max[0] - min[0], 90)
   assert.equal(max[2] - min[2], 70)
   assert.deepEqual(sump.levels, { trench: -3, plaza: 0, catwalk: 6, roof: 9 })
+  // A level is only there if someone can stand on it: each has a landmark at
+  // its height, and the reachability rule proves every landmark is walked to.
+  for (const [level, y] of Object.entries(sump.levels)) assert.ok(sump.landmarks.some((l) => l.position[1] === y), `no landmark on level ${level}`)
+})
+
+test('the measurements design.md section 6 gives are the ones in the scene', () => {
+  const size = (name) => volume(sump, name).size
+  const top = (name) => volume(sump, name).centre[1] + size(name)[1] / 2
+  // M: a lane 4 m wide and 30 m long.
+  assert.deepEqual([size('market-lane')[0], size('market-lane')[2]], [4, 30])
+  // T: 6 m wide and 3 m deep, in two halves either side of the footbridge.
+  for (const half of ['trench-floor-west', 'trench-floor-east']) assert.deepEqual([size(half)[2], top(half)], [6, -3])
+  // C: the court is sunk 1 m and the stack is 25 m tall.
+  assert.deepEqual([top('court-floor'), size('root-stack')[1]], [-1, 25])
+  // P: about 10 m square.
+  assert.deepEqual([size('pocket-yard')[0], size('pocket-yard')[2]], [10, 10])
+  // S: a 4 m lane on all four sides of the court.
+  for (const leg of ['north', 'south', 'east', 'west']) assert.equal(Math.min(size(`service-lane-${leg}`)[0], size(`service-lane-${leg}`)[2]), 4)
+  // A1: a dog-leg, so one leg runs north-south and the next east-west.
+  assert.ok(size('a1-leg-north')[2] > size('a1-leg-north')[0] && size('a1-leg-east')[0] > size('a1-leg-east')[2])
+  // B1 to B3: 20 to 40 m tall. G: the roof garden is the podium's roof.
+  for (const name of ['b1', 'b2-front', 'b2-rear', 'b3-tower']) assert.ok(top(name) >= 20 && top(name) <= 40, name)
+  assert.equal(top('b3-podium'), sump.levels.roof)
+})
+
+test('the catwalk is a loop: with either R1 or R2 gone, every landmark is still walked to', () => {
+  const without = (...names) => broken((s) => { s.ramps = s.ramps.filter((r) => !names.includes(r.name)) })
+  assert.deepEqual(checkReachable(without('r1')), [])
+  assert.deepEqual(checkReachable(without('r2')), [])
+  // With both gone, exactly the catwalk and the roof garden are cut off.
+  const upstairs = sump.landmarks.filter((l) => l.position[1] >= sump.levels.catwalk).map((l) => l.name)
+  assert.deepEqual(checkReachable(without('r1', 'r2')).map((p) => p.split(' ')[0]), upstairs)
+  // And the loop goes by the deck along B1: without it and R2, the roof is out of reach.
+  const cut = broken((s) => {
+    s.ramps = s.ramps.filter((r) => r.name !== 'r2')
+    s.volumes = s.volumes.filter((v) => v.name !== 'k-terrace')
+  })
+  assert.deepEqual(checkReachable(cut).map((p) => p.split(' ')[0]), ['catwalk-over-yard', 'r2-top', 'roof-garden-walk', 'greenhouse-door'])
 })
 
 test('every zone of design.md section 6 is present', () => {
@@ -136,6 +174,8 @@ test('names: a size that makes a solid vanish from every other rule is reported'
 
 test('inside the site: a volume, a prop and a landmark that stick out are reported', () => {
   assert.match(checkInsideSite(broken((s) => { volume(s, 'b1').size[1] = 41 })).join('\n'), /b1 sticks out/)
+  // One metre too far north: only the two corners on that side are outside.
+  assert.match(checkInsideSite(broken((s) => { volume(s, 'b1').centre[2] += 1 })).join('\n'), /b1 sticks out/)
   assert.match(checkInsideSite(broken((s) => { s.props[0].position = [41, 0, 0] })).join('\n'), /stall #0 .* sticks out/)
   assert.match(checkInsideSite(broken((s) => { point(s, 'overlook-rail').position = [0, 0, -23] })).join('\n'), /overlook-rail .* outside/)
 })
@@ -187,6 +227,14 @@ test('camera clearance: a roof lower than 6 m over a walkable place is reported'
     s.volumes.push({ name: 'deck', zone: 'F', kind: 'floor', level: 'plaza', centre: [10, -0.125, 21], size: [3, 0.25, 6], yaw: 0, walkable: true })
   })
   assert.deepEqual(checkClearance(decked), ['deck roofs trench-floor-west with 2.75 m of clearance; the minimum is 6'])
+})
+
+test('camera clearance: a prop hung on a wall is a roof too', () => {
+  // The AC units in the alley hang at 7 m. Lowered to 4.6 m, one is above the
+  // 4.5 m the lane keeps clear and below the 6 m the camera needs.
+  const hung = sump.props.findIndex((p) => p.kind === 'ac-unit' && p.position[1] === 7)
+  const problems = checkClearance(broken((s) => { s.props[hung].position[1] = 4.6 }))
+  assert.deepEqual(problems, [`ac-unit #${hung} roofs north-floor with 4.6 m of clearance; the minimum is 6`])
 })
 
 test('camera clearance: only a catwalk deck is measured to its walking surface', () => {
@@ -253,6 +301,8 @@ test('falls: a hole in the ground under the catwalk is reported, the south edge 
 test('camera viewpoints: a yaw with the wrong sign, and a camera inside a building, are reported', () => {
   assert.match(checkCameras(broken((s) => { point(s, 'market-gap-view').yaw = 90 * DEG })).join('\n'), /market-gap-view faces 180 degrees away from root-stack/)
   assert.match(checkCameras(broken((s) => { point(s, 'spawn-view').position = [20, 10, 40] })).join('\n'), /spawn-view is inside b1/)
+  // Turned 60 degrees off its target: past the 45 degrees that half a picture is wide.
+  assert.match(checkCameras(broken((s) => { point(s, 'market-gap-view').yaw = -30 * DEG })).join('\n'), /market-gap-view faces 60 degrees away from root-stack/)
 })
 
 // --- 3. The geometry underneath, on scenes small enough to check by hand ----
@@ -267,6 +317,20 @@ test('yaw: a box turned +90 degrees lies along X, and a ramp\'s outline runs fro
   const ramp = rampOutline({ start: [0, 0, 0], end: [10, 5, 0], width: 2 })
   assert.deepEqual(xs(ramp), [0, 0, 10, 10])
   assert.deepEqual(zs(ramp), [-1, -1, 1, 1])
+})
+
+test('yaw: a positive yaw turns local +Z from north toward +X, for the outline and for the grid', () => {
+  // A wall 8 m long and 0.5 m thick, centred on (5, 5) and turned +30
+  // degrees. Its long axis is local Z, so its far end is at
+  // (5, 5) + 4 (sin 30, cos 30) = (7, 8.46). Turned the other way it would
+  // end at (3, 8.46); a 90 degree turn cannot tell the two apart.
+  const scene = twoFloors(0)
+  scene.volumes.push({ name: 'wall', zone: 'A', kind: 'wall', level: 'plaza', centre: [5, 2, 5], size: [0.5, 4, 8], yaw: 30 * DEG })
+  const northernmost = corners(volumeOutline(scene.volumes[2])).reduce((a, b) => (b[1] > a[1] ? b : a))
+  assert.ok(Math.abs(northernmost[0] - 6.78) < 0.01 && Math.abs(northernmost[1] - 8.59) < 0.01, `${northernmost}`)
+  // The grid agrees: a point on that axis is inside the wall, its mirror image stands free.
+  scene.spawns = [{ name: 'in-wall', position: [6.5, 0, 7.6], yaw: 0 }, { name: 'mirror', position: [3.5, 0, 7.6], yaw: 0 }]
+  assert.deepEqual(checkSpawns(scene).map((p) => p.split(' ')[0]), ['in-wall'])
 })
 
 /** Two floors side by side on a 10 m square: `low` at 0 and `high` at `step`. */
@@ -314,4 +378,9 @@ test('falls: an island with no walls falls off three sides; the south side is th
   // north edge (10 cells). Its 5 m of south edge is not counted.
   assert.match(problems[0], /a fall from low lands on nothing \(30 edge cells/)
   assert.match(problems[1], /a fall from high lands on nothing \(30 edge cells/)
+  // checkBlockout is every rule in one call, keyed by the rule's name.
+  const all = checkBlockout(island)
+  assert.deepEqual(Object.keys(all), Object.keys(checks))
+  assert.deepEqual(all['falls land on something'], problems)
+  assert.deepEqual(all['ramp slopes'], [])
 })
