@@ -78,7 +78,7 @@ Defined in `src/client/debug.js`. All of them are ignored unless the URL contain
 
 A script is a comma-separated list of `<letters>:<seconds>` steps, played in order from the moment the server's welcome arrives; afterwards the player stands still. Letters: `w a s d` are the movement keys, `q` / `e` turn left / right at 90 degrees per second (they stand in for the mouse), `r` presses R once at the start of the step, `-` holds nothing. Steps are counted in ticks, so a script always produces the same inputs.
 
-`state` holds: `connected`, `playerId`, `spawn`, `position`, `velocity`, `grounded`, `yaw`, `scriptDone`, `remotes` (id to drawn position of every other player, fake players included as `fake-N`), `corrections`, `largestMismatch`, `pending`, `hud` (the HUD text), `features` (name to current value of every registered feature), `profiler` (`frameMs`, `simMs`, `sceneMs`, `renderMs` averaged over half a second, plus `gpuMs`, `drawCalls`, `triangles`; null in the first half second), `drawCalls`, `triangles`, `gpu`, `glError` (`gl.getError()`: 0 when WebGL has no complaint, otherwise the FIRST error since the previous read, as a WebGL constant: 1280 INVALID_ENUM, 1281 INVALID_VALUE, 1282 INVALID_OPERATION, 1285 OUT_OF_MEMORY, 1286 INVALID_FRAMEBUFFER_OPERATION). When a new feature has something worth checking, add a field there; keep the hooks themselves few.
+`state` holds: `connected`, `playerId`, `spawn`, `position`, `velocity`, `grounded`, `yaw`, `scriptDone`, `remotes` (id to drawn position of every other player, fake players included as `fake-N`), `corrections`, `largestMismatch`, `pending`, `hud` (the HUD text), `features` (name to current value of every registered feature), `profiler` (`frameMs`, `simMs`, `sceneMs`, `renderMs` averaged over half a second, plus `gpuMs`, `drawCalls`, `triangles`; null in the first half second), `world` (what is drawn: `level`, the level's name or `null` for the demo assets; `triangles`; `dayFraction`; `lightIntensity`; empty while loading), `drawCalls`, `triangles`, `gpu`, `glError` (`gl.getError()`: 0 when WebGL has no complaint, otherwise the FIRST error since the previous read, as a WebGL constant: 1280 INVALID_ENUM, 1281 INVALID_VALUE, 1282 INVALID_OPERATION, 1285 OUT_OF_MEMORY, 1286 INVALID_FRAMEBUFFER_OPERATION). When a new feature has something worth checking, add a field there; keep the hooks themselves few.
 
 Geometry to aim the camera with: +Y is up, yaw 0 faces +Z, the floor spans -20 to 20 on x and z with its top at y = 0, a standing player's centre is at y = 1.02 give or take a millimetre (the capsule hovers `CHARACTER_SKIN` above the ground, and a standing player's height is left alone within `CHARACTER_SNAP_TOLERANCE`), and players spawn at random within 4 units of the origin.
 
@@ -94,6 +94,10 @@ node scripts/shot.mjs --url 'http://127.0.0.1:9100/?debug&cam=40,4,24,0,-8,24&sc
 
 # The profiler panel open, 200 fake players, the wireframe-only view, half resolution
 node scripts/shot.mjs --url 'http://127.0.0.1:9100/?debug&panel&cam=0,25,-25,0,0,0&set=fakePlayers:200,wireframe:1,resolution:0.5' --out "$OUT/crowd.png" --wait 5000
+
+# The level at midnight, from a fixed camera; then the same at dusk with the other lighting lookup and no grain
+node scripts/shot.mjs --url 'http://127.0.0.1:9100/?debug&cam=-5,3,-7,4,3,9&set=timeOfDay:fixed,dayFraction:0.75' --out "$OUT/night.png"
+node scripts/shot.mjs --url 'http://127.0.0.1:9100/?debug&cam=-5,3,-7,4,3,9&set=timeOfDay:fixed,dayFraction:0.47,lighting:multiply,grain:off' --out "$OUT/dusk-multiply.png"
 
 # Two players: start the one being watched first, in the background, with the LONGER wait
 # (a client is gone as soon as its own picture is taken), then photograph it from the other.
@@ -154,6 +158,13 @@ Features so far:
 | `resolution` | `auto` (default), `1`, `0.85`, `0.7`, `0.6`, `0.5` | drawing-buffer scale. `auto` is dynamic resolution (`client/resolution.js`): one step down when the median frame of the last second is over 36 ms, one step up when under 22 ms; a step up that is undone a second later is not tried again for 30 s (under vsync, 48 and 50 Hz displays would otherwise flip every second). On a display of 45 Hz or less the scale can go down but never back up (a perfect frame there is longer than 22 ms). A number pins it; pin it when comparing frame times. |
 | `wireframe` | `0` (default), `1` | wireframe-only view through `scene.overrideMaterial`. Lines (forward markers) are not drawn in it, and custom vertex shaders are bypassed. |
 | `fakePlayers` | `0` (default) to `1000` | client-side crowd fed into `client/remote-players.js` like real remotes (`client/fake-players.js`). Rendering only: no network, no physics. They count in the HUD's player number. |
+| `lighting` | `colormap` (default), `multiply` | how light picks a face's colour (design.md D4): looked up in the colormap, so shade changes hue, or the lit colour times a factor. A compile-time `#define`, two programs. |
+| `worldNoise` | `1` (default), `0` | the noise anchored to surfaces: a hash of the world position per pixel plus a random tone per facet. |
+| `worldNoiseStrength` | `0` to `2`, default `0.8` | how far the noise moves a pixel between two light bands. |
+| `grain` | `off`, `bayer` (default), `white`, `pulse` | the screen-space dither threshold (D2): none (hard bands), a static 4 x 4 Bayer matrix, white noise that changes every frame, the Bayer matrix shifted four times a second. World and sky share it. |
+| `fog` | `1` (default), `0` | distance fog toward the keyframe's fog colour. |
+| `timeOfDay` | `server` (default), `fixed` | follow the server's clock, or hold `dayFraction`. |
+| `dayFraction` | `0` to `1`, default `0.25` | the held time of day: 0 dawn, 0.25 noon, 0.5 dusk, 0.75 midnight. Ignored while `timeOfDay` is `server`. |
 
 The panel (`client/profiler.js`, key P) shows a frame-time graph, `frame` (frame to frame, everything included), the CPU stages `sim` / `scene` / `render` timed in `client/loop.js`, `gpu`, draw calls and triangles, and the scale with the drawing-buffer size. `render` is the CPU cost of `renderer.render()`, not the GPU's drawing time. A long `frame` with short stages means GPU-bound or waiting for vsync. Dynamic resolution cannot tell a slow GPU from a slow CPU: when draw calls are the bottleneck it lowers the scale without gaining anything.
 
@@ -199,10 +210,10 @@ Tests: `png`, `report` and `preview` (the last reads the sheet's pixels back; ha
 ### Layers under `src/`
 
 - `shared/` is imported by both sides and is the point of the design: anything that affects a player's motion lives here so client prediction and server authority run the same code. `constants.js` (every shared tunable, with reasoning; the render-only tunables for correction smoothing and the clock estimate sit at the top of `client/smoothing.js` and `client/clock.js`), `physics.js` (builds the world from a level description, and a player's character), `orientation.js`, `movement.js`, `rules.js` (the per-tick sequence), `input.js`, `protocol.js`, `timestep.js`.
-  Also here, and not yet used by the client: `daytime.js` (design.md D1, D14, D22: `dayFraction(serverTime, dayStart)`, `sunDirection`, `sunIntensity`, `colormapKeyframes`; the day length is `DAY_LENGTH_SECONDS` in `constants.js`).
+  Also here: `daytime.js` (design.md D1, D14, D22: `dayFraction(serverTime, dayStart)`, `directionalLight(fraction)` which is the sun by day and a moon opposite it at night, `colormapKeyframes`; the day length is `DAY_LENGTH_SECONDS` in `constants.js`), and the two baked file formats, `mesh-format.js` and `colormap-format.js`.
 - `server/`: `game.js` is the transport-free simulation (`createGame()` with a plain `tick()`), `loop.js` the stoppable timer, `network.js` wires any `ws.WebSocketServer` to the game, `input-queue.js` the per-player input policy, `players.js` the registry. `index.js` is the dev entry (standalone WebSocket server on `WS_PORT`).
 - `src/prod.js` is the production entry: one HTTP server for `dist/` plus WebSocket upgrades on `WS_PATH`, reusing the same three server modules. Only static serving and shutdown live here.
-- `client/`: `main.js` wires everything; `loop.js` runs fixed ticks inside requestAnimationFrame and times the stages of a frame; `prediction.js`, `smoothing.js`, `clock.js`, `remote-players.js`, `input.js`, `network.js`, `renderer.js`, `hud.js`, `physics.js`, `player.js`; `debug.js` holds the `?debug` hooks (fixed camera, scripted input), see "Looking at the game". The measuring tools are `features.js` (the registry of runtime switches), `profiler.js` (the panel, key P), `resolution.js` (the dynamic-resolution decision, no DOM), `gpu-timer.js` and `fake-players.js`, see "Features and the profiler".
+- `client/`: `main.js` wires everything; `loop.js` runs fixed ticks inside requestAnimationFrame and times the stages of a frame; `prediction.js`, `smoothing.js`, `clock.js`, `remote-players.js`, `input.js`, `network.js`, `renderer.js`, `hud.js`, `physics.js`, `player.js`; `debug.js` holds the `?debug` hooks (fixed camera, scripted input), see "Looking at the game". The drawn world is `world.js` (loading, features, the time of day), `world-material.js` (the world and sky shaders) and `world-geometry.js` (vertex data from a baked mesh), see "The world shader". The measuring tools are `features.js` (the registry of runtime switches), `profiler.js` (the panel, key P), `resolution.js` (the dynamic-resolution decision, no DOM), `gpu-timer.js` and `fake-players.js`, see "Features and the profiler".
 - `bake/` runs only in Node at build time and is never imported by the client or the server: `sdf.js`, `palette.js`, `random.js` and `mesher.js` turn asset code into triangles, `asset.js` is the step from one asset module to its mesh, `preview.js`, `report.js` and `png.js` show the result. See "Assets and the bake" and "Looking at a mesh". The one piece the game shares with it is `shared/mesh-format.js`. More modules are merged but not yet called by the bake; see "Bake modules that nothing calls yet".
 - Outside `src/`: `assets/` holds one module per asset (and `assets/avatar/`, the avatar's skeleton and clips, which is data for the rig and not an asset the bake picks up), `scenes/` holds scene data, `scripts/bake.mjs` bakes the assets into `public/baked/` (gitignored; Vite copies it into `dist/`), `scripts/shot.mjs` is the headless-Firefox screenshot tool, `scripts/blockout-svg.mjs` draws a blockout as plans, and `scripts/is-main.mjs` is how each script knows it was run and not imported (it follows symlinks; use it in a new script).
 
@@ -234,7 +245,7 @@ A player is a **character** (`createCharacter` in `shared/physics.js`): a capsul
 
 ### Wire format
 
-Defined once in `shared/protocol.js` (JSON). The `welcome` message carries `dayStart`, the server time at which a day began (design.md D14); the client receives it and does not use it yet. `parseClientMessage()` is the only way client data enters the server: it returns `null` for anything malformed, booleans count only when literally `true`, and `MAX_CLIENT_MESSAGE_BYTES` caps message size at the socket. Any change to message shapes is a `feat(netcode)!` with a `BREAKING CHANGE` footer; old clients and servers cannot talk to each other.
+Defined once in `shared/protocol.js` (JSON). The `welcome` message carries `dayStart`, the server time at which a day began (design.md D14); `client/world.js` derives the time of day from it and the clock estimate. `parseClientMessage()` is the only way client data enters the server: it returns `null` for anything malformed, booleans count only when literally `true`, and `MAX_CLIENT_MESSAGE_BYTES` caps message size at the socket. Any change to message shapes is a `feat(netcode)!` with a `BREAKING CHANGE` footer; old clients and servers cannot talk to each other.
 
 ### Networking: dev vs prod
 
@@ -245,7 +256,7 @@ Defined once in `shared/protocol.js` (JSON). The `welcome` message carries `dayS
 
 All under `test/`, run by `npm test`:
 
-- Unit tests against real Rapier worlds: `orientation`, `movement`, `rules`, `physics`, `character` (slopes, kerbs, walls and ledges on the synthetic level in `test/helpers/level.js`, and prediction against a crowded server on it), `input-queue`, `prediction`, `smoothing`, `clock`, `protocol`, `client-input` (EventTarget fakes), `client-network`, `debug` (URL parsing and scripted input), `shot` (the screenshot tool's command line only; no browser), `features`, `resolution` (made-up frame times), `gpu-timer` (a fake WebGL context), `fake-players` (against the real `remote-players.js`), `register-features` (each module's register function against a real registry), `daytime`, `is-main` (the scripts started through a symlink). The profiler panel itself is DOM and has no unit test; it is checked with screenshots.
+- Unit tests against real Rapier worlds: `orientation`, `movement`, `rules`, `physics`, `character` (slopes, kerbs, walls and ledges on the synthetic level in `test/helpers/level.js`, and prediction against a crowded server on it), `input-queue`, `prediction`, `smoothing`, `clock`, `protocol`, `client-input` (EventTarget fakes), `client-network`, `debug` (URL parsing and scripted input), `shot` (the screenshot tool's command line only; no browser), `features`, `resolution` (made-up frame times), `gpu-timer` (a fake WebGL context), `fake-players` (against the real `remote-players.js`), `register-features` (each module's register function against a real registry), `daytime`, `world-geometry`, `world` (the drawn world against a fake `fetch` serving real baked bytes: what enters the scene, each feature's define or uniform, the time of day; the GLSL itself is only checked by screenshots), `is-main` (the scripts started through a symlink). The profiler panel itself is DOM and has no unit test; it is checked with screenshots.
 - `server.test.js` starts the real server in-process on a free port and talks to it with `ws` clients (`test/helpers/ws-client.js` has promise helpers). `prod.test.js` runs `src/prod.js` as a child process with `PORT=0` and a temporary dist directory.
 - `acceptance.test.js` is the whole-system simulation in **virtual time**: real server and client stacks over a simulated link with seeded jitter and hitches. It encodes what "no jitter" means (zero corrections on an ideal link, one-tick corrections at most under jitter, no frozen or jumping remotes, bounded backlogs, respawns without corrections, and zero corrections on a ramp and a kerb). Add a scenario there when changing netcode behaviour; its client reproduces `client/loop.js` logic, so keep the two in step.
 
@@ -268,9 +279,10 @@ npm run bake -- --watch   # the same, then re-bake when a file in assets/ is sav
 - `src/bake/asset.js`: one asset, from its module's default export to its mesh, with no files involved. `buildAsset(asset, { params, seed })` runs `build()` and returns `{ tree, cellSize, bounds, hash, cacheable }` (cheap); `meshAsset(built)` returns `{ mesh, warnings }` (expensive); `bakeAsset(asset, { params, seed })` is both. Change HOW an asset becomes triangles here or in the mesher. Everything `meshAsset` reads from `built` must be covered by `built.hash`.
 - `src/shared/mesh-format.js`: `encodeMesh` / `decodeMesh` for the `.mesh.bin` files (shared, because the client will read them).
 - `scripts/bake.mjs`: the command above, orchestration only (find the asset modules, the cache, the files). Per asset it writes `<name>.mesh.bin`, the preview sheet `<name>.png` and `<name>.json` (cache hash, warnings and the mesh `report`); see "Looking at a mesh" for how to read the last two. Its cache key covers the asset's `hash` from `buildAsset` (the tree and the cell size) and the source of the bake code itself (hashed once, when the process starts), so there is no version number to bump. An asset whose tree contains a `custom()` node is baked on every run: a function cannot be fingerprinted, since what it captures or calls can change without its source text changing.
+- `scripts/bake-colormap.mjs`: the colormap stage, run by the command before the assets. It writes `public/baked/colormap.bin` (the lighting table of `src/bake/colormap.js` built from the palette, plus the sky and fog colours; format in `src/shared/colormap-format.js`) and `colormap.png`, a picture of the table. Always rewritten; `bakeAll()` does not call it.
 - `public/baked/assets.txt`: the asset names of the last run. A name on it that has no asset file any more gets its three files deleted at the start of the next run, so a deleted or renamed asset does not linger. The bake deletes only what this list names; other files in `public/baked/` are left alone.
 
-`npm run build` and the Containerfile run the bake first, so the files are served at `/baked/<name>.mesh.bin`. Nothing loads them yet: the client does not draw them and the physics world does not use them.
+`npm run build` and the Containerfile run the bake first, so the files are served at `/baked/<name>.mesh.bin`. The client draws `/baked/scenes/<level>.mesh.bin` with `/baked/colormap.bin` (see "The world shader"); the physics world does not use baked files.
 
 Things that are easy to get wrong:
 
@@ -280,17 +292,33 @@ Things that are easy to get wrong:
 - `npm test` bakes into temporary directories only, never into `public/baked/`.
 - `--watch` does not pick up edits to the bake code itself (`src/bake/`, the mesher included): the running process keeps the modules it loaded. Restart it after such an edit. Its output is stamped with the code it really ran, so the next fresh `npm run bake` redoes everything.
 
-Tests: `sdf`, `mesher`, `mesh-format`, `palette`, `random`, `asset`, and `bake` (the script, including the cache, the removal of stale output and the three demo assets).
+Tests: `sdf`, `mesher`, `mesh-format`, `palette`, `random`, `asset`, `colormap`, `colormap-format` (the file and the stage that writes it), and `bake` (the script, including the cache, the removal of stale output and the three demo assets).
+
+### The world shader
+
+How the level is drawn (design.md section 2, D1, D2, D4, D16, D22). The headers of the three client modules are the documentation; this is the map and the traps.
+
+- `client/world.js` fetches `colormap.bin` into a `Data3DTexture` and `scenes/<level>.mesh.bin` into ONE mesh with ONE `ShaderMaterial`, adds the sky, and hides the wireframe floor. Without a level file it draws the three demo assets on the wireframe floor. Each frame it turns the server clock and `dayStart` into a day fraction and writes the light, the two colormap keyframes with their blend, and the sky and fog colours into uniforms. The level's name is passed in from `main.js` (`levelName`).
+- `client/world-geometry.js`: non-indexed vertices, each carrying its FACE: normal (3 signed bytes), palette index and a random byte (a hash of the face's plane, so one flat wall is one tone).
+- `client/world-material.js`: lighting per face in the vertex stage; four `texelFetch` reads there give the face's colour on the two light bands around its light, for the two keyframes being blended. The fragment stage reads no texture: one hash of the world position (surface noise), one dither threshold that picks one of the two colours, fog. `flat` varyings. The sky is one screen-covering triangle at the far plane, drawn last.
+
+Things that are easy to get wrong:
+
+- Colours go to the screen as the colormap holds them (sRGB bytes). Do not add `colorspace_fragment`, tone mapping, or `THREE.Color` uniforms (they convert).
+- The modes are `#define`s (`LIGHTING`, `GRAIN`), changed with `setDefine()`, never a uniform tested per pixel.
+- The shader uses 5 of the 32 light rows (`LIGHT_BANDS` = 4) and dithers between neighbours. With all 32 the dither would be invisible. The look constants (`LIGHT_BANDS`, `SKY_FILL`, `NOISE_CELL`, `FOG_DENSITY`) are at the top of `world-material.js`; the colours (lit, shade, tints, sky, fog per time of day) are `MOODS` in `src/bake/colormap.js` and need `npm run bake`.
+- At sunset and sunrise the light's direction jumps to the other side of the sky while its intensity is exactly 0 (D22). The sky-fill term in the shader is what keeps shapes readable at that moment.
+- A world mesh may be translated but not rotated or scaled: the shader uses the stored normal as it is.
+- The wireframe view replaces the world's shader with a plain one and hides the sky.
 
 ### Bake modules that nothing calls yet
 
-Merged on 2026-12-05, each with its own tests and a header that is its documentation. `npm run bake` does not use any of them yet, and nothing of theirs is drawn.
+Merged on 2026-12-05, each with its own tests and a header that is its documentation. `npm run bake` does not use any of them yet, and nothing of theirs is drawn. (`src/bake/colormap.js` was on this list; it is now baked and drawn, see "Assets and the bake" and "The world shader".)
 
 - `src/bake/qef.js` (design.md D6): `solveCellVertex(points, normals, cellMin, cellMax)`, the dual-contouring vertex for one cell; never worse than the surface-nets point, always inside the cell. Test: `qef`.
 - `src/bake/simplify-planar.js` (D6): `simplifyPlanar(mesh, options)` merges flat same-material areas of a mesh; a closed mesh stays closed. Test: `simplify-planar`.
 - `src/bake/thin.js` (A3): triangles emitted directly for what the grid cannot hold: `tube`, `cablePath`, `panel`, `railing`, `grating`, plus `mergeMeshes` and `transformMesh`. Materials are palette indices here, not names. Test: `thin`.
 - `src/bake/rig.js` and `quat.js` (D12, A4): `createRig(joints)`, `solvePose`, `applyBone`, and `sampleAnimations(rig, clips, framesPerClip)`, which produces the pose texture; the header of `rig.js` gives the texture layout and the shader formula. The avatar's data is `assets/avatar/skeleton.js` and `assets/avatar/animations.js` (idle, run, fall). Test: `rig`.
-- `src/bake/colormap.js` (D4): `buildColormap(palette)` returns the 256 x 32 x 4 RGBA lookup table (entry, light level, time-of-day keyframe); the header gives the layout for a `Data3DTexture`. `renderColormapImage` draws it for inspection. Test: `colormap`.
 - `src/bake/blockout-check.js` with `scenes/sump.blockout.js` (A5, section 6): the plaza as measured boxes, ramps, props, spawns and camera points, and the layout rules as code (`checks`, `checkBlockout(scene)`). `node scripts/blockout-svg.mjs --out <dir>` draws the plans. Tests: `blockout`, `blockout-svg`.
 
 ## History

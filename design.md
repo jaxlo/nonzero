@@ -552,6 +552,16 @@ Design rules that follow:
 - **Revisit when:** night scenes are too readable for the mood (dim the
   moon further), or neon should visibly light nearby faces (that needs
   baked or per-face local lights, a larger change).
+- **As implemented (2026-12-05).** `directionalLight(fraction)` in
+  `shared/daytime.js`. The intensity is exactly 0 at sunset and sunrise,
+  where the direction jumps. The moon reaches full strength only at
+  midnight, not a few degrees above the horizon as the sun does: the
+  colormap's "lit" colours turn from the dusk sun's to the moon's over the
+  quarter day after sunset, and a full moon one minute after sunset lit the
+  east faces in sunset colours. How dim and blue moonlight is, is the night
+  keyframe of the colormap. The shader adds a sky-fill term (30% of a
+  face's light depends on how far it faces up), or every surface would sit
+  on one colormap row during the hand-over.
 
 ---
 
@@ -569,7 +579,7 @@ scenes/plaza.js        placements: { asset, position, yaw, params, seed }, spawn
   dist assets:  world.mesh.bin   (position, face normal, palette idx, random)
                 world.col.bin    (vertices + indices for Rapier)
                 avatar.mesh.bin, avatar.anim.bin (pose texture)
-                palette.bin      (colormap)
+                colormap.bin     (colormap, sky and fog colours)
                 previews/*.png   (turnarounds for review, see A6)
         |
         v
@@ -914,6 +924,30 @@ lookups built behind a toggle, D4).
   asset with a `custom()` node is never cached. Client: dynamic resolution
   waits 30 s after an undone step up (D3); `debugState` reports
   `glError`. Open questions Q7 to Q9 added.
+- 2026-12-05: the world shader, the sky and the day/night cycle on the
+  client (D1, D2, D4, D14, D16, D22; `src/client/world.js`,
+  `world-material.js`, `world-geometry.js`). Differences from the plan:
+  - D4: the lookups are `texelFetch` in the VERTEX stage (WebGL cannot
+    filter a 3D texture along one axis only): four per vertex, for two
+    light rows and two keyframes. The fragment stage reads no texture, so
+    "one palette fetch per pixel" in section 2 became none.
+  - D4: the shader uses 5 of the 32 light rows and dithers between
+    neighbours. Dithering between adjacent rows of all 32 is invisible,
+    and the grain of D2 is meant to be seen. The table keeps 32 rows.
+  - D2: the per-face random byte is not stored at bake. The client derives
+    it at load from the face's plane, so coplanar triangles share a tone.
+    The surface noise fades out between 15 and 35 m, where its 8 cm cells
+    get smaller than a pixel.
+  - D1: "ambient" is the colormap's shade colour plus a sky-fill term in
+    the shader (see D22).
+  - D16: positions are still 32-bit floats; normal, palette index and
+    random byte are 5 bytes per vertex.
+  - The colormap's shade levels were lowered for contrast and its night
+    keyframe retuned as moonlight; it also carries sky zenith, sky horizon
+    and fog colours per keyframe. The bake writes it as `colormap.bin`,
+    not `palette.bin`.
+  - Section 9 is still empty: nothing was measured on the reference
+    machine.
 - 2026-12-05: second wave merged on `overnight/integration` as six sets of
   modules that nothing calls yet: `src/bake/qef.js`, `simplify-planar.js`,
   `thin.js`, `rig.js` with `quat.js` and `assets/avatar/`, `colormap.js`,

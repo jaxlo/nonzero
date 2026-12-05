@@ -47,7 +47,8 @@
 // Surface noise (the hash of the world position, in cells of NOISE_CELL)
 // shifts vFrac before the comparison. It is anchored to the world, not the
 // screen, so it reads as the material's texture and stays put when the
-// camera moves.
+// camera moves. It fades out with distance, before its cells get smaller
+// than a pixel.
 //
 // Colormap or multiply (D4)
 // -------------------------
@@ -99,9 +100,10 @@ const NOISE_CELL = 0.08
 const NOISE_FADE_START = 15
 const NOISE_FADE_END = 35
 
-// The facet-to-facet variation (the random byte of a face) relative to the
-// per-pixel noise: at a noise strength of 1 a facet's light moves by up to
-// plus or minus half of this.
+// The facet-to-facet variation (the random byte of a face): at a noise
+// strength of 1 a facet's light, which runs from 0 to 1, moves by up to plus
+// or minus half of this. It scales with the noise strength, so "noise off"
+// switches off both.
 const FACET_VARIATION = 0.2
 
 // Multiply mode's darkest factor, for a face that gets no light. The colormap
