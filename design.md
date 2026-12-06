@@ -778,6 +778,15 @@ unless a line says `DEFAULT`. They are built on branch `overnight/2`.
 - Changes D2 (one grain mode, not three), D13 (no client-side fake players;
   the crowd's rendering cost is measured with real or headless clients) and
   D15 (the panel's contents). Every other switch is untouched.
+- **As implemented (2026-12-06), the look half:** `fake-players.js`, its
+  test and its register line are gone, and so is `remotePlayers` in the
+  features context, which only it read. `grain` is a boolean (`set=grain:0`
+  or `1`, default on); the `GRAIN` define is 1 for the Bayer matrix and 0
+  for hard steps, and the `grainShift` uniform, the white-noise branch and
+  the pulse timer are deleted, so `createHalos` no longer takes the light
+  uniforms. Checked by screenshot on the Sump at dusk with grain on and
+  off: both draw (glError 0, no page errors, 0 corrections). The `avatars`
+  switch is left to the avatar stream.
 
 ### D25. New look controls `DECIDED`
 

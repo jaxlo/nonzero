@@ -41,7 +41,7 @@ Features so far:
 | `lighting` | `colormap` (default), `multiply` | how light picks a face's colour (design.md D4): looked up in the colormap, so shade changes hue, or the lit colour times a factor. A compile-time `#define`, two programs. |
 | `worldNoise` | `1` (default), `0` | the noise anchored to surfaces: a hash of the world position per pixel plus a random tone per facet. A compile-time `#define` (`NOISE`): off removes the hash from the shader, so the difference is its cost. |
 | `worldNoiseStrength` | `0` to `2`, default `0.8` | how far the noise moves a pixel between two light bands. |
-| `grain` | `off`, `bayer` (default), `white`, `pulse` | the screen-space dither threshold (D2): none (hard bands), a static 4 x 4 Bayer matrix, white noise that changes every frame, the Bayer matrix shifted four times a second. World and sky share it. |
+| `grain` | `1` (default), `0` | the screen-space dither (D2, D24): a static 4 x 4 Bayer matrix picks each pixel's light band; off, every pixel takes the nearer band (hard steps). A compile-time `#define` (`GRAIN`) shared by the world, the sky, the halos and the figures. The white-noise and pulsing modes were removed on 2026-12-06 (D24). |
 | `fog` | `1` (default), `0` | distance fog toward the keyframe's fog colour. A compile-time `#define` (`FOG`), like `worldNoise`. |
 | `halos` | `1` (default), `0` | the additive glow around emissive faces (`client/halos.js`, design.md D17): one instanced square per cluster of lit faces of the level, found at load, faint by day and full at night. Off, its mesh is not drawn. `debugState().world.halos` is how many there are. |
 | `timeOfDay` | `server` (default), `fixed` | follow the server's clock, or hold `dayFraction`. |

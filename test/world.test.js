@@ -137,7 +137,7 @@ test('without the colormap nothing is drawn and the reason is logged once', asyn
 })
 
 test('each feature reaches the shader: defines for the modes, uniforms for the rest', async (t) => {
-  const { features, drawn, sky, frame, avatars } = await setup(t, WITH_LEVEL)
+  const { features, drawn, sky, avatars } = await setup(t, WITH_LEVEL)
   const world = drawn[0].material
   assert.deepEqual(features.list().map((f) => f.name), ['lighting', 'worldNoise', 'worldNoiseStrength', 'grain', 'fog', 'halos', 'timeOfDay', 'dayFraction'])
   assert.deepEqual(world.defines, { LIGHTING: 0, GRAIN: 1, NOISE: 1, FOG: 1 })
@@ -150,19 +150,18 @@ test('each feature reaches the shader: defines for the modes, uniforms for the r
   // The figures follow the world's lighting, grain and fog modes.
   const figures = avatars.litMaterial
   features.set('lighting', 'multiply')
-  features.set('grain', 'white')
+  features.set('grain', false)
   features.set('fog', false)
-  assert.deepEqual(figures.defines, { LIGHTING: 1, GRAIN: 2, FOG: 0 })
+  assert.deepEqual(figures.defines, { LIGHTING: 1, GRAIN: 0, FOG: 0 })
   features.set('lighting', 'colormap')
   features.set('fog', true)
 
   const versionBefore = world.version
-  for (const [mode, define] of [['off', 0], ['white', 2], ['pulse', 1], ['bayer', 1]]) {
-    features.set('grain', mode)
-    assert.deepEqual([world.defines.GRAIN, sky.material.defines.GRAIN], [define, define], mode)
+  for (const [on, define] of [[false, 0], [true, 1]]) {
+    features.set('grain', on)
+    assert.deepEqual([world.defines.GRAIN, sky.material.defines.GRAIN], [define, define], `grain ${on}`)
   }
   assert.ok(world.version > versionBefore, 'a changed define asks Three.js for another program')
-  assert.equal(world.uniforms.grainShift, sky.material.uniforms.grainShift, 'world and sky share one dither')
   assert.equal(world.uniforms.fogColor, sky.material.uniforms.fogColor, 'the horizon is the colour the world fades into')
 
   // Noise and fog are #defines too, so that switching them off removes
@@ -180,37 +179,6 @@ test('each feature reaches the shader: defines for the modes, uniforms for the r
   assert.equal(world.uniforms.fogDensity, undefined, 'no fog switch left among the uniforms')
   features.set('fog', true)
   assert.equal(world.defines.FOG, 1)
-
-  // Animated grain: a new seed every frame. Static dither: none.
-  features.set('grain', 'white')
-  frame()
-  const seed = world.uniforms.grainShift.value.x
-  frame()
-  assert.notEqual(world.uniforms.grainShift.value.x, seed)
-  features.set('grain', 'bayer')
-  frame()
-  assert.deepEqual(world.uniforms.grainShift.value.toArray(), [0, 0])
-})
-
-test('the pulsing dither holds its matrix still and moves it four times a second', async (t) => {
-  const { features, drawn, frame } = await setup(t, WITH_LEVEL)
-  const shift = drawn[0].material.uniforms.grainShift.value
-  let now = 0
-  t.mock.method(performance, 'now', () => now)
-  features.set('grain', 'pulse')
-  const seen = new Set()
-  let changes = 0
-  let previous = null
-  for (now = 0; now < 4000; now += 1000 / 60) {
-    frame()
-    const offset = shift.toArray()
-    assert.ok(offset.every((value) => [0, 1, 2, 3].includes(value)), `an offset of the 4 x 4 matrix: ${offset}`)
-    if (previous !== null && String(offset) !== previous) changes++
-    previous = String(offset)
-    seen.add(previous)
-  }
-  assert.equal(changes, 15, 'four seconds, sixteen positions, each held for a quarter of a second')
-  assert.ok(seen.size >= 8, `not the same two positions over and over: ${seen.size} different ones`)
 })
 
 test('a fixed day fraction sets the light, the keyframes and the sky colours of that moment', async (t) => {
@@ -279,7 +247,7 @@ test('the clock is not trusted before it is synchronised', async (t) => {
 })
 
 test('the URL can fix the time of day and the modes', async (t) => {
-  const { features, drawn, frame, world } = await setup(t, WITH_LEVEL, { search: '?set=timeOfDay:fixed,dayFraction:0.5,grain:off,lighting:multiply,fog:0' })
+  const { features, drawn, frame, world } = await setup(t, WITH_LEVEL, { search: '?set=timeOfDay:fixed,dayFraction:0.5,grain:0,lighting:multiply,fog:0' })
   frame()
   assert.equal(world.debugState().dayFraction, 0.5)
   assert.deepEqual(drawn[0].material.defines, { LIGHTING: 1, GRAIN: 0, NOISE: 1, FOG: 0 })
@@ -308,7 +276,7 @@ test('emissive faces of the level get halos, which follow the modes, the hour an
   frame()
   assert.ok(halos.material.uniforms.strength.value > noon, 'stronger at night')
 
-  features.set('grain', 'off')
+  features.set('grain', false)
   features.set('fog', false)
   assert.deepEqual([halos.material.defines.GRAIN, halos.material.defines.FOG], [0, 0])
 

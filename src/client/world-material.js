@@ -39,14 +39,15 @@
 // brightest; a face whose light falls between two of them is drawn in both
 // colours, mixed per pixel by the dither. `vFrac` is how far the light is
 // from the lower band to the upper, and a pixel shows the upper colour when
-// vFrac is above its threshold. The grain modes differ only in where the
-// threshold comes from:
+// vFrac is above its threshold, which comes from the GRAIN define:
 //
-//   GRAIN 0  none       0.5 everywhere: the nearer band, hard steps
-//   GRAIN 1  ordered    a 4 x 4 Bayer matrix indexed by the pixel coordinate
-//                       (static dither; shifted a few times a second it is
-//                       the "pulsing" mode)
-//   GRAIN 2  white      a hash of the pixel coordinate and the frame number
+//   GRAIN 1  a 4 x 4 Bayer matrix indexed by the pixel coordinate: a static
+//            ordered dither, the one grain of the look (D2, D24)
+//   GRAIN 0  0.5 everywhere: the nearer band, hard steps (the `grain`
+//            switch off, which removes the matrix and its lookup)
+//
+// An animated white noise and a Bayer matrix shifted a few times a second
+// were tried beside it and dropped on 2026-12-06 (D24).
 //
 // Surface noise (the hash of the world position, in cells of NOISE_CELL)
 // shifts vFrac before the comparison. It is anchored to the world, not the
@@ -205,10 +206,8 @@ const GROUND_DEPTH = 0.4
 const glsl = (number) => number.toFixed(4)
 
 // Shared by the world, the sky and the halos (client/halos.js): the dither
-// threshold of this pixel.
+// threshold of this pixel, and the integer hash the surface noise uses.
 export const GRAIN_GLSL = /* glsl */ `
-uniform vec2 grainShift; // ordered: offset of the matrix in pixels; white: x is the frame number
-
 // A hash of three integers to a float in [0, 1): multiply-and-xor rounds
 // (after the "lowbias32" family of integer hashes). No trigonometry, no
 // texture.
@@ -232,10 +231,8 @@ const float BAYER[16] = float[16](
 
 float grainThreshold() {
 #if GRAIN == 1
-  ivec2 p = ivec2(gl_FragCoord.xy + grainShift) & 3;
+  ivec2 p = ivec2(gl_FragCoord.xy) & 3;
   return (BAYER[p.y * 4 + p.x] + 0.5) / 16.0;
-#elif GRAIN == 2
-  return hash(uvec3(gl_FragCoord.xy, grainShift.x));
 #else
   return 0.5;
 #endif
@@ -433,14 +430,12 @@ export function createLightUniforms() {
     keyframes: { value: new THREE.Vector2(1, 2) },
     keyframeBlend: { value: 0 },
     fogColor: { value: new THREE.Vector3() },
-    grainShift: { value: new THREE.Vector2() }, // ordered: offset of the matrix in pixels; white: x is the frame number
   }
 }
 
 /**
- * The two materials, both on the uniforms of `light`: one assignment moves
- * the dither of both, and the sky at the horizon is exactly the colour the
- * world fades into.
+ * The two materials, both on the uniforms of `light`, so that the sky at the
+ * horizon is exactly the colour the world fades into.
  *
  * Uniforms a caller sets: those of createLightUniforms(), noiseStrength on
  * `world`, and skyZenith and skyHorizon on `sky`. To change a mode, use
@@ -451,7 +446,7 @@ export function createLightUniforms() {
  * @returns {{world: THREE.ShaderMaterial, sky: THREE.ShaderMaterial}}
  */
 export function createWorldMaterials(camera, light = createLightUniforms()) {
-  const { fogColor, grainShift } = light
+  const { fogColor } = light
   const world = new THREE.ShaderMaterial({
     defines: { LIGHTING: 0, GRAIN: 1, NOISE: 1, FOG: 1 },
     uniforms: {
@@ -470,7 +465,6 @@ export function createWorldMaterials(camera, light = createLightUniforms()) {
       skyZenith: { value: new THREE.Vector3() },
       skyHorizon: { value: new THREE.Vector3() },
       fogColor,
-      grainShift,
     },
     vertexShader: SKY_VERTEX,
     fragmentShader: SKY_FRAGMENT,

@@ -33,15 +33,15 @@ test('setting the value it already has does not call back', () => {
 test('all three kinds hold their own type of value', () => {
   const features = createFeatures()
   features.boolean('wireframe', false, () => {})
-  features.choice('grain', ['off', 'bayer', 'white'], 'bayer', () => {})
+  features.choice('pattern', ['off', 'bayer', 'white'], 'bayer', () => {})
   features.range('crowd', { min: 0, max: 1000, step: 10 }, 0, () => {})
 
   features.set('wireframe', true)
-  features.set('grain', 'white')
+  features.set('pattern', 'white')
   features.set('crowd', 200)
   assert.deepEqual(features.list(), [
     { name: 'wireframe', type: 'boolean', value: true },
-    { name: 'grain', type: 'choice', options: ['off', 'bayer', 'white'], value: 'white' },
+    { name: 'pattern', type: 'choice', options: ['off', 'bayer', 'white'], value: 'white' },
     { name: 'crowd', type: 'range', min: 0, max: 1000, step: 10, value: 200 },
   ])
 })
@@ -50,14 +50,14 @@ test('a value the feature cannot take throws and changes nothing', () => {
   const features = createFeatures()
   const { calls, onChange } = recorder()
   features.boolean('wireframe', false, () => {})
-  features.choice('grain', ['off', 'bayer'], 'off', onChange)
+  features.choice('pattern', ['off', 'bayer'], 'off', onChange)
   features.range('crowd', { min: 0, max: 1000 }, 0, () => {})
 
   assert.throws(() => features.set('wireframe', 1), /"wireframe" must be true or false/)
-  assert.throws(() => features.set('grain', 'blue'), /"grain" must be one of off, bayer/)
+  assert.throws(() => features.set('pattern', 'blue'), /"pattern" must be one of off, bayer/)
   assert.throws(() => features.set('crowd', 1001), /"crowd" must be a number from 0 to 1000/)
   assert.throws(() => features.set('crowd', NaN), /"crowd" must be a number/)
-  assert.equal(features.get('grain'), 'off')
+  assert.equal(features.get('pattern'), 'off')
   assert.deepEqual(calls, ['off'])
 })
 
@@ -71,27 +71,27 @@ test('unknown and duplicate names throw', () => {
 
 test('a bad default throws at registration', () => {
   const features = createFeatures()
-  assert.throws(() => features.choice('grain', ['off', 'bayer'], 'white', () => {}), /"grain" must be one of/)
+  assert.throws(() => features.choice('pattern', ['off', 'bayer'], 'white', () => {}), /"pattern" must be one of/)
 })
 
 test('the URL replaces defaults, typed by the kind of feature', () => {
-  const features = createFeatures('?debug&set=wireframe:1,grain:white,crowd:200,fog:false')
+  const features = createFeatures('?debug&set=wireframe:1,pattern:white,crowd:200,fog:false')
   const seen = {}
   features.boolean('wireframe', false, (v) => { seen.wireframe = v })
   features.boolean('fog', true, (v) => { seen.fog = v })
-  features.choice('grain', ['off', 'bayer', 'white'], 'bayer', (v) => { seen.grain = v })
+  features.choice('pattern', ['off', 'bayer', 'white'], 'bayer', (v) => { seen.pattern = v })
   features.range('crowd', { min: 0, max: 1000 }, 0, (v) => { seen.crowd = v })
   features.boolean('untouched', true, (v) => { seen.untouched = v })
 
   // The callbacks saw the URL's value, never the default.
-  assert.deepEqual(seen, { wireframe: true, fog: false, grain: 'white', crowd: 200, untouched: true })
+  assert.deepEqual(seen, { wireframe: true, fog: false, pattern: 'white', crowd: 200, untouched: true })
   assert.deepEqual(features.unknownOverrides(), [])
 })
 
 test('a bad URL value throws when its feature registers', () => {
-  const features = createFeatures('?set=wireframe:maybe,grain:blue,crowd:lots,scale:')
+  const features = createFeatures('?set=wireframe:maybe,pattern:blue,crowd:lots,scale:')
   assert.throws(() => features.boolean('wireframe', false, () => {}), /"wireframe" must be true or false/)
-  assert.throws(() => features.choice('grain', ['off', 'bayer'], 'off', () => {}), /"grain" must be one of/)
+  assert.throws(() => features.choice('pattern', ['off', 'bayer'], 'off', () => {}), /"pattern" must be one of/)
   assert.throws(() => features.range('crowd', { min: 0, max: 1000 }, 0, () => {}), /"crowd" must be a number/)
   assert.throws(() => features.range('scale', { min: 0, max: 1 }, 1, () => {}), /"scale" must be a number/)
 })
