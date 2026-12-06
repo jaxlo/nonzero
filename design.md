@@ -133,6 +133,8 @@ Design rules that follow:
 
 ### D2. Noise: world-space surface noise plus screen-space grain, both in the main shader `DECIDED`
 
+> Changed 2026-12-06: grain is the Bayer dither only (D24); the world noise gains coarser layers and grime terms (D25).
+
 - **Alternatives:** world-space only; screen-space only; per-face random
   offset with no per-pixel noise.
 - **Rationale:** the two layers do different jobs. World-space noise is
@@ -448,6 +450,8 @@ Design rules that follow:
 
 ### D11. Scene: a compact hub plaza, overgrown cyberpunk `DECIDED`
 
+> Reopened 2026-12-06: how dark night is will be set with the night-darkness slider (D25).
+
 - Layout is proposed in section 6.
 - **Mood:** a dense neon district being reclaimed by plants at all hours.
   Dim even at noon; greenery is the accent. The day/night cycle is a shift
@@ -456,6 +460,8 @@ Design rules that follow:
   bright solarpunk with tech accents; split districts.
 
 ### D12. Avatars: code-built low-poly figure, instanced, rigid-bone rig with baked pose textures `DECIDED`
+
+> Changed 2026-12-06: the figure is a faceted man in a suit and fedora with a server-assigned skin tone (D26), and emotes (D27). The `avatars` switch is gone (D24).
 
 - **Alternatives:** stylised capsule; abstract non-human; conventional
   skinned character.
@@ -494,6 +500,8 @@ Design rules that follow:
   camera's yaw, turning with a 0.1 s time constant; drawing only.
 
 ### D13. Crowd size: design for 200, fall back to 50 `DECIDED`
+
+> Changed 2026-12-06: client-side fake players were removed (D24).
 
 - The profiler spawns client-side fake players to find the real limit
   `DEFAULT`. They stress rendering only, not the network.
@@ -722,6 +730,184 @@ Design rules that follow:
   hand-over the ground gets 70% of full light from the sky: dim, a little
   brighter than under the midnight moon (`skyFill()` in
   `src/client/world-material.js`).
+
+### Decisions of 2026-12-06: refining the core before more content
+
+The maintainer played the Sump on a staging server (multiplayer, networking
+and frame rate "better than expected") and chose the next round of work.
+D23 to D31 below were chosen by the maintainer in that session (`DECIDED`)
+unless a line says `DEFAULT`. They are built on branch `overnight/2`.
+
+### D23. Jump: a short hop that cannot clear any railing `DECIDED`
+
+- Space jumps. The peak must stay well under every railing, so nobody can
+  jump off the catwalk, the overlook or the roof garden.
+- **The numbers.** Every railing collides as a wall 1.1 m tall
+  (`RAIL_HEIGHT` in `assets/catwalk/_edge.js`, `TOP` in
+  `assets/overlook/railing.js`, `HEIGHT` in `assets/garden/roof-railing.js`).
+  A capsule of radius 0.5 can ride up an edge whose contact normal is within
+  the 45 degree climb limit, that is an edge at most 0.5 (1 - cos 45) =
+  0.146 m above its lowest point. So the feet may rise at most
+  1.1 - 0.146 = 0.95 m. Target: feet peak about 0.6 m above the ground
+  `DEFAULT`, which leaves 0.35 m of margin and still lets a player hop onto
+  a ledge of about 0.75 m. With g = 9.81 and the semi-implicit integration
+  of `shared/movement.js` (velocity first, then position, at 30 Hz), the
+  discrete peak is about v0^2 / 2g - v0 dt / 2; v0 is chosen so that the
+  discrete peak is 0.6 m, and so that no tick's vertical velocity is ever
+  exactly 0 in floating point (see below). Airtime is about 0.7 s. Gravity
+  is not changed.
+- **No new motion state.** "Grounded" is still `vy === 0`. A rising player
+  (vy > 0) skips the ground check, so the floor under the take-off cannot
+  catch them; and v0 is picked so that the sequence v0, v0 - g dt, ... never
+  hits exactly 0, which removes the ambiguity the header of
+  `shared/movement.js` warned about without adding a flag.
+- **Input:** a one-shot `jump` flag, like `reset` (pressed this tick; held
+  inputs clear it, so a held input cannot jump twice). Holding Space does
+  not repeat jumps `DEFAULT`. The input message gains a field, so this is a
+  `feat(netcode)!`.
+- **Revisit when:** a jump reaches somewhere it should not (a stall roof, a
+  wall top); fix the level, not the jump, or lower v0.
+
+### D24. Profiler pruned: fake players, the avatars switch and three grain modes removed `DECIDED`
+
+- Removed entirely: `fakePlayers` (and `src/client/fake-players.js`), the
+  `avatars` switch and its wireframe capsules (figures are always drawn),
+  and the grain modes `pulse` and `white`. Grain is the static Bayer dither
+  only; the feature stays as an on/off switch `DEFAULT` (off removes its
+  cost, as every feature must).
+- Changes D2 (one grain mode, not three), D13 (no client-side fake players;
+  the crowd's rendering cost is measured with real or headless clients) and
+  D15 (the panel's contents). Every other switch is untouched.
+
+### D25. New look controls `DECIDED`
+
+All live in the profiler and follow the rule that switching a feature off
+removes its cost (a `#define`), with a slider as a uniform beside it.
+
+- **Night darkness:** a slider that darkens the night keyframes (the light
+  rows chosen at night, so the hue shift of the colormap is kept). Default
+  0, today's look. D11's "not a bright-to-dark swing" is **reopened**: the
+  maintainer will choose a value in the profiler, and that value becomes
+  the default in a later session.
+- **Edge grime:** grime gathers in a noisy band along the creases of every
+  mesh. Each world vertex carries its distance to the triangle's edges that
+  are real creases (an edge is a crease when no triangle in the same plane
+  shares it, found once at load); interpolated, that is the exact distance
+  to the crease at every pixel, compared with a noise threshold. About 6
+  bytes a vertex and a few arithmetic operations a pixel, no texture fetch.
+  No check for T-junctions: where planar simplification leaves one, a
+  faint false line of grime may appear, and the maintainer chose to accept
+  that as part of the stylised look. A switch and a width slider.
+- **Height grime:** a separate switch: grime that builds up near the
+  ground, from world height and the surface noise. The cheapest of the
+  grime terms.
+- **Plant glow:** a slider for how far every foliage palette entry (leaves,
+  moss, vines, ferns, the fig) glows toward its full-bright colour. It shows
+  mostly at night. Plants are marked in the colormap's alpha channel, as
+  emissive entries already are.
+- **Layered world noise:** two coarser layers (about 0.25 m and 1.5 m
+  blotches) on top of the 4 cm speckle. Where the coarse layers are dark the
+  speckle is darker and denser, so grime pools in patches. The slider sets
+  the coarse layers' strength; at 0 they compile out. Each layer costs one
+  hash per pixel. Changes D2's "single hash".
+
+### D26. Avatars: suits and fedoras, faceted rather than blocky `DECIDED`
+
+- Every figure wears a suit and a fedora. Suit AND hat are the player's
+  colour (the 16 `player.*` entries, D12); shirt and tie are fixed palette
+  colours `DEFAULT`.
+- **Skin:** each player also gets a skin tone, handed out by the server from
+  a realistic range of human skin colours (new palette entries, appended).
+  The welcome and `playerJoined` messages carry it: `feat(netcode)!`.
+- **Style:** inspired by Superhot: low poly and faceted, natural human
+  proportions (tapered limbs, shoulders, a waist), crisp facets rather than
+  bevelled boxes. Still the rigid-bone rig of A4 and one instanced draw;
+  about the current 1 364 triangles, at most about 2 000.
+- Replaces the "as implemented" figure of D12.
+
+### D27. Emotes: 1 waves, 2 does push-ups `DECIDED`
+
+- Wave plays once (about 2 s); push-ups loop. Moving, jumping or another
+  emote cancels an emote. Physics is unaffected: the capsule stays upright,
+  only the drawn figure lies down.
+- **Wire:** the client announces an emote and the server relays it to
+  everyone else, stamped with server time so remote figures start it in
+  step with their interpolated position. A remote figure's emote also ends
+  when its interpolated velocity is non-zero, so no "cancel" message is
+  needed. `feat(netcode)!`.
+- Keys: the digit row and the numeric keypad `DEFAULT`.
+
+### D28. Ladders are climbable `DECIDED`
+
+- **Mechanism:** a ladder is a volume in the scene data (an oriented box and
+  the direction you face to climb it). A player whose capsule is inside a
+  ladder volume and who holds W (or S) moves up (or down) at a climb speed
+  of about 3 m/s `DEFAULT`, with no gravity; on the ladder with no input
+  they hang still. Leaving the volume at the top with forward input puts
+  them on the floor above; walking off at the bottom ends the climb.
+- **No new motion state:** being on a ladder is a function of the position
+  and the level, as "grounded" is a function of vy. The ladder volumes go
+  into `<scene>.json` and into the level, and into `level.hash`, so a
+  client and server with different ladders see a LEVEL MISMATCH rather
+  than silent corrections. Remote figures are drawn climbing when they are
+  inside a ladder volume (the client has the level), so the state message
+  does not change.
+- Every ladder that is drawn becomes climbable where it leads somewhere or
+  is fun to climb (the Root's, the alley's ladder to nowhere, the garden's
+  tank).
+- Changes the per-tick contract in `shared/`, so it is a `feat(shared)!`
+  and needs prediction and acceptance tests on a ladder.
+
+### D29. The Root's server room `DECIDED`
+
+- The ladder on the stack's north face starts at the catwalk balcony
+  (world +6) and now ends, about 6 m up, at a white, rounded, ship-like
+  door just above the pale ledge (the "thin white ring", local 13, world
+  +12). It no longer reaches the rim. The ladder is reached only from the
+  balcony.
+- Through the door, a makeshift server room fills the hollow shaft (5.5 m
+  across) from the door's sill up to just below the white and red warning
+  bands (local 19), so its ceiling is there and the top of the stack looks
+  exactly as before. Racks, cable runs, a desk, status LEDs, the fig's roots
+  breaking in through the cracks.
+- The stack's collision becomes hollow where it must (the door, the room).
+- **Trade-off accepted:** inside a 5.5 m room the camera (8 m back) is
+  pulled in by camera collision to about 2 m.
+
+### D30. A soccer ball `DECIDED`
+
+- One ball, a dynamic Rapier body on the SERVER only. It collides with the
+  static level, and players' capsules push it (a kinematic body pushes a
+  dynamic one); the ball never blocks a player, so player prediction stays
+  exact (the character still collides only with fixed colliders, and the
+  client's world gains nothing). D20 holds.
+- The state message carries the ball's position and velocity
+  (`feat(netcode)!`). The client draws it extrapolated to the estimated
+  server "now", so a kick shows about one round trip late (around 0.1 s,
+  about 1 m of running into the ball) and a bounce may pop briefly.
+- **Rejected:** a local predicted kick blended to the server (instant feel,
+  ~150 more lines); interpolated like remote players (0.3 s late kicks).
+- **Revisit when:** kicks feel late in play. The local kick is the upgrade.
+- The ball returns to its spot if it falls below `FALL_RESET_Y` or leaves
+  the plaza `DEFAULT`.
+
+### D31. A street-cleaner robot on the service lane `DECIDED`
+
+- A waist-high utility robot with brushes and an amber beacon drives the
+  square service lane round the Root at about 1.5 m/s, slowing to turn at
+  the corners.
+- Purely visual: players and the ball pass through it. Its position is a
+  function of the server time (the clock estimate the day already uses), so
+  every client draws it in the same place with no wire change and the
+  server knows nothing of it.
+
+### Unused assets placed `DECIDED`
+
+The assets no scene placed (`depot/kei-truck`, `kit/shell`, `kit/catwalk`,
+`kit/low-wall`, and the demo assets `kiosk`, `boulder`, `lamp-post` and
+`cable`) go into the Sump, crowded if need be. The greybox primitives stay
+out. This reverses the report's defect 11 for the kei truck ("dead, delete
+it").
 
 ---
 
@@ -1023,7 +1209,7 @@ broadcast under 0.5 ms.
 
 ### Constraints from the current movement code
 
-- There is no jump. Level changes are ramps and stairs, which the
+- There was no jump until D23 (2026-12-06), and the jump is too low to matter for the layout. Level changes are ramps and stairs, which the
   kinematic controller (D19) climbs. Stairs are still drawn as steps and
   collide as ramps where possible, because that is smoother for the camera
   and cheaper to simulate; auto-step covers kerbs and the sunken court's
@@ -1327,3 +1513,12 @@ the figure is lit by the world's code (D12).
   - D21's revisit trigger has fired (C1).
   - The overlook gained a gondola, a cliff and lit towers (A5).
   - Section 9 is still empty.
+- 2026-12-06: the maintainer played the Sump on a staging server
+  (multiplayer, networking and frame rate better than expected), answered
+  parts of the overnight report, and chose the next round: D23 to D31 and
+  the placement of unused assets. On three known blemishes they wrote "not
+  enough of a problem to deliberately fix": the oversized fruit and trench
+  leaves, the camera passing into foliage, awnings and pipes, and the
+  magenta on double-sided panels in preview sheets. The report itself was
+  then deleted; `git show 8f42f81:overnight-report.md` prints it. D2, D11,
+  D12, D13 and D15 are changed by these decisions, as their entries say.

@@ -1,258 +1,218 @@
-# Handoff: netcode rework session (2026-12-04)
+# Handoff: after the overnight build (2026-12-06)
 
-Written for the next working session on this repository (Claude Code plus the
-maintainer). It records what was done, what was decided, what is and is not
-verified, and what to do next. For the design itself read CLAUDE.md and the
-README; for the reasoning behind each change read the commit messages, which
-carry the measurements that motivated them (the full table in section 6 is
-only partly in them; see the provenance note there).
+Written for the next working session on this repository: a new Claude Code
+session with no memory of the previous one, plus the maintainer. It holds
+what the other documents do not: where things stand, what the maintainer
+wants next, how they like to work, what is waiting for their decision, and
+the loose ends left on this machine.
 
-A first draft of this file was checked after the session by a verification
-pass: 24 independent agents compared it against the git history, the source,
-the tests and the two other documents (a 25th, meant to re-test commits in an
-isolated worktree, was refused by the harness and did not run). Their
-confirmed findings are folded in below, and the claims added afterwards were
-spot-checked with git. The pass also uncovered one real bug, fixed in
-`7df92be`.
+The previous handoff described the netcode rework of 2026-12-04. It is
+superseded; `git show 8f42f81:handoff.md` prints it.
 
-## 1. Where things stand
+## 1. What to read, and in what order
 
-- Branch `dev` was created from `main` (`ed381a6`, "ws fix 2") and now holds
-  23 commits: the 20 made during the session plus three made while writing
-  this handoff (`7df92be`, `9831fbd` and the commit that adds this file).
-- `dev` was pushed from this clone five times during the session (the last
-  at 21:11 -0700; the assistant ran no push) and was merged into `main` on
-  GitHub as pull request #1 at 21:14 (merge commit `b273cb1`, parents
-  `ed381a6` and `96a3b07`). So `origin/main` already contains the first 20 commits, and
-  the code on GitHub `main` has never run in a browser (section 7).
-- Local `dev` is 3 commits ahead of `origin/dev` and of `origin/main`. Push
-  it and open a second pull request, or merge it, to get the port fix, the
-  dead-file removal and this handoff onto `main`.
-- Local `main` is still at `ed381a6`, 21 commits behind `origin/main`, with
-  no commits of its own: `git fetch && git checkout main && git merge
-  --ff-only origin/main` brings it up to date. No tags exist.
-- Working tree is clean after the handoff commit. `node_modules/` (from
-  `npm ci`) and `dist/` (from builds) exist locally and are gitignored. The
-  verification pass briefly created `.claude/worktrees/...` and a
-  `worktree-*` branch; both were removed.
-- `npm test` on the tip of `dev`: 89 tests, 88 pass, 1 skipped (the SIGTERM
-  exit-code test, because Node cannot deliver signals on Windows), about
-  3 s, and since `7df92be` independent of whether port 8080 is free.
-  `npx vite build` succeeds. The 20 session commits were each checked out
-  alone and passed their own tests and a build; that sweep ran while 8080
-  happened to be free, and at any commit before `7df92be` the three
-  `prod.test.js` tests fail when 8080 is occupied (section 9 explains why).
-- The commits are authored "Your Name" with a GitHub noreply address. Only
-  the name is a placeholder (`user.name` in `~/.gitconfig`); the email is
-  fine. They are already published on `origin/main`, so `git config
-  --global user.name "..."` fixes future commits only.
-- A Codex config exists at `~/.codex/config.toml`; it was not opened. The
-  maintainer can import it with `/import`.
-
-## 2. The requests this session served
-
-1. `/init`: analyse the codebase and write CLAUDE.md. Done; first committed
-   as a description of the as-found code (`dd1e03d`), then rewritten for the
-   reworked code (`e6c6fe5`, touched again in the handoff commit).
-2. Create a dev branch, audit and fix bugs and improper behaviour to a
-   reference-implementation standard with Conventional Commits and
-   teaching-level comments, add "press R to reset", remove the jitter, add no
-   dependencies and no frameworks. Done, with the caveats in section 7.
-3. Write this handoff and commit it once its verification finished. Done.
-
-## 3. Commit log on `dev` (oldest first)
-
-| Hash | Subject | Notes |
+| File | What it is | When to read it |
 |---|---|---|
-| `dd1e03d` | docs: add CLAUDE.md describing the as-found architecture | baseline for tracing; no code change |
-| `79a32b2` | test: run orientation and reconciliation checks with node --test | `npm test` becomes real; the only change to package.json on the branch; lockfile untouched |
-| `41dc980` | refactor(server): share one game, loop and network layer between dev and prod | createGame()/startGameLoop()/attachGameNetwork(); exit code 0; static path hardening; maxPayload; in-process server tests; prod.js child-process test |
-| `5e4cb8b` | fix(client): derive ws:// or wss:// from the page protocol | dev could never connect before |
-| `b69eea3` | fix(client): drop leftover simulation time when the step cap is hit | render alpha stays in [0,1) |
-| `9808ad7` | fix(physics): rest the floor's top surface at y=0 and size meshes from shared constants | capsules no longer hover |
-| `ee20279` | fix(client): count rendered frames, not physics ticks, in the FPS display | |
-| `419ec38` | fix(client): track keys by physical code and release them on blur or pointer-lock exit | input.js becomes a factory (testable) |
-| `75f0558` | feat(shared)!: drive movement by bounded velocity instead of accumulating impulses | BREAKING: game feel; IMPULSE_MULTIPLIER removed, MOVEMENT_ACCELERATION added |
-| `10f1acf` | feat(netcode)!: sequence-numbered inputs, per-recipient acks and exact replay | BREAKING: wire format v2; the core of the jitter fix |
-| `db434ba` | fix(server): buffer a player's first inputs and freeze the body until they flow | removes join and first-tick corrections |
-| `d3b8812` | feat(client): glide the drawn player through small corrections instead of popping | smoothing.js |
-| `232d932` | fix(client): anchor the server clock estimate to the fastest packets | min-filter clock; INTERPOLATION_DELAY 0.15 -> 0.2 |
-| `9a89ee4` | feat: press R to respawn, and respawn anyone who falls off the world | shared/rules.js |
-| `d34aa9f` | fix(client): snap the drawn player on a respawn instead of gliding for a tick | |
-| `5903d80` | test: whole-system acceptance test in virtual time | createGame gains a `random` option |
-| `e6c6fe5` | docs: rewrite README and CLAUDE.md for the reworked netcode | |
-| `7312832` | fix(client): leave Ctrl, Alt and Meta key combinations to the browser | Ctrl+R reloads again |
-| `bdcf879` | fix(client): restart render interpolation at the spawn point on welcome | |
-| `96a3b07` | refactor(shared): call the input's tick index seq and drop stale comments | tip of `dev` when PR #1 was merged |
-| `7df92be` | fix(prod): honour PORT=0 as "any free port" instead of falling back to 8080 | found by the verification pass; prod test closes its socket in `finally` |
-| `9831fbd` | refactor(server): remove the unused server/physics.js left by the game.js extraction | dead since 41dc980; its header described the old model |
-| (this commit) | docs: add session handoff notes and correct test-command advice | handoff.md; CLAUDE.md and README wording fixes |
+| `CLAUDE.md` | Standing guidance, the architecture, the traps. Loaded automatically. | Always |
+| `overnight-report.md` (deleted 2026-12-06; `git show 8f42f81:overnight-report.md`) | The briefing on the first overnight run: 15 known defects, 28 decisions agents made alone, 12 ranked refactors, a manual checklist. | When a defect or refactor number is cited |
+| `questions.md` | 195 open questions in eight groups (A look, B level, C movement, D netcode, E performance, F pipeline, G tooling, H product). Ten are marked `[TOP]`. | Before proposing any design change |
+| `design.md` | The design record: decisions D1 to D22, amendments A1 to A8, the plaza layout (section 6), open questions (section 10), change log (section 11). | When a change touches a decision |
+| `docs/authoring.md`, `docs/bake.md`, `docs/looking.md`, `docs/profiler.md` | Manuals for writing assets, the bake, seeing results, and measuring. | When working in that area |
 
-## 4. What the code does now (short version)
+The report was written by an agent at the end of the run. Its claims marked
+"verified" were run by the agent named; treat the rest as leads to check,
+not as facts.
 
-Authoritative server, client prediction with exact replay, entity
-interpolation for remotes. Both sides run the same per-tick sequence from
-`src/shared/rules.js` at 30 Hz: `applyPlayerInput` (reset, then movement),
-`world.step()`, `settleAfterStep` (fall below `FALL_RESET_Y` -> respawn).
+## 2. Where things stand
 
-- Inputs: one per client tick, `{seq, forward, backward, left, right, yaw, reset}`.
-- Server (`src/server/input-queue.js`): per-player queue; buffers
-  `INPUT_BUFFER_TARGET` (2) inputs before a player starts and the body stays
-  disabled until then; applies one per tick; holds the previous input for up
-  to `INPUT_HOLD_MAX_TICKS` (3) then idles; drops oldest beyond
-  `INPUT_QUEUE_MAX` (8). Every state carries a per-recipient `ack`.
-- Client (`src/client/prediction.js`): history by seq, compare at ack within
-  `RECONCILE_POSITION_EPSILON` (0.001), else rewind position+velocity and
-  replay. Corrections go to the loop, which shifts the interpolation origin
-  and hands the delta to `smoothing.js` (time constant 0.08 s, snap above
-  2 units; both defined at the top of that file). Teleports (R, fall) are
-  reported so the loop snaps.
-- Remotes (`src/client/remote-players.js`): no body; roster from
-  welcome/playerJoined/playerLeft; drawn at `serverNow - 0.2 s` between
-  bracketing snapshots; `clock.js` estimates server time as the minimum of
-  `arrival - serverTime` over a 2 s window, slewed at 5% (constants at the
-  top of clock.js).
-- Movement (`src/shared/movement.js`): horizontal velocity set toward
-  `direction * MOVEMENT_SPEED` (10) limited by `MOVEMENT_ACCELERATION` (50).
-  Since 2026-12-05 the player is a kinematic character (`createCharacter`
-  in `src/shared/physics.js`) moved through Rapier's character controller,
-  with gravity integrated by movement.js; it collides with the level only.
-  CLAUDE.md, "The per-tick contract", is the current description.
-- Transport: dev = Vite :5173 proxies `/ws` to the game server on :8787;
-  prod = `src/prod.js` serves `dist/` and `/ws` on `$PORT` (default 8080;
-  `PORT=0` means any free port and the real port is logged).
-  `NONZERO_DIST_DIR` overrides the static directory. Client messages are
-  capped at 1024 bytes.
+- `main` and `origin/main` are both at `8f42f81`. The maintainer asked for
+  the push on 2026-12-05; it was a fast-forward of the 322 commits of the
+  overnight run's branch, `overnight/integration`. Nothing else has been
+  pushed.
+- `main` is the only local branch and the only worktree. The run's 74
+  other branches and 44 worktrees were removed on 2026-12-06 at the
+  maintainer's request, after checking that every one was contained in
+  `main`. `origin/dev` still exists on GitHub from the 2026-12-04 session
+  and is also contained in `main`.
+- The checkout is on `main`. Ask the maintainer whether new work goes on a
+  branch or straight onto `main`.
+- (Superseded 2026-12-06: the maintainer's answers are recorded in
+  design.md's change log and D23 to D31, and the report was deleted.)
+  The maintainer wrote their answers into `overnight-report.md`
+  itself (for example "Not enough of a problem to deliberately fix" after
+  three of the known blemishes). `git diff overnight-report.md` shows them
+  until they are committed. Read them as decisions.
+- `npm test`: 674 of 674 pass, in about 35 s on a quiet machine (CLAUDE.md
+  still says about 20 s). Run at `8f42f81`.
+- What runs: `npm run build`, then `PORT=<port> node src/prod.js`, serves
+  the Sump (the plaza, `LEVEL_NAME = 'sump'`) with the day and night cycle,
+  halos and animated figures. `docs/screenshots/` has eight pictures.
+- This file was rewritten after `8f42f81`. If `git status` shows it
+  modified, it has not been committed yet.
+- The maintainer is trying the game on a staging server built from GitHub
+  `main`. Whatever they report from it (frame rate, mouse look, how movement
+  feels, how night looks) is the first human observation of this game and
+  is recorded nowhere yet. Ask for it, and write it down: frame times go in
+  design.md section 9, which is empty.
 
-## 5. Decisions and assumptions to confirm with the maintainer
+## 3. What the maintainer wants next
 
-- "R resets" was read as: return the local player to its own spawn point
-  with zero velocity and unchanged facing. It is a one-shot input flag,
-  predicted on both sides, so it causes no correction.
-- Falling below y = -20 respawns the same way. Previously players fell
-  forever.
-- Game feel changed: hard top speed 10 units/s, 0.2 s to full speed or to
-  a stop. The old behaviour accelerated without bound and left the floor
-  within a second.
-- Spawn height is 2 (was 10). Remote players are drawn 200 ms in the past
-  (was 150 ms). Inputs are sent every tick (was every third tick).
-- Colors travel in roster messages, not in every state. Old clients and
-  servers cannot talk to new ones.
-- Dependencies were left exactly as found, including `vite` sitting in
-  `dependencies`; only the `test` script in package.json changed.
-- The acceptance test (`test/acceptance.test.js`) re-implements the logic of
-  `client/loop.js` and `client/main.js` because those need a browser. If
-  either changes, update the simulated client too.
-- `dev` is already merged into GitHub `main` (PR #1). Further work needs a
-  new pull request; `dev` still exists on the remote.
+In their words: address the overnight report, and make additional changes,
+"some code removal for functionality no longer needed". They will say which
+functionality; do not guess. The report's own removal list (section (h),
+items 6 to 8, and defect 11) covers only dead and duplicated code, which is
+a different thing.
 
-## 6. Measurements
+A reasonable order, to propose and not to assume:
 
-Scripted 10 s session for one client, real server process, relay injecting
-one-way delay plus uniform jitter. Before and after use different input
-scripts (the old movement left the floor within a second), so compare
-correction counts and sizes, not paths.
+1. Hear the staging results and the answers to the `[TOP]` questions.
+2. The removals the maintainer names.
+3. Refactors 1 to 5 of the report's section (h). They are small and close
+   real risks: bake by-products out of `public/`, the server serving the
+   level bytes it loaded, exact reconcile, the two dynamic-resolution
+   defects, and a committed walker over the baked level.
+4. Re-measure the server tick at 50, 100 and 200 players. The 200-player
+   target failed (55 to 64 ms against 33 ms) before the last server
+   optimisation, and nobody measured after it.
 
-| Link | Before: snaps | Before: largest | After: corrections | After: largest | Remote starved frames before -> after |
-|---|---|---|---|---|---|
-| Ideal loopback | 68 | 13.3 | 1 | 0.12 | 0 -> 0 |
-| 40 ms + 30 ms jitter | 50 | 13.3 | 0 | 0 | 36 -> 0 |
-| 80 ms + 60 ms jitter | 67 | 14.1 | 4 | 0.33 | 153 -> 0 |
+## 4. How the maintainer works
 
-Provenance. "Before" is `baseline.mjs` against the as-found code (`main`,
-`ed381a6`). "After" is `measure-v2.mjs` against the working tree at
-`e6c6fe5`; the three later session commits changed client input handling
-(`client/input.js`, `client/loop.js`, `client/main.js`), comments, and the
-name of the input snapshot's index field in `shared/input.js`; neither the
-harness nor the simulation reads any of that, so the numbers describe the
-code on `main` too. The harness runs in
-real time and its numbers vary from run to run: two earlier runs showed 0
-corrections on loopback where the final run showed 1 (0.12 units, likely one
-held tick during acceleration caused by a Node timer burst). The commit
-messages quote intermediate runs (`10f1acf` the before counts, `db434ba`
-0 corrections on loopback, `232d932` 109 of 135 remote frames starved before
-the clock fix). The reproducible reference is `test/acceptance.test.js`,
-which runs in virtual time and asserts zero corrections and a zero mismatch
-on an ideal link. The remaining corrections under heavy jitter are each
-exactly one tick of motion (0.333 units) and are smoothed.
+These are preferences they stated. The first two are also saved in Claude
+Code's memory for this project.
 
-The harness lived in the session's temporary scratchpad (`baseline.mjs`,
-`measure-v2.mjs`, `probe-dev.mjs`), which is not part of the repository and
-may be gone. It is
-~150 lines: spawn `src/server/index.js`, run a `ws` relay on :8790 that
-delays each message by base + rand*jitter with per-direction ordering, drive
-two simulated clients built from the real client modules, print corrections
-and remote starvation as JSON. If it is needed again, consider adding it to
-the repo as `scripts/measure-latency.mjs`.
+- **Involve them in design decisions.** They asked to be "involved
+  heavily": ask questions with concrete options and trade-offs, plan before
+  writing code, and record each decision in `design.md` with its rejected
+  alternatives. Anything decided for them is marked `DEFAULT` there so they
+  can veto it. This is about design; routine implementation needs no
+  question.
+- **Simple and robust beats long and brittle.** "I really like having
+  simple, robust code over brittle and long code and refactoring comes with
+  time." Prefer the smaller change, delete what is dead, add no abstraction
+  ahead of need.
+- **Fast beats pretty.** "I would prefer a style that runs extremely fast
+  over one that is supposed to look interesting." They want the measured
+  cost of each trade-off, which is why the profiler and the compile-time
+  feature switches exist.
+- **They are a programmer, not a game developer.** Write for the vocabulary
+  of a four-year CS degree, and explain game-specific terms once.
+- **All assets are code written by language models.** That is the reason
+  for the SDF asset modules, the preview sheets and `docs/authoring.md`.
+- The target machine is an i5-1155G7 (Iris Xe) at 30 FPS. The crowd target
+  is 200 players, and they said dropping to 50 is "perfectly fine" if 200
+  proves difficult.
 
-## 7. Verified vs not verified
+Rules for working here, beyond CLAUDE.md:
 
-Verified: unit, integration and acceptance tests; client build; Node
-WebSocket clients against the real dev server through the real Vite proxy
-(`ws://localhost:5173/ws` gets a welcome; `wss://` fails as expected on plain
-HTTP); `src/prod.js` as a child process (static files, upgrade routing,
-traversal attempts), on an OS-assigned port since `7df92be`; the 20 session
-commits in isolation (with port 8080 free); a first draft of this document
-against the repository by the verification pass, with its corrections folded
-in.
+- Commit and push only when asked. The one push so far was asked for.
+- Do not touch `jaxlo.md` (the maintainer's own notes, gitignored) or the
+  contents of `.claude/`.
+- Stop servers by PID, never by name: the maintainer's own Firefox and Node
+  processes may be running.
+- The maintainer's email address and project details stay out of requests
+  to outside services.
+- The permission mode is "auto"; bypass is not available on this
+  installation. Compound shell commands and heredocs are sometimes refused,
+  so keep commands simple.
 
-Not verified: nothing ran in a real browser (no rendering, no pointer lock,
-no real keyboard); the container image was not rebuilt; the SIGTERM exit
-code was not observed on Windows; the three post-session commits were not
-individually checked out, only tested together at the tip.
+## 5. Waiting for the maintainer's decision
 
-Manual checks to do first in the next session:
+The report's section (f) lists 28 decisions agents made alone, and
+`questions.md` has a recommendation for most. The ones that change the most
+if reversed:
 
-1. `npm run dev`, open two windows, click to lock the mouse. The HUD's
-   "corrections" should stay at 0 while walking and turning; the other
-   player should move smoothly.
-2. Press R; walk off the edge of the floor.
-3. Alt-tab while holding W, and press Esc while moving: the player must stop.
-4. DevTools network throttling: movement must stay smooth, corrections rare.
-5. Ctrl+R must reload, not respawn.
-6. `podman build -t nonzero-prod . && podman run --rm -p 8080:8080
-   localhost/nonzero-prod`; if 8080 is taken on this machine (section 9),
-   map another host port, e.g. `-p 8081:8080`.
+| Decision | State | Where |
+|---|---|---|
+| Players pass through each other (D20) | Decided by the assistant, never confirmed. It is what keeps prediction exact in a crowd. | questions C2, design.md Q6 |
+| Crowd target: 200 or 50 | The server misses 200 on this level | E2 `[TOP]` |
+| How dark night is | Night is a lavender blue hour, about 13% darker than noon. A darker version was tried and held back because it contradicts D11. | A1 `[TOP]` |
+| Railings are solid everywhere | No fall is possible, though design.md section 6 allows falls | B1 `[TOP]` |
+| Movement speed 10 m/s (D21) | The plaza is crossed in 9 s; the revisit trigger has fired | C1 `[TOP]` |
+| Player colours: 16 palette entries from the server | Closed by an agent, `DEFAULT` | A16, design.md Q10 |
+| No coarse collision pass; each asset's own mesh collides (D9 changed) | As built | report (f) 4 |
+| Spawn facing on the wire | Landed as `feat(netcode)!`, `0f7b202` | report (f) 5 |
+| A new server opens at day fraction 0.1 | As built; design.md still lists Q11 as open | D18 |
+| Dynamic resolution on displays of 45 Hz or less | Open | E5, design.md Q7 |
 
-## 8. Suggested next steps
+## 6. Verified, and not
 
-1. Do the manual checks above; fix anything they reveal as further
-   Conventional Commits.
-2. Push `dev` and open pull request #2 for the three post-session commits
-   (or merge them); fast-forward local `main` as in section 1.
-3. Follow-ups, roughly in order of value: client reconnect with backoff;
-   ~~predicting collisions with other players~~ (moot since 2026-12-05:
-   players no longer collide, design.md D20); adaptive interpolation delay; binary wire format; per-client
-   rate limiting and authentication; `package.json` `main` still points at a
-   nonexistent `index.js` (harmless metadata).
-4. Optional: add the latency measurement harness to `scripts/` (section 6).
+The report's section (d) has the full lists. In short:
 
-## 9. Environment notes for working on this machine
+- Verified by agents: the tests; a deterministic bake; bit-exact prediction
+  on the real Sump with 40 other players on the server; every landmark
+  reachable on foot; 2 to 6 headless Firefox clients with 0 corrections.
+- Never verified by anyone: the reference laptop; pointer lock and mouse
+  look; how movement feels; `podman build` of the Containerfile since the
+  bake joined it; `npm run dev` on its real ports; Chromium and Safari; 200
+  real sockets.
+- All GPU numbers so far come from this development machine (Core Ultra 5
+  225U), with the frame rate capped at 60 Hz and no GPU timer available in
+  headless Firefox. They say nothing about the reference laptop.
 
-- Windows 11, Node v26, npm 11, Podman 6.2; Git Bash is the shell.
-- Port 8080 is often taken here: another local container sometimes publishes
-  8080 in the same Podman machine, and WSL's port relay (`wslrelay.exe`)
-  forwards it to Windows `127.0.0.1:8080`. It comes and goes. Check with `podman ps
-  --filter publish=8080` or `Get-NetTCPConnection -LocalPort 8080 -State
-  Listen`; use `PORT=8081 npm run prod` or `-p 8081:8080` when it is there.
-- On Windows a wildcard bind (`0.0.0.0:8080`) succeeds even while another
-  process holds `127.0.0.1:8080`, so a "Listening on http://0.0.0.0:8080"
-  line does not prove the port is yours; requests to `127.0.0.1` reach the
-  other process. This is how the `PORT=0` bug went unnoticed until the
-  verification pass.
-- `node --test --test-name-pattern=... "test/**/*.test.js"` never exits:
-  a file whose tests are all filtered out still runs its top-level `before`
-  hook (an in-process server) but not its `after`. Filter within a single
-  file instead. CLAUDE.md was corrected accordingly in the handoff commit.
-- Git Bash rewrites a command argument starting with `//` to `/` (MSYS path
-  conversion). Set `MSYS_NO_PATHCONV=1` or write text to a file instead of
-  passing it as an argument.
-- The working copy is CRLF (git autocrlf); git normalizes to LF on commit.
-  Exact-text replacements must handle `\r\n`. The "LF will be replaced by
-  CRLF" warnings on commit are harmless.
-- A single shell command of roughly 900+ lines is refused; split large
-  multi-file writes.
-- Rapier vectors are class instances: compare fields, not `deepEqual`
-  against plain objects.
-- A memory note with these quirks was saved for Claude Code at
-  `~/.claude/projects/c--Dev-nonzero/memory/windows-shell-quirks.md`.
+Two things to tell anyone who deploys:
+
+- Restart the server after every build. It keeps the level it loaded at
+  startup while the page fetches the new file, which shows as a red
+  `LEVEL MISMATCH` and constant corrections (defect 5).
+- The build output carries about 18 MB of bake by-products, 14 MB of it one
+  cache file (defect 3).
+
+## 7. Loose ends on this machine
+
+- **Worktrees can come back.** A workflow that isolates its agents creates
+  worktrees under `.claude/worktrees/` and a `worktree-wf_*` branch for
+  each, and leaves the ones that changed something. The overnight run left
+  44 (914 MB); a "stage all" in the editor then staged them as submodule
+  links. Remove them when a run ends (`git worktree remove <path>`, then
+  delete the branch), after checking each HEAD is merged. `.claude/` is
+  untracked and not in `.gitignore`; adding `.claude/worktrees/` there
+  would stop the staging, and is the maintainer's call.
+- **Stale references to the old handoff:** `design.md` line 1061 and
+  `docs/looking.md` line 166 cite "handoff.md section 7", the manual checks
+  of 2026-12-04. The current checklist is the report's section (i).
+- **Tools that were not committed:** the critics' and auditors' waypoint
+  walkers and flood fills lived in temporary directories and are gone.
+  Refactor 5 asks for one to be written properly.
+
+## 8. Running agents here: what the overnight run taught
+
+The run used 84 agents in four workflows over about 17.5 hours, of which
+about 9.5 were working time. The report's section (g) has the account.
+
+- A permission prompt in the first, serial step stalled the run for eight
+  hours. Keep anything that can prompt off the critical path of an
+  unattended run.
+- Parallel workers need disjoint files. One asset group and one scene
+  fragment per worker merged thirteen branches without a conflict.
+- They also need a shared vocabulary first, or they duplicate: the run left
+  two golf carts, two kei trucks, three benches and six copies of one
+  helper, and the shared kit went unused.
+- Give each worker its own scratch directory and its own port. Six workers
+  had files overwritten in a shared one.
+- Pairing each builder with an agent told to break its work found the real
+  defects, including the netcode one (capsule yaw not restored on rewind).
+- Run critics one after another or on disjoint files. Two changed the same
+  constant three minutes apart.
+- The maintainer asked for Opus subagents on 2026-12-05 because the usage
+  limit for the session's model was 80% spent. That was for that day. Ask
+  before assuming it still holds.
+- Agents can see their work: `scripts/shot.mjs` drives headless Firefox,
+  and `scripts/look.mjs` draws a box of a scene or one asset
+  (`docs/looking.md`). Judge anything visual by opening the picture.
+
+## 9. Environment
+
+- Fedora Linux, bash, Node v22.23.1, Firefox 161, Podman installed. Fourteen
+  cores, Core Ultra 5 225U with integrated graphics. The 2026-12-04 session
+  ran on Windows; its notes about Git Bash and CRLF no longer apply.
+- Node 22's permission model cannot restrict the network, which is why the
+  bake sandbox (A8) is partial.
+- `npm run dev` binds 8787 and 5173, and `npm run prod` defaults to 8080.
+  For anything scripted, build and run `PORT=<port> node src/prod.js`.
+- `public/baked/`, `dist/` and `node_modules/` are gitignored. A fresh
+  clone needs `npm ci` and `npm run bake` (or `npm run build`, which
+  bakes) before the game has a level; without one both sides fall back to
+  the flat floor and say so loudly.
+- A cold bake takes 45 to 90 s depending on load, a warm one under a
+  second. Editing anything under `src/bake/`, even a comment, makes the
+  next bake cold.
