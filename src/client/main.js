@@ -85,8 +85,8 @@ assertValidBasis(getBasis(0), 'init yaw=0') // dev-only sanity check of the orie
 
 // Everyone on screen is drawn by `avatars`: the local player through
 // `playerFigure` (grey until the server assigns a colour), the others through
-// remotePlayers.
-const avatars = createAvatars(scene, await loadAvatar())
+// remotePlayers. It reads the level's ladders to draw climbers climbing.
+const avatars = createAvatars(scene, await loadAvatar(), level.ladders ?? [])
 const playerFigure = avatars.createFigure('#888888')
 
 const clock = createClock()
@@ -287,7 +287,7 @@ if (debug) {
       profiler: profiler.stats(), // frameMs, simMs, sceneMs, renderMs (half-second averages), gpuMs, drawCalls, triangles
       // drawn: players drawn in the last frame, the local one included (0
       // without the baked figure); clip: the local player's animation (idle,
-      // run, fall, wave or pushups).
+      // run, fall, climb, wave or pushups).
       avatars: { ...avatars.stats(), clip: playerFigure.clip },
       movers: movers.debugState(), // robot: its pose ({ x, y, z, yaw, speed }) or null; ballDrawn
       world: drawnWorld.debugState(), // level (null: the demo assets), triangles, dayFraction, lightIntensity; {} while loading

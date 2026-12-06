@@ -61,6 +61,19 @@
 // when is main.js (the local player, on a key) and remote-players.js (the
 // others, at the server time the server stamped on it).
 //
+// CLIMBING (design.md D28): a figure whose drawn position is on a ladder
+// (ladderAt in shared/level.js, on the level this page predicts on; there is
+// nothing about it on the wire) plays the `climb` clip, faces the ladder's
+// yaw and is moved, along the ladder's facing only, to where the clip's hands
+// are on the rungs (CLIMB_HANDS_AHEAD). Its phase is the height of the feet
+// above the ladder's foot over the clip's cycle (0.6 m), so the limbs move
+// with the climb, freeze while the player hangs and run backward going down,
+// with nothing remembered. An emote ends when climbing starts. "On a ladder"
+// for drawing is narrower than for movement, which also counts a player
+// standing at the foot or on the floor at the top's edge: the figure climbs
+// only while its feet are more than CLIMB_DRAW_MARGIN above the foot and
+// below the top floor (any height, on a ladder that leads nowhere).
+//
 // Clips switch at once, without a cross-fade. A fade between two poses of a
 // rigid figure has to mix the posed points, which shortens the limbs in the
 // middle of the fade (to half their length in the worst case, see rig.js),
@@ -102,10 +115,11 @@
 
 import * as THREE from 'three'
 import {
-  CHARACTER_SKIN, MOVEMENT_SPEED, PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS,
+  CHARACTER_SKIN, CLIMB_SPEED, MOVEMENT_SPEED, PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS,
 } from '../shared/constants.js'
+import { ladderAt } from '../shared/level.js'
 import { decodeMesh } from '../shared/mesh-format.js'
-import { orientationFromYawPitch } from '../shared/orientation.js'
+import { getBasis, orientationFromYawPitch } from '../shared/orientation.js'
 import { EMOTES } from '../shared/protocol.js'
 import { FACE_LIGHT_GLSL, SURFACE_PIXEL_GLSL, createLightUniforms } from './world-material.js'
 
@@ -137,6 +151,16 @@ const FALL_AFTER = 0.25
 // up from standing) is 90% done after a quarter of a second. Quick enough
 // that a run never looks like a slide, slow enough to read as a turn.
 const TURN_SECONDS = 0.1
+// How far the climb clip's hands are in front of the figure's origin, in
+// metres: the z at which assets/avatar/animations.js puts them on the rungs.
+// A climber's capsule is held LADDER_HOLD (0.3 m) behind the rungs, so the
+// figure is drawn 0.12 m behind its capsule.
+const CLIMB_HANDS_AHEAD = 0.42
+// A figure on a ladder climbs only while its feet are more than this above
+// the foot and below the top floor (see CLIMBING). A standing player's feet
+// are within millimetres of a floor (CHARACTER_SNAP_TOLERANCE); one tick of
+// climbing is 0.1 m.
+const CLIMB_DRAW_MARGIN = 0.05
 
 /** An angle wrapped into (-PI, PI]. */
 const wrapAngle = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle))
@@ -278,8 +302,9 @@ function figureGeometry({ info, mesh, bones }) {
 /**
  * @param {THREE.Scene} scene
  * @param {Awaited<ReturnType<typeof loadAvatar>>} data  the baked avatar, or null: then nobody is drawn
+ * @param {import('../shared/level.js').Ladder[]} [ladders]  the level's ladders (see CLIMBING)
  */
-export function createAvatars(scene, data) {
+export function createAvatars(scene, data, ladders = []) {
   // Per-instance data, rewritten every frame.
   const dynamic = (itemSize) =>
     new THREE.InstancedBufferAttribute(new Float32Array(AVATAR_CAPACITY * itemSize), itemSize).setUsage(THREE.DynamicDrawUsage)
@@ -297,17 +322,20 @@ export function createAvatars(scene, data) {
   const skinChoices = data?.info.skinEntries ?? []
 
   let figures = null
-  let clips = null // { idle, run, fall, wave, pushups }: each { name, firstFrame, frameCount, loop, duration }
+  let clips = null // { idle, run, fall, climb, wave, pushups }: each { name, firstFrame, frameCount, loop, duration }
   let runCycleMetres = 0
+  let climbCycleMetres = 0
   if (data) {
     clips = {}
-    for (const name of ['idle', 'run', 'fall', ...EMOTES]) {
+    for (const name of ['idle', 'run', 'fall', 'climb', ...EMOTES]) {
       clips[name] = data.info.clips.find((clip) => clip.name === name)
       if (!clips[name]) throw new Error(`the baked avatar has no "${name}" clip; run "npm run bake"`)
     }
     // One cycle of the run is made for this much ground at full speed
     // (assets/avatar/animations.js: duration = stride / MOVEMENT_SPEED).
     runCycleMetres = MOVEMENT_SPEED * clips.run.duration
+    // And one cycle of the climb for this much height (0.6 m).
+    climbCycleMetres = CLIMB_SPEED * clips.climb.duration
 
     // Float texels read one by one with texelFetch: no filtering, no mipmaps
     // (the DataTexture defaults).
@@ -355,15 +383,36 @@ export function createAvatars(scene, data) {
   }
 
   /**
+   * The ladder a figure whose capsule is centred at (x, y, z) is drawn
+   * climbing, and the height of its feet above the ladder's foot; null when
+   * it is not climbing (see CLIMBING).
+   */
+  function climbing(x, y, z) {
+    if (ladders.length === 0) return null
+    const ladder = ladderAt(ladders, { x, y, z })
+    if (!ladder) return null
+    const feet = y - FEET_BELOW_CENTRE - ladder.at[1]
+    const below = ladder.nowhere || feet < ladder.height - CLIMB_DRAW_MARGIN
+    return feet > CLIMB_DRAW_MARGIN && below ? { ladder, feet } : null
+  }
+
+  /**
    * Move a figure along by one frame: which way it faces, and (with the baked
    * figure) its clip, its phase and its row.
    */
-  function advance(figure, x, z, yaw, falling, moving) {
+  function advance(figure, x, z, yaw, falling, moving, climb) {
     const dx = figure.x === null ? 0 : x - figure.x
     const dz = figure.z === null ? 0 : z - figure.z
     if (figure.facing === null) figure.facing = yaw
     figure.x = x
     figure.z = z
+    if (climb) {
+      figure.emote = null
+      figure.facing = climb.ladder.yaw
+      figure.airSeconds = 0
+      if (clips) setRow(figure, clips.climb, (climb.feet / climbCycleMetres) % 1)
+      return
+    }
     // A frame that took no time (two frames inside one tick of a coarse
     // browser clock) has no speed to judge by; keep the pose.
     if (frameSeconds <= 0) return
@@ -402,12 +451,16 @@ export function createAvatars(scene, data) {
       clip = clips.idle
       phase = 0
     }
-    figure.phase = phase % 1
+    setRow(figure, clip, phase % 1)
+  }
+
+  /** Put a figure at `phase` (0 to 1) of `clip`. Rows per rig.js: a loop wraps, a one-shot's last row is its end pose. */
+  function setRow(figure, clip, phase) {
+    figure.phase = phase
     figure.clip = clip.name
-    // Rows per rig.js: a loop wraps, a one-shot's last row is its end pose.
     figure.row = clip.firstFrame + (clip.loop
-      ? Math.floor(figure.phase * clip.frameCount)
-      : Math.round(figure.phase * (clip.frameCount - 1)))
+      ? Math.floor(phase * clip.frameCount)
+      : Math.round(phase * (clip.frameCount - 1)))
   }
 
   return {
@@ -479,11 +532,20 @@ export function createAvatars(scene, data) {
      * @param {boolean} [moving]  its velocity is not 0: ends an emote
      */
     draw(figure, x, y, z, yaw, falling, moving = false) {
-      advance(figure, x, z, yaw, falling, moving)
+      const climb = climbing(x, y, z)
+      advance(figure, x, z, yaw, falling, moving, climb)
       // More players than instances, or no baked figure: not drawn.
       if (count === AVATAR_CAPACITY || !figures) return
 
       position.set(x, y - FEET_BELOW_CENTRE, z)
+      if (climb) {
+        // Hands on the rungs: moved toward or away from the ladder only.
+        const { forward } = getBasis(climb.ladder.yaw)
+        const [ax, , az] = climb.ladder.at
+        const shift = -CLIMB_HANDS_AHEAD - ((x - ax) * forward.x + (z - az) * forward.z)
+        position.x += forward.x * shift
+        position.z += forward.z * shift
+      }
       matrix.compose(position, orientationFromYawPitch(figure.facing, 0), scale).toArray(matrices.array, count * 16)
       playerEntries.array[count] = figure.entry
       skinEntries.array[count] = figure.skinEntry

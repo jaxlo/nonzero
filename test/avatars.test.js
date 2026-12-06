@@ -45,9 +45,9 @@ const clipNamed = (name) => DATA.info.clips.find((clip) => clip.name === name)
 const FRAME = 1 / 60
 
 /** Avatars in a scene of their own, with the mesh found for inspection. */
-function setup(data = DATA) {
+function setup(data = DATA, ladders = []) {
   const scene = new THREE.Scene()
-  const avatars = createAvatars(scene, data)
+  const avatars = createAvatars(scene, data, ladders)
   const meshes = scene.children.filter((object) => object.isInstancedMesh)
   assert.ok(meshes.length <= 1, 'one instanced mesh draws everybody')
   return { avatars, figures: meshes[0] }
@@ -379,6 +379,54 @@ test('a jump across the map (a respawn) is not a run, and a frame of no time cha
   avatars.draw(figure, 31, 1, 30, 0, false)
   assert.equal(figure.row, row)
   assert.equal(figure.clip, 'idle')
+})
+
+test('a figure on a ladder climbs: facing the ladder, hands on the rungs, its phase the height climbed; not at the foot or on the floor at the top', () => {
+  // A ladder facing +X (yaw PI/2), foot at (10, 2, 0), 3 m to a floor; and one
+  // that leads nowhere.
+  const ladder = { name: 'l', at: [10, 2, 0], yaw: Math.PI / 2, width: 0.8, height: 3 }
+  const nowhere = { name: 'n', at: [-10, 0, 0], yaw: 0, width: 0.8, height: 3, nowhere: true }
+  const { avatars, figures } = setup(DATA, [ladder, nowhere])
+  const climb = clipNamed('climb')
+  const cycle = 3 * climb.duration // CLIMB_SPEED times the clip: 0.6 m
+  const centre = (feet, at = ladder.at) => at[1] + feet + 1 + CHARACTER_SKIN // a capsule whose feet are `feet` above the foot
+  const figure = avatars.createFigure('#ffffff')
+  const drawAt = (x, feet, z = 0, at = ladder.at) => {
+    avatars.beginFrame(FRAME)
+    avatars.draw(figure, x, centre(feet, at), z, 0, false)
+  }
+
+  drawAt(9.7, 0) // standing at the foot, 0.3 m in front of the rungs
+  assert.equal(figure.clip, 'idle', 'the foot is floor')
+  avatars.startEmote(figure, 'wave')
+  drawAt(9.7, 0)
+  assert.equal(figure.clip, 'wave')
+
+  drawAt(9.7, 1.25, 0.1)
+  assert.equal(figure.clip, 'climb', 'up the ladder')
+  assert.equal(figure.emote, null, 'climbing ends an emote')
+  assert.equal(figure.facing, Math.PI / 2, 'facing the ladder')
+  assert.ok(Math.abs(figure.phase - (1.25 / cycle) % 1) < 1e-12)
+  assert.ok(figure.row >= climb.firstFrame && figure.row < climb.firstFrame + climb.frameCount)
+  // Drawn 0.42 m in front of the rungs, along the ladder only: x moves, z does not.
+  const matrix = new THREE.Matrix4()
+  figures.getMatrixAt(0, matrix)
+  const origin = new THREE.Vector3().applyMatrix4(matrix)
+  assert.ok(origin.distanceTo(new THREE.Vector3(10 - 0.42, 2 + 1.25, 0.1)) < 1e-6, origin.toArray())
+
+  const row = figure.row
+  drawAt(9.7, 1.25, 0.1)
+  assert.equal(figure.row, row, 'a climber who hangs still is frozen')
+  drawAt(9.7, 1.25 - cycle / 4, 0.1)
+  assert.ok(Math.abs(figure.phase - ((1.25 - cycle / 4) / cycle) % 1) < 1e-12, 'going down runs it backward')
+
+  drawAt(9.7, 3) // standing on the floor at the top, over the rungs
+  assert.notEqual(figure.clip, 'climb', 'the top floor is floor')
+  drawAt(8, 1) // beside the ladder, 2 m back
+  assert.notEqual(figure.clip, 'climb')
+
+  drawAt(-10, 3.1, -0.3, nowhere.at) // at the top of a ladder to nowhere: hanging, not standing
+  assert.equal(figure.clip, 'climb')
 })
 
 test('without a baked avatar nobody is drawn, and nothing throws', () => {
