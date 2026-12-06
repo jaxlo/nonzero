@@ -21,7 +21,7 @@ test('WASD are tracked by physical key code, independent of the character produc
   const input = createInput(b)
   b.key('keydown', 'KeyW', 'z') // AZERTY: the key in the W position produces "z"
   b.key('keydown', 'KeyD', 'D') // Shift held: uppercase character
-  assert.deepEqual(input.sample(0), { seq: 0, forward: true, backward: false, left: false, right: true, yaw: 0, reset: false })
+  assert.deepEqual(input.sample(0), { seq: 0, forward: true, backward: false, left: false, right: true, yaw: 0, reset: false, jump: false })
   b.key('keyup', 'KeyW', 'z')
   assert.equal(input.sample(1).forward, false)
   assert.equal(input.sample(1).right, true)
@@ -96,6 +96,21 @@ test('pressing R requests a reset on exactly one sample; auto-repeat does not re
   b.key('keyup', 'KeyR')
   b.key('keydown', 'KeyR')
   assert.equal(input.sample(2).reset, true, 'a new press requests a new reset')
+  input.destroy()
+})
+
+test('pressing Space requests a jump on exactly one sample; holding it does not repeat it', () => {
+  const b = fakeBrowser()
+  const input = createInput(b)
+  b.key('keydown', 'Space', ' ')
+  b.win.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { code: 'Space', repeat: true }))
+  const first = input.sample(0)
+  assert.equal(first.jump, true, 'the first sample after the press carries the jump')
+  assert.equal(first.reset, false, 'and no reset')
+  assert.equal(input.sample(1).jump, false, 'and only that one')
+  b.key('keyup', 'Space', ' ')
+  b.key('keydown', 'Space', ' ')
+  assert.equal(input.sample(2).jump, true, 'a new press requests a new jump')
   input.destroy()
 })
 

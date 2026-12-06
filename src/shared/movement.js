@@ -11,7 +11,8 @@
 //      MOVEMENT_SPEED, by at most MOVEMENT_ACCELERATION * FIXED_DT. Setting
 //      velocity (instead of adding impulses) gives a hard top speed and a
 //      predictable stop when the keys are released.
-//   2. Vertical velocity: gravity, but only while airborne. A player on the
+//   2. Vertical velocity: a jump if Space was pressed on the ground (see
+//      "Jumping"), then gravity, but only while airborne. A player on the
 //      ground is not pushed into it (see "Staying on the ground").
 //   3. velocity * FIXED_DT is the move the player WANTS. Rapier's
 //      KinematicCharacterController works out the move the player GETS: it
@@ -33,8 +34,9 @@
 // Landing sets it to 0; the first airborne tick makes it negative. That one
 // number is the whole "grounded" state, and it is already in every state
 // message (vy), so nothing extra has to be stored, sent or restored on a
-// rewind. (If jumping is ever added, an explicit flag will be needed: the
-// top of a jump can also have a vertical velocity of exactly 0.)
+// rewind. A jump does not change that: JUMP_SPEED is chosen so that no tick
+// of a jump has a vertical velocity of exactly 0 (shared/constants.js), and
+// a rising player is never given ground.
 //
 // A grounded player moves horizontally only, and is then put back on the
 // ground by one downward sweep of the capsule: if there is ground within
@@ -87,6 +89,38 @@
 // with random walks (2026-12-05): before, the capsule overlapped the level in
 // 111 of 286 000 ticks, up to 5.3 cm deep; with the check, in none of 78 000.
 //
+// Jumping
+// -------
+// Space on the ground sets the vertical velocity to JUMP_SPEED (design.md
+// D23): a hop of 0.6 m, which must not clear a railing, a wall 1.1 m tall.
+// The jump is a one-shot input flag like R, so a held input (the server
+// re-applying a late player's last input) never jumps again. Nothing new is
+// stored: the jump is just a vertical velocity, already part of the state.
+//
+// Three rules keep the jump at 0.6 m, all found by jumping at blocks from 72
+// directions (test/character.test.js):
+//   - A rising player has no ground. The downward sweep reaches one skin
+//     below the capsule, so on the take-off tick it would find the floor and
+//     land the player again.
+//   - Auto-step is off in the air. Left on, it lifted a jumping capsule a
+//     further 0.35 m onto anything it met: blocks of 1.05 m were cleared.
+//   - A rising capsule may not ride up an edge. Rapier's controller lets a
+//     character that moves upward slide up any surface it meets, however
+//     steep, so a capsule rising against the top edge of a wall slid up its
+//     round bottom, up to 0.5 m higher than the jump: a 1.1 m wall was
+//     exactly at the limit. When a rising move ends more than
+//     JUMP_RIDE_TOLERANCE higher than the jump alone would take it, it is
+//     asked for again straight up: the player rises beside the edge and
+//     comes over it only if the jump is high enough.
+// What is left is what the design expects of a 0.6 m jump plus the step
+// height: a falling capsule whose bottom catches the top edge of a block
+// "stands" on it (any upward-facing hit is ground) and may step 0.35 m from
+// there. Blocks up to 0.9 m are reached that way, 0.95 m never, so a 1.1 m
+// railing has 0.15 m of margin. A falling player who keeps pushing into such
+// an edge can also hang on it, vertical velocity still growing, until they
+// let go; that is Rapier's controller, and it happened to falling players
+// before there was a jump.
+//
 // Why not the usual recipe (apply gravity every tick and let the controller
 // stop it, with Rapier's snap-to-ground)? Both were measured on this floor:
 //   - pushing a walking capsule into the floor every tick made it bob by up
@@ -136,7 +170,7 @@ import {
 } from './orientation.js'
 import { inputToMoveDirection } from './input.js'
 import {
-  MOVEMENT_SPEED, MOVEMENT_ACCELERATION, FIXED_DT, GRAVITY,
+  MOVEMENT_SPEED, MOVEMENT_ACCELERATION, FIXED_DT, GRAVITY, JUMP_SPEED,
   CHARACTER_SKIN, CHARACTER_SNAP_DISTANCE, CHARACTER_STEP_HEIGHT, CHARACTER_STEP_MIN_WIDTH,
   PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SNAP_TOLERANCE, CHARACTER_GROUND_MIN_NORMAL_Y,
 } from './constants.js'
@@ -145,6 +179,10 @@ const LEVEL_ONLY = RAPIER.QueryFilterFlags.ONLY_FIXED
 const DOWN = { x: 0, y: -1, z: 0 }
 const UP = { x: 0, y: 1, z: 0 }
 const STANDING_CENTRE = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
+// How much higher than the jump itself a rising player's move may end before
+// it counts as riding up an edge (see "Jumping"). 1 mm: far above rounding,
+// far below the centimetres a ride adds per tick.
+const JUMP_RIDE_TOLERANCE = 0.001
 
 /** True while the character stands on something. See "Staying on the ground". */
 export function isGrounded(character) {
@@ -165,10 +203,17 @@ function hasRoomAbove(character, position, rotation, lift) {
   return world.castShape(position, rotation, UP, collider.shape, 0, lift + CHARACTER_SKIN, false, LEVEL_ONLY) === null
 }
 
-/** The controller's answer for this tick's move, as the position it ends at. */
-function controllerMove(character, desired, from) {
+/**
+ * The controller's answer for this tick's move, as the position it ends at.
+ * With `autostep` false the controller's auto-step is switched off for this
+ * one call; it is switched back on with the settings shared/physics.js gives
+ * every controller.
+ */
+function controllerMove(character, desired, from, autostep) {
   const { controller, collider } = character
+  if (!autostep) controller.disableAutostep()
   controller.computeColliderMovement(collider, desired, LEVEL_ONLY)
+  if (!autostep) controller.enableAutostep(CHARACTER_STEP_HEIGHT, CHARACTER_STEP_MIN_WIDTH, false)
   const move = controller.computedMovement()
   return { x: from.x + move.x, y: from.y + move.y, z: from.z + move.z }
 }
@@ -178,9 +223,13 @@ function controllerMove(character, desired, from) {
  * distance to the ground itself (the sweep moves one unit per unit of time),
  * so the skin is added to the reach. normal1 is the normal of the level's
  * surface at the hit, witness1 the point it hit (in world space: the level
- * collider sits at the origin).
+ * collider sits at the origin). Null when nothing is hit, or the player is
+ * rising.
  */
 function groundBelow(character, next, rotation, wasGrounded) {
+  // A rising player has no ground: the sweep reaches one skin below the
+  // capsule, so it would find the floor they just jumped off and land them.
+  if (character.velocity.y > 0) return null
   const reach = wasGrounded ? CHARACTER_SNAP_DISTANCE : CHARACTER_SKIN
   return character.world.castShape(next, rotation, DOWN, character.collider.shape, 0, CHARACTER_SKIN + reach, true, LEVEL_ONLY)
 }
@@ -191,10 +240,10 @@ function groundBelow(character, next, rotation, wasGrounded) {
  * the level, or a standing player ends on something that rises more than
  * CHARACTER_STEP_HEIGHT above the ground they stood on.
  */
-function moveIsSound(character, next, rotation, ground, from, wasGrounded) {
+function moveIsSound(character, next, rotation, ground, from) {
   const { world, collider } = character
   if (world.intersectionWithShape(next, rotation, collider.shape, LEVEL_ONLY) !== null) return false
-  if (!wasGrounded || !ground) return true
+  if (!ground) return true
   const feet = from.y - STANDING_CENTRE // the height of the ground the player stood on
   return ground.witness1.y - feet <= CHARACTER_STEP_HEIGHT
 }
@@ -244,24 +293,28 @@ export function applyMovementInput(character, input) {
     velocity.z += dvz * (maxChange / needed)
   }
 
-  // 4. Gravity. A grounded player keeps the vertical velocity out of the
-  //    move; if the ground check below finds no ground, it is already the
-  //    velocity of the first tick of the fall.
+  // 4. Jump and gravity. A grounded player keeps the vertical velocity out of
+  //    the move; if the ground check below finds no ground, it is already the
+  //    velocity of the first tick of the fall. A jump (see "Jumping") sets
+  //    the vertical velocity before gravity, so from here on a player taking
+  //    off is treated as one who was already in the air.
+  if (isGrounded(character) && input.jump === true) velocity.y = JUMP_SPEED
   const wasGrounded = isGrounded(character)
   velocity.y += GRAVITY.y * FIXED_DT
 
-  // 5. Ask the controller how far the capsule can actually go, and ask again
-  //    without auto-step if its answer is one of auto-step's mistakes (see
-  //    "Checking the controller's step"). The two calls use the same settings
-  //    as shared/physics.js gives every controller.
+  // 5. Ask the controller how far the capsule can actually go. Auto-step is
+  //    for walking: in the air it is off (see "Jumping"). A walking player's
+  //    move is asked for again without it if the answer is one of
+  //    auto-step's mistakes (see "Checking the controller's step").
   const desired = { x: velocity.x * FIXED_DT, y: wasGrounded ? 0 : velocity.y * FIXED_DT, z: velocity.z * FIXED_DT }
   const from = body.translation()
-  let next = controllerMove(character, desired, from)
+  let next = controllerMove(character, desired, from, wasGrounded)
+  if (velocity.y > 0 && next.y - from.y > desired.y + JUMP_RIDE_TOLERANCE) {
+    next = controllerMove(character, { x: 0, y: desired.y, z: 0 }, from, false)
+  }
   let ground = groundBelow(character, next, rotation, wasGrounded)
-  if (!moveIsSound(character, next, rotation, ground, from, wasGrounded)) {
-    controller.disableAutostep()
-    next = controllerMove(character, desired, from)
-    controller.enableAutostep(CHARACTER_STEP_HEIGHT, CHARACTER_STEP_MIN_WIDTH, false)
+  if (wasGrounded && !moveIsSound(character, next, rotation, ground, from)) {
+    next = controllerMove(character, desired, from, false)
     ground = groundBelow(character, next, rotation, wasGrounded)
   }
 

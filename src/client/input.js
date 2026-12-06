@@ -32,7 +32,12 @@ const KEY_BINDINGS = Object.freeze({
 })
 
 // One-shot actions: fire once per key press, on the tick after the press.
-const RESET_KEY = 'KeyR'
+// Holding the key does not repeat them: a held Space jumps once, not again
+// on every landing (design.md D23).
+const ONE_SHOT_BINDINGS = Object.freeze({
+  KeyR: 'reset',
+  Space: 'jump',
+})
 
 // Keep the camera from flipping over the top or bottom. The small margin keeps
 // the forward vector away from exactly vertical, where "right" is undefined.
@@ -51,9 +56,10 @@ export function createInput({ canvas, win = globalThis.window, doc = globalThis.
   let yaw = 0
   let pitch = 0
   let pointerLocked = false
-  // Set by pressing R, consumed by the next sample(). Being part of the sampled
-  // input means the reset is predicted, sent and replayed like any movement.
-  let resetRequested = false
+  // Set by pressing R or Space, consumed by the next sample(). Being part of
+  // the sampled input means a reset or a jump is predicted, sent and replayed
+  // like any movement.
+  const requested = { reset: false, jump: false }
 
   /**
    * Forget every held key. A `keyup` is never delivered for a key that was
@@ -72,11 +78,12 @@ export function createInput({ canvas, win = globalThis.window, doc = globalThis.
     // bare and released while a modifier happens to be held must still be
     // released, or it would stick.)
     if (e.ctrlKey || e.metaKey || e.altKey) return
-    if (e.code === RESET_KEY) {
+    const oneShot = ONE_SHOT_BINDINGS[e.code]
+    if (oneShot) {
       // e.repeat is true for the auto-repeat events of a key that is held
       // down; a held R must respawn once, not thirty times a second.
-      if (!e.repeat) resetRequested = true
-      e.preventDefault()
+      if (!e.repeat) requested[oneShot] = true
+      e.preventDefault() // Space would otherwise scroll the page
       return
     }
     const action = KEY_BINDINGS[e.code]
@@ -126,12 +133,14 @@ export function createInput({ canvas, win = globalThis.window, doc = globalThis.
      * Sample the input for one fixed tick. `seq` is the tick index; it becomes
      * the sequence number the server acknowledges.
      * @param {number} seq
-     * @returns {{ seq: number, forward: boolean, backward: boolean, left: boolean, right: boolean, yaw: number, reset: boolean }}
+     * @returns {{ seq: number, forward: boolean, backward: boolean, left: boolean, right: boolean, yaw: number, reset: boolean, jump: boolean }}
      */
     sample(seq) {
-      const reset = resetRequested
-      resetRequested = false // one-shot: only the first sample after the press carries it
-      return { seq, ...keys, yaw, reset }
+      const snapshot = { seq, ...keys, yaw, ...requested }
+      // One-shot: only the first sample after the press carries it.
+      requested.reset = false
+      requested.jump = false
+      return snapshot
     },
 
     /** Live yaw for rendering (camera and local mesh); updates on every mouse move. */

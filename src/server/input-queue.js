@@ -101,8 +101,9 @@ export function createInputQueue({
       if (queue.length > 0) {
         const input = queue.shift()
         // One-shot flags must not fire again if this input is later re-applied
-        // as a held input: a late packet must never respawn a player twice.
-        held = { ...input, reset: false }
+        // as a held input: a late packet must never respawn a player twice,
+        // nor make them jump again on landing.
+        held = { ...input, reset: false, jump: false }
         lastProcessedSeq = input.seq
         ticksWithoutInput = 0
         return input

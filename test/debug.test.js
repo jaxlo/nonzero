@@ -73,7 +73,7 @@ test('a script starts facing the yaw it is started with (the yaw of the spawn po
 
 test('snapshots have exactly the fields of the real input, and carry the seq they were asked for', () => {
   const { snapshots } = play('w:1', 2)
-  assert.deepEqual(snapshots[1], { seq: 1, forward: true, backward: false, left: false, right: false, yaw: 0, reset: false })
+  assert.deepEqual(snapshots[1], { seq: 1, forward: true, backward: false, left: false, right: false, yaw: 0, reset: false, jump: false })
 })
 
 test('q turns left (yaw grows), e turns right (yaw wraps below zero into [0, 2*PI))', () => {
@@ -86,9 +86,12 @@ test('q turns left (yaw grows), e turns right (yaw wraps below zero into [0, 2*P
   assert.equal(right.input.getPitch(), 0)
 })
 
-test('r presses reset on the first tick of its step only', () => {
+test('r presses reset, and j jumps, on the first tick of its step only', () => {
   const { snapshots } = play('w:0.1,r:0.1', 6)
   assert.deepEqual(snapshots.map((s) => s.reset), [false, false, false, true, false, false])
+  const jumps = play('w:0.1,wj:0.1', 6).snapshots
+  assert.deepEqual(jumps.map((s) => s.jump), [false, false, false, true, false, false])
+  assert.equal(jumps[4].forward, true, 'the rest of the step still walks')
 })
 
 test('a scripted walk drives the real predictor: forward at yaw 0 moves along +Z, r returns to the spawn', async () => {

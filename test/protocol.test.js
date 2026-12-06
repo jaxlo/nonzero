@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseClientMessage, buildInputMessage, buildWelcomeMessage, buildStateMessage, stateMessageEncoder, MSG } from '../src/shared/protocol.js'
 
-const validInput = { type: 'input', seq: 7, forward: true, backward: false, left: false, right: true, yaw: 1.5, reset: false }
+const validInput = { type: 'input', seq: 7, forward: true, backward: false, left: false, right: true, yaw: 1.5, reset: false, jump: false }
 
 test('a well-formed input message round-trips through the builder and parser', () => {
   const parsed = parseClientMessage(JSON.stringify(buildInputMessage(validInput)))
@@ -13,13 +13,15 @@ test('a well-formed input message round-trips through the builder and parser', (
 
 test('missing booleans become false; only literal true counts as true', () => {
   const parsed = parseClientMessage(JSON.stringify({ type: 'input', seq: 1, yaw: 0, forward: 'true', right: 1 }))
-  assert.deepEqual(parsed, { type: MSG.INPUT, seq: 1, forward: false, backward: false, left: false, right: false, yaw: 0, reset: false })
+  assert.deepEqual(parsed, { type: MSG.INPUT, seq: 1, forward: false, backward: false, left: false, right: false, yaw: 0, reset: false, jump: false })
 })
 
-test('reset is accepted only when literally true', () => {
-  assert.equal(parseClientMessage(JSON.stringify({ ...validInput, reset: true })).reset, true)
-  assert.equal(parseClientMessage(JSON.stringify({ ...validInput, reset: 1 })).reset, false)
-  assert.equal(parseClientMessage(JSON.stringify({ ...validInput, reset: 'true' })).reset, false)
+test('reset and jump are accepted only when literally true', () => {
+  for (const flag of ['reset', 'jump']) {
+    assert.equal(parseClientMessage(JSON.stringify({ ...validInput, [flag]: true }))[flag], true)
+    assert.equal(parseClientMessage(JSON.stringify({ ...validInput, [flag]: 1 }))[flag], false)
+    assert.equal(parseClientMessage(JSON.stringify({ ...validInput, [flag]: 'true' }))[flag], false)
+  }
 })
 
 test('inputs with a bad seq are rejected', () => {

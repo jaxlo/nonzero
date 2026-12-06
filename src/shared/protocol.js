@@ -60,8 +60,8 @@ export const MSG = Object.freeze({
 
 // --- Builders (plain objects; callers JSON.stringify them) -------------------
 
-export const buildInputMessage = ({ seq, forward, backward, left, right, yaw, reset }) =>
-  ({ type: MSG.INPUT, seq, forward, backward, left, right, yaw, reset: reset === true })
+export const buildInputMessage = ({ seq, forward, backward, left, right, yaw, reset, jump }) =>
+  ({ type: MSG.INPUT, seq, forward, backward, left, right, yaw, reset: reset === true, jump: jump === true })
 
 export const buildPingMessage = (t) => ({ type: MSG.PING, t })
 
@@ -109,7 +109,7 @@ export const buildPongMessage = (t) => ({ type: MSG.PONG, t })
  * when they are literally `true`, so "true" or 1 does not count.
  *
  * @param {string} raw
- * @returns {{type:'input', seq:number, forward:boolean, backward:boolean, left:boolean, right:boolean, yaw:number, reset:boolean}
+ * @returns {{type:'input', seq:number, forward:boolean, backward:boolean, left:boolean, right:boolean, yaw:number, reset:boolean, jump:boolean}
  *         | {type:'ping', t:number} | null}
  */
 export function parseClientMessage(raw) {
@@ -135,6 +135,7 @@ export function parseClientMessage(raw) {
         right: msg.right === true,
         yaw,
         reset: msg.reset === true,
+        jump: msg.jump === true,
       }
     }
     case MSG.PING:

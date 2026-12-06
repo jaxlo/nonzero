@@ -64,14 +64,15 @@ function parseCamera(text) {
 
 function parseScript(text) {
   return text.split(',').map((part) => {
-    const match = /^([wasdqer]+|-):(\d+(?:\.\d+)?)$/.exec(part)
-    if (!match) throw new Error(`script step must look like "wq:1.5" (letters w a s d q e r, or -), got "${part}"`)
+    const match = /^([wasdqerj]+|-):(\d+(?:\.\d+)?)$/.exec(part)
+    if (!match) throw new Error(`script step must look like "wq:1.5" (letters w a s d q e r j, or -), got "${part}"`)
     const [, letters, seconds] = match
     const step = {
       // At least one tick, so `r:0` still presses R.
       ticks: Math.max(1, Math.round(Number(seconds) * TICK_RATE_HZ)),
       forward: false, backward: false, left: false, right: false,
       reset: letters.includes('r'),
+      jump: letters.includes('j'),
       // +1 turns left: yaw grows counter-clockwise seen from above, which is
       // also what moving the mouse to the left does in client/input.js.
       turn: (letters.includes('q') ? 1 : 0) - (letters.includes('e') ? 1 : 0),
@@ -113,7 +114,7 @@ export function createScriptedInput(steps) {
 
     /** One call per fixed tick, like the real input. */
     sample(seq) {
-      const snapshot = { seq, forward: false, backward: false, left: false, right: false, yaw, reset: false }
+      const snapshot = { seq, forward: false, backward: false, left: false, right: false, yaw, reset: false, jump: false }
       if (!started || index >= steps.length) return snapshot
 
       const step = steps[index]
@@ -125,6 +126,7 @@ export function createScriptedInput(steps) {
       snapshot.right = step.right
       snapshot.yaw = yaw
       snapshot.reset = step.reset && ticksInto === 0 // one-shot, like a key press
+      snapshot.jump = step.jump && ticksInto === 0
 
       ticksInto++
       if (ticksInto >= step.ticks) {

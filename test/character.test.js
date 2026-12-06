@@ -414,6 +414,84 @@ for (const { on, LEVEL, FLOOR } of VARIANTS) {
     }
     serverWorld.free(); clientWorld.free()
   })
+
+  test(`${on}: jumping is predicted bit for bit against a crowded server that jumps too, and a held jump is replayed exactly`, () => {
+    // Part one: a seeded wander with a press of Space on about one tick in
+    // ten, into walls, onto the kerb and the ramp, among 12 others who also
+    // jump; the server is 3 ticks behind, as in the scripted test above.
+    let seed = 23 * 7919
+    const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
+    const serverWorld = createPhysicsWorld(LEVEL)
+    const clientWorld = createPhysicsWorld(LEVEL)
+    const spawn = { x: KERB_X + 3, y: STANDING, z: 0 }
+    const serverMe = createCharacter(serverWorld, spawn.x, spawn.y, spawn.z)
+    const clientMe = createCharacter(clientWorld, spawn.x, spawn.y, spawn.z)
+    const predictor = createPredictor({ world: clientWorld, character: clientMe, spawn })
+    const crowd = []
+    for (let i = 0; i < 12; i++) {
+      const s = { x: (random() - 0.5) * 24, y: STANDING, z: random() * 12 }
+      crowd.push({ character: createCharacter(serverWorld, s.x, s.y, s.z), spawn: s, keys: {} })
+    }
+    const inputs = []
+    let keys = {}
+    let takeOffs = 0
+    const LAG = 3
+    for (let seq = 0; seq < 20 * TICK_RATE_HZ; seq++) {
+      if (seq % 15 === 0) keys = { forward: random() < 0.85, left: random() < 0.2, right: random() < 0.2, yaw: random() * 2 * Math.PI }
+      inputs.push({ ...createEmptyInput(seq), ...keys, jump: random() < 0.1 })
+      const before = clientMe.velocity.y
+      predictor.step(inputs[seq])
+      if (before === 0 && clientMe.velocity.y > 0) takeOffs++
+
+      if (seq < LAG) continue
+      const applied = seq - LAG
+      for (const other of crowd) {
+        if (applied % 20 === 0) other.keys = { forward: random() < 0.8, right: random() < 0.2, yaw: random() * 2 * Math.PI }
+        applyPlayerInput(other.character, { ...createEmptyInput(applied), ...other.keys, jump: random() < 0.1 }, other.spawn)
+      }
+      applyPlayerInput(serverMe, inputs[applied], spawn)
+      serverWorld.step()
+      for (const other of crowd) settleAfterStep(other.character, other.spawn)
+      settleAfterStep(serverMe, spawn)
+      if (applied % 3 === 0) {
+        assert.equal(predictor.reconcile(getCharacterState(serverMe), applied), null, `correction at ack ${applied}`)
+      }
+    }
+    assert.equal(predictor.stats.corrections, 0)
+    assert.equal(predictor.stats.largestMismatch, 0, 'identical code and inputs give identical floats')
+    assert.ok(takeOffs >= 15, `only ${takeOffs} jumps took off`) // 20 measured; it also falls off the level
+    serverWorld.free(); clientWorld.free()
+
+    // Part two: the server applies input k twice, the second time without
+    // its jump (a held input, server/input-queue.js). The client, 6 ticks on,
+    // is corrected and replays; it must land on the server's state bit for
+    // bit, whether k was a take-off, a tick in the air or a landing. The
+    // script runs at the wall and jumps every 25 ticks, turning slowly.
+    const wallSpawn = { x: WALL_X, y: STANDING, z: 0 }
+    const script = (seq) => ({ ...createEmptyInput(seq), seq, forward: true, yaw: 0.03 * seq, jump: seq % 25 === 3 })
+    const AHEAD = 6
+    let corrected = 0
+    for (let k = 0; k < 60; k++) {
+      const sWorld = createPhysicsWorld(LEVEL)
+      const cWorld = createPhysicsWorld(LEVEL)
+      const server = createCharacter(sWorld, wallSpawn.x, wallSpawn.y, wallSpawn.z)
+      const client = createCharacter(cWorld, wallSpawn.x, wallSpawn.y, wallSpawn.z)
+      const replayer = createPredictor({ world: cWorld, character: client, spawn: wallSpawn })
+      const serverTick = (input) => {
+        applyPlayerInput(server, input, wallSpawn)
+        sWorld.step()
+        settleAfterStep(server, wallSpawn)
+      }
+      for (let seq = 0; seq <= k + AHEAD; seq++) replayer.step(script(seq))
+      for (let seq = 0; seq <= k; seq++) serverTick(script(seq))
+      serverTick({ ...script(k), jump: false }) // the hold
+      if (replayer.reconcile(getCharacterState(server), k)) corrected++
+      for (let seq = k + 1; seq <= k + AHEAD; seq++) serverTick(script(seq))
+      assert.deepEqual(getCharacterState(client), getCharacterState(server), `hold at ${k}: the replay missed the server's state`)
+      sWorld.free(); cWorld.free()
+    }
+    assert.ok(corrected > 30, `most holds needed a correction (${corrected} of 60)`)
+  })
 }
 
 // --- Tessellation ------------------------------------------------------------
@@ -605,4 +683,61 @@ test('walking along a block 0.45 to 0.7 m high never sinks into its edge or leav
       assert.ok(isGrounded(c), `${height} m: in the air, ${where}`)
     })
   }
+})
+
+// Jumping at a 4 x 4 m block (design.md D23): every railing of the Sump
+// collides as a wall 1.1 m tall, and a jump must not clear one. The capsule
+// runs at the block at full speed from 72 directions, from distances that
+// spread the moment it meets the block over every tick of a jump, and either
+// presses Space every tick (a hop on every landing) or presses it once and
+// keeps running into the block. The routes up a wall this guards against,
+// all found this way: Rapier's controller lets a rising capsule slide up any
+// edge below its equator (feet + 0.5 m); a falling capsule that catches the
+// top edge "stands" on it, and could jump again from there or auto-step onto
+// the top (feet + 0.35 m). See "Jumping" in shared/movement.js.
+function jumpAtBlock(height, visit) {
+  const floor = { halfExtents: [20, 0.1, 20], position: [0, -0.1, 0] }
+  const block = { halfExtents: [2, height / 2, 2], position: [0, height / 2, 0] }
+  for (const level of [{ boxes: [floor, block] }, meshLevelFromBoxes([floor, block])]) {
+    const world = createPhysicsWorld(level)
+    for (const hop of [true, false]) {
+      for (let a = 0; a < 72; a++) {
+        const angle = (a / 72) * 2 * Math.PI
+        const distance = 5 + (a % 21) / 3 // 1/3 m is one tick at full speed
+        const c = createCharacter(world, Math.sin(angle) * distance, STANDING, Math.cos(angle) * distance)
+        const yaw = angle + Math.PI + (((a * 7) % 11) - 5) * 0.05
+        for (let t = 0; t < 90; t++) {
+          tick(c, { forward: true, yaw, jump: hop || t === 12 + (a % 7) }, t)
+          visit(c, `${level.boxes ? 'boxes' : 'mesh'}, ${hop ? 'hopping' : 'one jump'}, direction ${a}, tick ${t}`)
+        }
+        removeCharacter(c)
+      }
+    }
+    world.free()
+  }
+}
+
+/** True when a character is over the block of jumpAtBlock, with its feet above the top. */
+const overTheTop = (c, height) => {
+  const p = position(c)
+  return Math.abs(p.x) < 2 && Math.abs(p.z) < 2 && p.y > height + STANDING - 0.01
+}
+
+test('a jump cannot get a player onto a 1.1 m wall, nor onto 0.95 m, and rises no higher beside it than on open floor', () => {
+  // 0.95 m is the jump's peak (0.6 m) plus CHARACTER_STEP_HEIGHT: a player
+  // who catches the top edge on the way down may still auto-step from there.
+  // Blocks of 0.9 m are reached that way from most directions.
+  for (const height of [0.95, 1.1]) {
+    jumpAtBlock(height, (c, where) => {
+      assert.ok(!overTheTop(c, height), `over the top of the ${height} m wall: ${where}`)
+      assert.ok(position(c).y < STANDING + 0.61, `rose to ${position(c).y} beside the ${height} m wall: ${where}`)
+    })
+  }
+})
+
+test('a jump does get a player onto a 0.55 m block, which is too high to step onto', () => {
+  const climbed = new Set()
+  jumpAtBlock(0.55, (c, where) => { if (overTheTop(c, 0.55)) climbed.add(where.split(', tick')[0]) })
+  // Of the 288 runs, the few that fail are aimed past a corner of the block.
+  assert.ok(climbed.size >= 0.9 * 2 * 2 * 72, `over the block in ${climbed.size} of 288 runs`)
 })

@@ -19,7 +19,9 @@
 //   - none of that depends on the floor being flat: a ramp, a kerb and a fall
 //     from a ramp are predicted exactly as well;
 //   - nor on the level being made of boxes: the same holds on a triangle-mesh
-//     level with spawn points, which is what a baked level is.
+//     level with spawn points, which is what a baked level is;
+//   - nor on the players staying on the ground: jumps, on the floor, up a
+//     ramp and against a railing, are predicted exactly too.
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
@@ -464,4 +466,45 @@ test('ideal link on a triangle-mesh level with spawn points: ramp, kerb, R and a
   assert.ok(lowestB < -15, `B never fell off the world (lowest y = ${lowestB})`)
   const b = B.body.translation()
   assert.ok(Math.abs(b.y - STANDING) < 1e-3 && b.z < -5 && b.z > -20, `B is back on the floor, walking away from its spawn point (${b.x}, ${b.y}, ${b.z})`)
+})
+
+test('ideal link with jumps: hops on the floor, up a ramp and against a 1.1 m wall never correct the local player', async () => {
+  // A has the ramp ahead and hops up it; B has a 1.1 m wall (a railing)
+  // straight ahead, runs into it and keeps pressing Space there; both also
+  // hop on the open floor. Space is pressed for one tick, as client/input.js
+  // samples it, every 0.4 s: some presses come while the player is still in
+  // the air and must do nothing on both sides.
+  const level = {
+    boxes: [
+      ...FLAT_FLOOR.boxes,
+      ramp({ x: -4, z: 4, degrees: 30, length: 8 }),
+      box({ x: 4, top: 1.1, z: 6, halfHeight: 0.55, halfDepth: 1 }),
+    ],
+  }
+  const script = (name, t) => ({
+    ...scriptFor(name, t),
+    forward: name === 'B' ? t >= 1 && t < 4 : scriptFor(name, t).forward,
+    jump: t >= 0.5 && t < 7 && (t % 0.4) < FIXED_DT,
+  })
+  const highest = { A: 0, B: 0 }
+  let airborneFrames = 0
+  const { clients, serverPlayers } = await runSession({
+    scriptFor: script, level,
+    onFrame: (c, t) => {
+      if (t > 1) highest[c.name] = Math.max(highest[c.name], c.body.translation().y)
+      if (t > 1 && c.body.linvel().y !== 0) airborneFrames++
+    },
+  })
+  for (const c of clients) {
+    assert.equal(c.predictor.stats.corrections, 0, `${c.name} was corrected`)
+    assert.equal(c.predictor.stats.largestMismatch, 0, `${c.name} saw a nonzero mismatch`)
+    assert.ok(c.metrics.maxDrawnJump < 0.03, `${c.name} drawn jump ${c.metrics.maxDrawnJump}`)
+    const server = serverPlayers.get(c.id).position
+    const client = c.body.translation()
+    // Both end standing still (the jumps stop at 7 s), a fixed point.
+    assert.deepEqual({ x: client.x, y: client.y, z: client.z }, { x: server.x, y: server.y, z: server.z }, `client and server agree where ${c.name} ended up`)
+  }
+  assert.ok(airborneFrames > 200, `the players were hardly in the air (${airborneFrames} frames)`)
+  assert.ok(highest.A > 2.5, `A never got up the ramp (highest y = ${highest.A})`)
+  assert.ok(highest.B > STANDING + 0.55 && highest.B < STANDING + 0.61, `B's highest point was ${highest.B}: no jump, or over the wall`)
 })

@@ -107,6 +107,30 @@ export const MOVEMENT_ACCELERATION = 50
 // kinematic body, which the physics solver does not accelerate). The world is
 // given the same vector so that any dynamic body added later falls alike.
 export const GRAVITY = Object.freeze({ x: 0, y: -9.81, z: 0 })
+// Vertical velocity a jump starts with, in units per second (design.md D23).
+// Space on the ground sets vy to this; gravity is applied the same tick, so
+// the ticks of a jump move by vy_k * FIXED_DT with vy_k = 3.6 - k * 0.327
+// (k = 1, 2, ...; 0.327 = 9.81 / 30). Three numbers follow from that:
+//   - The peak. vy_k stays positive for k = 1..11 (vy_11 = +0.003), so the
+//     feet rise sum(vy_k) * FIXED_DT = (11 * 3.6 - 66 * 0.327) / 30 = 0.6006 m:
+//     about v0^2 / 2g - v0 * FIXED_DT / 2, less than the 0.66 m of a
+//     continuous jump. Airtime on flat ground is 20 ticks, 0.67 s (measured:
+//     the landing is caught when the ground is within a skin of the capsule).
+//   - The railings. Every railing collides as a wall 1.1 m tall. The highest
+//     a jump gets a player is the peak plus CHARACTER_STEP_HEIGHT: a falling
+//     capsule that catches the top edge of a block may step up from there.
+//     So blocks up to 0.6 + 0.35 = 0.95 m can be reached (0.9 m was, from
+//     most directions; 0.95 m from none), and a railing is 0.15 m out of
+//     reach. That needs the jump rules in shared/movement.js ("Jumping"):
+//     without them Rapier's controller carried a rising capsule up to 0.5 m
+//     higher, and a 1.1 m wall was exactly at the limit.
+//   - "Grounded" is vy === 0 (isGrounded in movement.js), so no tick of a
+//     jump may have vy exactly 0, or the player would count as standing in
+//     mid-air. 3.6 / 0.327 = 11.009 is not a whole number, and the nearest
+//     vy_k to 0 is 0.003 m/s, about 10^12 times the rounding error of eleven
+//     additions in doubles. test/movement.test.js runs the sequence in the
+//     same arithmetic the game uses and checks every value.
+export const JUMP_SPEED = 3.6
 
 // Player collider: an upright capsule. Used by the physics world AND by the
 // client meshes, so what you see is exactly what collides.
