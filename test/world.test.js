@@ -194,8 +194,8 @@ test('each feature reaches the shader: defines for the modes, uniforms for the r
     features.set(feature, true)
     assert.equal(world.defines[define], 1, feature)
   }
-  features.set('edgeGrimeWidth', 0.3)
-  assert.equal(world.uniforms.edgeGrimeWidth.value, 0.3)
+  features.set('edgeGrimeWidth', 0.008)
+  assert.equal(world.uniforms.edgeGrimeWidth.value, 0.008)
   // A slider whose 0 means "not there" compiles its code out at 0.
   for (const [feature, define, uniform] of [['worldNoiseLayers', 'NOISE_LAYERS', 'worldNoiseLayers'], ['plantGlow', 'PLANT_GLOW', 'plantGlow']]) {
     features.set(feature, 0.6)

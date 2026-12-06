@@ -37,7 +37,7 @@
 //   worldNoiseStrength  0..2                     how strongly, in light bands
 //   worldNoiseLayers    0..1                     coarse layers where grime pools (D25)
 //   edgeGrime           on/off                   grime along the creases of the meshes (D25)
-//   edgeGrimeWidth      0..0.5 m                 how wide that band is
+//   edgeGrimeWidth      0.001..0.01 m            how wide that band is
 //   heightGrime         on/off                   grime building up toward the ground (D25)
 //   plantGlow           0..1                     foliage glows toward full bright (D25)
 //   nightDarkness       0..1                     how much darker the night is (D25)
@@ -154,7 +154,7 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
 
   // Both are #defines (world-material.js): off means the code is not there.
   features.boolean('worldNoise', true, (on) => setDefine(materials.world, 'NOISE', on ? 1 : 0))
-  features.range('worldNoiseStrength', { min: 0, max: 2, step: 0.05 }, 0.8, (strength) => { uniforms.noiseStrength.value = strength })
+  features.range('worldNoiseStrength', { min: 0, max: 2, step: 0.05 }, 0.6, (strength) => { uniforms.noiseStrength.value = strength })
 
   // The look controls of D25. Each switch is a #define and each slider a
   // uniform beside it; a slider whose 0 means "not there" (the layers, the
@@ -171,7 +171,9 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
     if (on) worldMeshes.forEach(addCreases)
     setDefine(materials.world, 'EDGE_GRIME', on ? 1 : 0)
   })
-  features.range('edgeGrimeWidth', { min: 0, max: 0.5, step: 0.01 }, 0.12, (metres) => { uniforms.edgeGrimeWidth.value = metres })
+  // 1 mm to 1 cm, 5 mm by default: the maintainer's range (2026-12-06). A thin
+  // dirty line on every crease reads as worn paint; wider bands read as soot.
+  features.range('edgeGrimeWidth', { min: 0.001, max: 0.01, step: 0.0005 }, 0.005, (metres) => { uniforms.edgeGrimeWidth.value = metres })
   features.boolean('heightGrime', true, (on) => setDefine(materials.world, 'HEIGHT_GRIME', on ? 1 : 0))
   features.range('plantGlow', { min: 0, max: 1, step: 0.05 }, 0, (amount) => {
     uniforms.plantGlow.value = amount
