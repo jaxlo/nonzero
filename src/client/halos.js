@@ -33,6 +33,14 @@
 // of a light hide its glow. Its square is drawn nearer the camera than the
 // light, by its radius, so the wall the light is set into does not.
 //
+// Halos that move
+// ---------------
+// The squares are placed by the mesh's model matrix as well, so a halo mesh
+// made from a moving object's own mesh (in its own coordinates) and added
+// as a child of that object rides along with it, at the cost of nothing
+// but its pixels: client/movers.js does that for the street cleaner's
+// beacon (client/world.js, halosFor()).
+//
 // The `halos` feature switches them off (the mesh is then not drawn at all),
 // so their cost can be measured.
 
@@ -156,9 +164,13 @@ void main() {
   vCorner = position.xy;
   // A one-sided light glows fully from in front, half from the side and
   // not at all from behind, where its own back hides it.
-  float seen = dot(facing, facing) > 0.0 ? clamp(0.5 + dot(facing, normalize(cameraPosition - centre)), 0.0, 1.0) : 1.0;
+  // The mesh's own matrix places the halos: the identity for a level's, the
+  // robot's pose for the robot's (client/movers.js). It only turns and moves.
+  vec3 world = (modelMatrix * vec4(centre, 1.0)).xyz;
+  vec3 towards = mat3(modelMatrix) * facing;
+  float seen = dot(towards, towards) > 0.0 ? clamp(0.5 + dot(towards, normalize(cameraPosition - world)), 0.0, 1.0) : 1.0;
   vTone = tone * seen;
-  vec4 view = viewMatrix * vec4(centre, 1.0);
+  vec4 view = viewMatrix * vec4(world, 1.0);
   // Pulled toward the camera by its radius (at most half the way), and
   // shrunk to match, so it looks the same size: a light in a recess or
   // flat on a wall would otherwise have the back half of its glow cut off
