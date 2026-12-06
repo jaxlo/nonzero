@@ -9,6 +9,8 @@
 // middle. 0.6 m wide, 0.3 m deep. Its bottom metre is missing (the stubs of
 // the rails show where it was cut), so it reads as a thing nobody is meant
 // to climb, and its top meets an opening that was walled up long ago.
+// Players climb it anyway: scenes/sump/A1P.js gives it a ladder volume
+// (design.md D28), which needs nothing from this module.
 //
 // All thin geometry (src/bake/thin.js): rails, rungs and stand-off brackets
 // are tubes, the bricked-up doorway is a panel just proud of the wall. It

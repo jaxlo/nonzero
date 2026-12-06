@@ -6,7 +6,9 @@
 //
 // Origin: the middle of the stand's footprint, on the roof. The ladder and
 // the tap are on the FRONT (+Z). It collides as a plain box round the
-// drum and its stand; the pipes and the ladder are drawn only.
+// drum and its stand, whose flat top is where a climber of the ladder
+// steps off (scenes/sump/G.js gives the ladder its climbable volume,
+// design.md D28); the pipes and the ladder are drawn only.
 
 import { box, cylinder, translate, union } from '../../src/bake/sdf.js'
 import { cablePath, tube } from '../../src/bake/thin.js'
