@@ -154,7 +154,41 @@ test('the pose table matches the texture', () => {
   const { pose, info } = AVATAR
   assert.deepEqual(info.pose, { width: 2 * RIG.names.length, height: CLIPS.length * FRAMES_PER_CLIP })
   assert.equal(pose.data.length, info.pose.width * info.pose.height * 4)
-  assert.deepEqual(info.clips.map((clip) => clip.name), ['idle', 'run', 'fall'])
+  assert.deepEqual(info.clips.map((clip) => clip.name), ['idle', 'run', 'fall', 'wave', 'pushups', 'climb'])
+})
+
+test('the emotes have clips: wave plays once, push-ups loop', () => {
+  assert.equal(clipNamed('wave').loop, false)
+  assert.equal(clipNamed('pushups').loop, true)
+})
+
+test('the wave starts and ends in the idle\'s first pose, so it neither starts nor ends with a jump', () => {
+  const { pose, info } = AVATAR
+  const row = (r) => [...pose.data.subarray(r * info.pose.width * 4, (r + 1) * info.pose.width * 4)]
+  const wave = clipNamed('wave')
+  const idleFirst = row(clipNamed('idle').firstFrame)
+  for (const r of [wave.firstFrame, wave.firstFrame + wave.frameCount - 1]) {
+    row(r).forEach((value, i) => assert.ok(Math.abs(value - idleFirst[i]) < 1e-6, `row ${r}, float ${i}`))
+  }
+})
+
+test('the push-ups lie on the floor: hands and shoes on it, nothing through it, the body low', () => {
+  const { mesh, bones, pose } = AVATAR
+  const clip = clipNamed('pushups')
+  for (let i = 0; i < clip.frameCount; i++) {
+    const posed = poseMesh(mesh, bones, pose, clip.firstFrame + i)
+    const y = extent(posed, 1)
+    assert.ok(Math.abs(y.min) < 0.015, `frame ${i}: lowest point ${y.min}`)
+    // Standing, the figure is 1.95 m tall; lying, the top of the hat is
+    // the highest point, about 1 m up at the top of a push-up.
+    assert.ok(y.max < 1.1, `frame ${i}: highest point ${y.max}`)
+    // Both hands and both shoes touch the floor in every frame.
+    for (const bone of ['forearmL', 'forearmR', 'footL', 'footR']) {
+      const index = RIG.index.get(bone)
+      const part = { positions: posed.positions.filter((_, k) => bones[Math.floor(k / 9)] === index) }
+      assert.ok(extent(part, 1).min < 0.015, `frame ${i}: ${bone} is ${extent(part, 1).min} m off the floor`)
+    }
+  }
 })
 
 // ------------------------------------------------------- a two-box figure --

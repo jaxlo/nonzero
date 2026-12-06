@@ -41,7 +41,7 @@ Open the PNG with the Read tool. How to read the sheet:
 
 What the report flags: `components > 1` (a floating part), `closed: false` with `openEdges` (edges walked more often one way than the other: the rim of a hole, a fin, a flipped triangle), `signedVolume < 0` (inside-out), `touchesGround: false` (lowest point more than 5 cm from y = 0), `degenerateTriangles`, and `bounds` for size and centring. `pinchedEdges` is not an error: it counts edges where two sheets of a closed surface touch, which the mesher produces when two parts meet along an edge or a wall is thinner than a grid cell; look at the spot in the picture.
 
-The avatar has sheets of its own in `public/baked/avatar/`: `avatar.png` is the bind pose and `avatar.<clip>.png` (idle, run, fall) shows four moments of a clip standing in a diagonal row; see docs/bake.md, "The avatar".
+The avatar has sheets of its own in `public/baked/avatar/`: `avatar.png` is the bind pose and `avatar.<clip>.png` (idle, run, fall, wave, pushups, climb) shows four moments of a clip standing in a diagonal row; see docs/bake.md, "The avatar".
 
 Tests: `png`, `report` and `preview` (the last reads the sheet's pixels back; hand-built boxes come from `test/helpers/box-mesh.js`).
 

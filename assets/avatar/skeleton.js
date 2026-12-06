@@ -68,3 +68,11 @@ export const SOLES = [
   { bone: 'footR', point: [-0.11, 0, -0.07] },
   { bone: 'footR', point: [-0.11, 0, 0.17] },
 ]
+
+// The fingertips: where the hand of each forearm part ends in the bind pose,
+// 0.41 m below the elbow (the hands of parts.js end at y = 0.79). The
+// push-ups put them on the floor.
+export const FINGERTIPS = [
+  { bone: 'forearmL', point: [0.23, 0.79, 0.012] },
+  { bone: 'forearmR', point: [-0.23, 0.79, 0.012] },
+]
