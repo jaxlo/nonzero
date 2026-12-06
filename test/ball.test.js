@@ -1,6 +1,7 @@
-// The soccer ball (design.md D30): the server's dynamic ball (server/ball.js).
-// Above all, the property that lets the ball exist on the server alone: a
-// player who pushes it moves exactly as a lone client predicts without it.
+// The soccer ball (design.md D30): the server's dynamic ball (server/ball.js)
+// and the client's extrapolation of it (client/ball.js). Above all, the
+// property that lets the ball exist on the server alone: a player who pushes
+// it moves exactly as a lone client predicts without it.
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { initRapier, createPhysicsWorld, createCharacter, getCharacterState } from '../src/shared/physics.js'
@@ -8,7 +9,8 @@ import { applyPlayerInput, settleAfterStep } from '../src/shared/rules.js'
 import { createEmptyInput } from '../src/shared/input.js'
 import { createGame } from '../src/server/game.js'
 import { ballSpot, BALL_RADIUS, BALL_MASS } from '../src/server/ball.js'
-import { FALL_RESET_Y, TICK_RATE_HZ, PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT } from '../src/shared/constants.js'
+import { createBallTracker, extrapolateBall, MAX_EXTRAPOLATION } from '../src/client/ball.js'
+import { FALL_RESET_Y, TICK_RATE_HZ, GRAVITY, PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT } from '../src/shared/constants.js'
 import { TEST_LEVEL, RAMP_X, KERB_X } from './helpers/level.js'
 import { meshLevelFromBoxes } from './helpers/mesh-level.js'
 
@@ -120,4 +122,42 @@ test('a player standing on the ball spot is not moved, and the ball is pushed ou
   const off = Math.hypot(b.x - before.x, b.y - (before.y - PLAYER_CAPSULE_HALF_HEIGHT), b.z - before.z)
   assert.ok(off >= BALL_RADIUS + PLAYER_CAPSULE_RADIUS - 0.02, `the ball is out of the capsule, ${off.toFixed(3)} m from its lower half-sphere's centre`)
   game.destroy()
+})
+
+// --- The client's side -------------------------------------------------------
+
+const RESTING = { x: 1, y: BALL_RADIUS, z: 2, vx: 0, vy: 0, vz: 0, qx: 0, qy: 0, qz: 0, qw: 1, wx: 0, wy: 0, wz: 0, air: false }
+
+test('the client has no ball before the first state, and the newest one after it', () => {
+  const clock = { now: 0, serverNow() { return this.now } }
+  const tracker = createBallTracker(clock)
+  assert.equal(tracker.current(), null)
+  tracker.onState({ serverTime: 10, ball: RESTING })
+  tracker.onState({ serverTime: 9, ball: { ...RESTING, x: 99 } }) // older: ignored
+  clock.now = 10
+  assert.equal(tracker.current().x, 1)
+  tracker.clear()
+  assert.equal(tracker.current(), null)
+})
+
+test('the ball is carried forward along its velocity, gravity only in the air, and at most 0.25 s', () => {
+  const tracker = createBallTracker({ serverNow: () => 0 })
+  const rolling = { ...RESTING, vx: 4, vy: 1 }
+  tracker.onState({ serverTime: 10, ball: rolling })
+  const near = (a, b, what) => assert.ok(Math.abs(a - b) < 1e-9, `${what}: ${a} is not ${b}`)
+  near(tracker.at(10.1).x, 1 + 0.4, 'along the velocity')
+  near(tracker.at(10.1).y, BALL_RADIUS + 0.1, 'on the ground: no gravity')
+  assert.equal(tracker.at(9).x, 1, 'never before the newest state')
+  assert.equal(tracker.at(20).x, 1 + 4 * MAX_EXTRAPOLATION, 'no further than the bound')
+  const flying = extrapolateBall({ ...rolling, air: true }, 0.2)
+  assert.ok(Math.abs(flying.y - (BALL_RADIUS + 0.2 + 0.5 * GRAVITY.y * 0.04)) < 1e-12)
+})
+
+test('the ball is turned by its angular velocity: a quarter turn about y in 0.25 s', () => {
+  const turned = extrapolateBall({ ...RESTING, wy: 2 * Math.PI }, 0.25)
+  assert.ok(Math.abs(turned.qy - Math.SQRT1_2) < 1e-12 && Math.abs(turned.qw - Math.SQRT1_2) < 1e-12, JSON.stringify(turned))
+  assert.ok(Math.abs(Math.hypot(turned.qx, turned.qy, turned.qz, turned.qw) - 1) < 1e-12)
+  // And applied on top of the ball's own rotation: two quarter turns are a half turn.
+  const twice = extrapolateBall({ ...RESTING, ...turned, wy: 2 * Math.PI }, 0.25)
+  assert.ok(Math.abs(twice.qy - 1) < 1e-12 && Math.abs(twice.qw) < 1e-12, JSON.stringify(twice))
 })
