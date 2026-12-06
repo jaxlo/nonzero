@@ -188,6 +188,10 @@ export const PLAYER_CAPSULE_HALF_HEIGHT = 0.5 // half the length of the straight
 // the rounding error of 32-bit floats on a 40 m floor. The gap the controller
 // itself keeps from walls is derived from this in shared/physics.js.
 export const CHARACTER_SKIN = 0.02
+// A standing player's centre above their feet (the ground): what turns a
+// spawn point, a ladder's foot or a figure's feet into a capsule's centre
+// and back. 1.02 m.
+export const STANDING_CENTRE = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
 // Steepest slope that can be walked up, in radians (45 degrees). The level is
 // designed with ramps of at most 30 degrees, so this leaves a wide margin
 // while still stopping a player from running up a wall-like surface.

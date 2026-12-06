@@ -14,7 +14,7 @@
 //            the face, where a ladder's rungs stand, and the top exit is
 //            the tower's 4 m square roof
 import { FLAT_FLOOR } from '../../src/shared/physics.js'
-import { PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SKIN } from '../../src/shared/constants.js'
+import { STANDING_CENTRE } from '../../src/shared/constants.js'
 
 export const OBSTACLE_Z = 4
 export const RAMP_X = 0
@@ -36,7 +36,7 @@ export const TOWER_DEPTH = 4
 export const TOWER_LADDER = { name: 'tower', at: [TOWER_X, 0, OBSTACLE_Z - 0.2], yaw: 0, width: 0.8, height: TOWER_HEIGHT }
 
 /** Height of a standing character's centre above the surface it stands on. */
-export const STANDING = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
+export const STANDING = STANDING_CENTRE
 
 const LANE_HALF_WIDTH = 2
 const SLAB = 0.1 // half-thickness of ramps and platforms

@@ -28,15 +28,12 @@ import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { isMain } from './is-main.mjs'
 import { parseDebugParams, TURN_RATE } from '../src/client/debug.js'
-import { FIXED_DT, PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SKIN } from '../src/shared/constants.js'
+import { FIXED_DT, STANDING_CENTRE } from '../src/shared/constants.js'
 import { ladderAt } from '../src/shared/level.js'
 import { isGrounded } from '../src/shared/movement.js'
 import { initRapier, createPhysicsWorld, createCharacter, getCharacterState, setCharacterState, removeCharacter } from '../src/shared/physics.js'
 import { applyPlayerInput, settleAfterStep } from '../src/shared/rules.js'
 import { loadLevelFromDisk } from '../src/server/load-level.js'
-
-// A standing capsule's centre above its feet (server/players.js spawns it so).
-const STANDING_CENTRE = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
 
 /**
  * Play `script` for one player standing at `feet`, facing `yaw`.

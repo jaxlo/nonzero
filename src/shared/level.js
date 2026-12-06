@@ -60,12 +60,8 @@
 // the hash: a client with other ladders than the server is told LEVEL
 // MISMATCH instead of being corrected on every rung.
 
-import {
-  PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SKIN, LADDER_REACH, LADDER_PAST_RUNGS, LADDER_OVER_TOP,
-} from './constants.js'
+import { STANDING_CENTRE, CHARACTER_SKIN, LADDER_REACH, LADDER_PAST_RUNGS, LADDER_OVER_TOP } from './constants.js'
 import { getBasis } from './orientation.js'
-
-const STANDING_CENTRE = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
 
 /**
  * @typedef {object} MeshLevel

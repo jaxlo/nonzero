@@ -114,9 +114,7 @@
 // one mesh and one draw call still give every player their own look.
 
 import * as THREE from 'three'
-import {
-  CHARACTER_SKIN, CLIMB_SPEED, MOVEMENT_SPEED, PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS,
-} from '../shared/constants.js'
+import { CLIMB_SPEED, MOVEMENT_SPEED, STANDING_CENTRE } from '../shared/constants.js'
 import { ladderAt } from '../shared/level.js'
 import { decodeMesh } from '../shared/mesh-format.js'
 import { getBasis, orientationFromYawPitch } from '../shared/orientation.js'
@@ -127,8 +125,7 @@ import { FACE_LIGHT_GLSL, SURFACE_PIXEL_GLSL, createLightUniforms } from './worl
 export const AVATAR_CAPACITY = 1024
 
 // The figure's origin is on the ground between its feet; a player's position
-// is the centre of its capsule, which hovers CHARACTER_SKIN above the ground.
-const FEET_BELOW_CENTRE = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
+// is the centre of its capsule, STANDING_CENTRE above them.
 
 // Slower than this, in metres per second, a player is standing. A tenth of
 // the movement speed: reached within one tick of pressing a key, and well
@@ -391,7 +388,7 @@ export function createAvatars(scene, data, ladders = []) {
     if (ladders.length === 0) return null
     const ladder = ladderAt(ladders, { x, y, z })
     if (!ladder) return null
-    const feet = y - FEET_BELOW_CENTRE - ladder.at[1]
+    const feet = y - STANDING_CENTRE - ladder.at[1]
     const below = ladder.nowhere || feet < ladder.height - CLIMB_DRAW_MARGIN
     return feet > CLIMB_DRAW_MARGIN && below ? { ladder, feet } : null
   }
@@ -541,7 +538,7 @@ export function createAvatars(scene, data, ladders = []) {
       // More players than instances, or no baked figure: not drawn.
       if (count === AVATAR_CAPACITY || !figures) return
 
-      position.set(x, y - FEET_BELOW_CENTRE, z)
+      position.set(x, y - STANDING_CENTRE, z)
       if (climb) {
         // Hands on the rungs: moved toward or away from the ladder only.
         const { forward } = getBasis(climb.ladder.yaw)
