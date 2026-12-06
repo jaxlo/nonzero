@@ -82,6 +82,14 @@ const INERTIA = (2 / 3) * BALL_MASS * BALL_RADIUS * BALL_RADIUS
 
 const CONTACT_MARGIN = 0.4 // m (Rapier's length unit is 1 m); see createBall
 
+// The ball's top speed, m/s: the top of the measured run-up kicks (13 to
+// 17 m/s, above). A crowd pressing the ball against the level or against
+// each other's feet made the solver throw it out at 21 to 35 m/s (4 to 40
+// players chasing it), and a client extrapolating that for its 0.25 s
+// (client/ball.js) drew the ball metres off. A fall from more than 16 m is
+// slowed by it too, which nobody can tell from air drag.
+const MAX_SPEED = 18
+
 // A player's foot (see addFoot): a cylinder as wide as the capsule, from the
 // capsule's bottom up to the centre of its lower half-sphere.
 const FOOT_HALF_HEIGHT = PLAYER_CAPSULE_RADIUS / 2
@@ -181,8 +189,11 @@ export function createBall(world, spot) {
       )
     },
 
-    /** After world.step(): a ball that fell out of the world goes back to its spot, at rest. */
+    /** After world.step(): a ball faster than MAX_SPEED is slowed to it, and one that fell out of the world goes back to its spot, at rest. */
     settle() {
+      const v = body.linvel()
+      const speed = Math.hypot(v.x, v.y, v.z)
+      if (speed > MAX_SPEED) body.setLinvel({ x: v.x * MAX_SPEED / speed, y: v.y * MAX_SPEED / speed, z: v.z * MAX_SPEED / speed }, true)
       if (body.translation().y >= FALL_RESET_Y) return
       body.setTranslation(spot, true)
       body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)

@@ -48,6 +48,16 @@ test('the ball is a 0.43 kg ball of radius 0.11 that falls onto the floor and co
   game.destroy()
 })
 
+test('a ball thrown out faster than 18 m/s (a crowd squeezing it) is slowed to 18 m/s', async () => {
+  const game = await createGame({ log: () => {}, level: { ...TEST_LEVEL, spawns: SPAWNS, points: POINTS } })
+  game.ball.body.setTranslation({ x: 0, y: 5, z: 0 }, true)
+  game.ball.body.setLinvel({ x: 30, y: 0, z: 0 }, true)
+  game.tick()
+  const v = game.ball.body.linvel()
+  assert.ok(Math.abs(Math.hypot(v.x, v.y, v.z) - 18) < 1e-3, `${v.x}, ${v.y}, ${v.z}`)
+  game.destroy()
+})
+
 test('a ball that falls below FALL_RESET_Y goes back to its spot, at rest', async () => {
   const game = await createGame({ log: () => {}, level: { ...TEST_LEVEL, spawns: SPAWNS, points: POINTS } })
   game.ball.body.setTranslation({ x: 50, y: FALL_RESET_Y - 1, z: 50 }, true)
