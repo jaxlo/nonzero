@@ -102,6 +102,7 @@ For what the grid cannot hold (anything thinner than two cells): triangles writt
 | `panel([a, b, c, d], { material, thickness = 0, doubleSided = true })` | a flat quad (corners counter-clockwise seen from the front), or a thin box with `thickness`: signs, awnings, screens, solar panels, brackets |
 | `railing(path, { material, height = 1.1, spacing = 2, rails = 2, radius = 0.03 })` | posts and rails along a floor-level path |
 | `grating(sizeX, sizeZ, { material, spacing = 0.5, bar = 0.05 })` | bar grating centred on the origin, top at y = 0 |
+| `loft(rings, { material, endCentre })` | a closed solid through rings of corners (same count, same way round): tapered prisms, faceted limbs. Turned outward by itself |
 | `mergeMeshes([m1, m2, ...])` | one mesh from several |
 | `transformMesh(mesh, { translate, yaw, scale })` | a moved copy |
 
@@ -305,6 +306,8 @@ Light sources **(emits)**:
 
 Players: `player` is replaced by each player's own colour on the avatar; never use it in an asset. `player.red`, `player.orange`, `player.yellow`, `player.lime`, `player.green`, `player.teal`, `player.cyan`, `player.sky`, `player.blue`, `player.indigo`, `player.violet`, `player.magenta`, `player.pink`, `player.white`, `player.grey` and `player.black` are a fixed set of sixteen figure colours, reserved for the avatars: not for assets either.
 
+Skin: `skin` is replaced by each player's own skin tone on the avatar, the same way. `skin.ivory`, `skin.cream`, `skin.beige`, `skin.honey`, `skin.tan`, `skin.bronze`, `skin.umber`, `skin.mahogany` and `skin.ebony` are the tones the server hands out (the Monk Skin Tone Scale), reserved for the avatars.
+
 Need a colour that is not here? Do not approximate with a wrong name: say so in your report. Only the palette's owner edits `src/bake/palette.js`, and entries are only ever appended (indices are baked into files).
 
 ## 7. The Sump: greybox, fragments and who owns what
@@ -317,6 +320,7 @@ export default {
   placements: [              // world space, the shape of any scene's placements
     { asset: 'kit/shell', at: [21, 0, 38], yaw: 0, params: { width: 38, depth: 20, floors: 11 }, seed: 11 },
   ],
+  ladders: [{ name: 'housing-fire-escape', at: [3, 0, 26.78], yaw: 0, width: 0.8, height: 6 }],  // climbable volumes
   points: { 'housing-door': { x: 3, y: 0, z: 27 } },                                    // named places
   cameraViews: [{ name: 'housing-from-court', position: [10, 3, -2], target: [21, 12, 28] }],   // for screenshots
 }
@@ -325,6 +329,8 @@ export default {
 - A name in `replaces` is taken out of the greybox; your placements stand in its place. You may replace only greybox placements of **your own zones**; the list is in the header of your fragment file. A name nobody placed, a name in another zone, or a name two fragments replace stops the bake with the reason.
 - A fragment you never fill leaves its zone as greybox. Replace a volume only when what replaces it is walkable to the same rules: the greybox is what the blockout's checks were proved on.
 - `points` and `cameraViews` are added to the scene. Names must be unique across the plaza: **prefix yours with your group** (`market-...`). Every point and camera target must lie inside the scene.
+- `ladders` make a drawn ladder climbable (design.md D28): the drawn ladder is an ordinary placement, the entry here is the volume a player climbs in. `at` is the foot: the middle of the bottom rung line, at the height of the floor the climb starts from (the rungs usually stand about 0.2 m off the wall). `yaw` is the way a climber FACES, toward the rungs and the wall (0 faces +Z). `width` is across the ladder (about 0.8); `height` reaches from `at` to the floor the ladder delivers onto. The bake stops if the foot has no ground under it, or if 1 m past the rungs at the top there is no floor with 2 m of room. A ladder that goes nowhere on purpose (the alley's) says `nowhere: true`: the bake then checks only its foot, `height` reaches its top rung, and a climber hangs there. Names are unique across the plaza, like points.
+- Two point names are read by the game, not only by screenshots: `ball-spot` is where the soccer ball rests (design.md D30; `TF` has it, in the trench), and `robot-route-0`, `-1`, ... are the corners the street cleaner drives round, in order (D31; `SO` has four). Do not reuse them.
 - Spawns are the blockout's and are not yours to change.
 
 | Fragment | Zones it owns (blockout) | Asset group | Greybox it may replace |
@@ -341,8 +347,11 @@ export default {
 | `B3` | B3, R2: hab block and ramp R2 | `assets/hab/` | b3-podium, b3-landing, b3-tower, r2 |
 | `props` | none | `assets/props/` | none: places every prop of the blockout |
 | `foliage` | none | `assets/foliage/` | none: plants over every zone |
+| `extras` | none | none (the kit, the depot's truck, the demo assets) | none: places the assets no other fragment used |
 
 **What you own:** your fragment file and your asset group directory. **What you never edit:** `scenes/sump.js`, `scenes/sump.blockout.js`, `src/`, `assets/grey/`, `assets/kit/`, another group's directory or another fragment. If you need a change there, say so in your report.
+
+**Not placed by any fragment:** `props/soccer-ball` and `props/street-cleaner` are drawn by the client where the server's ball and the robot's route put them (`src/client/movers.js`), so they set `collision: false` and appear in no scene. `root/server-room` is the furniture of the room in the Root's stack (D29), placed by `C`.
 
 **Props.** The `props` fragment places, for every prop the blockout lists, the asset `props/<kind>` (`stall`, `kei-truck`, `golf-cart`, `vending-machine`, `planter`, `lamp-post`, `ac-unit`, `crate`). Each starts as a stub of the right footprint with a yellow plate on its front (`assets/props/_stub.js`); its owner replaces the stub's file with the real thing, keeping the footprint (`propKinds` in the blockout), the origin at the middle of its base and the front toward +Z, and it appears everywhere. Zone authors do not place the blockout's props again; extra dressing of your own (a sign, a pipe run, a pile of crates) goes in your own fragment.
 

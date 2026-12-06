@@ -97,4 +97,12 @@ export default {
     // the canopy above.
     { name: 'garden-from-plaza', position: [-30, 3, 14], target: [-36, 10.5, 31] },
   ],
+
+  // The rain tank's ladder is climbable (design.md D28), from the roof to the
+  // flat top of the tank's collision box, 3 m up (garden/water-tank: its
+  // ladder is 0.39 m east of the tank's axis, its rungs 0.93 m in front of
+  // it; the tank is turned to face south, so the climber faces north).
+  ladders: [
+    { name: 'garden-tank-ladder', at: [-27.64, ROOF, 39.07], yaw: 0, width: 0.8, height: 3 },
+  ],
 }

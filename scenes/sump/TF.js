@@ -125,6 +125,10 @@ export default {
   points: {
     'trench-culvert-north': { x: CULVERT_NORTH, y: FLOOR, z: MIDDLE + 1 },
     'trench-culvert-south': { x: CULVERT_SOUTH, y: FLOOR, z: MIDDLE - 1 },
+    // Where the soccer ball rests (design.md D30, server/ball.js): down in
+    // the trench, on its centre line 10 m east of the footbridge, clear of
+    // the wall pipes and the moss. Players kick it out up an end ramp.
+    'ball-spot': { x: 10, y: FLOOR, z: MIDDLE },
   },
   cameraViews: [
     // On the floor east of the footbridge, looking west along the channel

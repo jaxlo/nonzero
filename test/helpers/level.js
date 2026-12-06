@@ -9,14 +9,19 @@
 //   STEEP_X  a 60 degree slope (too steep to climb)
 //   KERB_X   a kerb 0.3 m high (low enough to step onto)
 //   WALL_X   a wall 1 m high (too high to step onto)
+//   TOWER_X  a tower 3 m high with a ladder up its south face, facing +Z
+//            (design.md D28): the foot is on the floor 0.2 m in front of
+//            the face, where a ladder's rungs stand, and the top exit is
+//            the tower's 4 m square roof
 import { FLAT_FLOOR } from '../../src/shared/physics.js'
-import { PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SKIN } from '../../src/shared/constants.js'
+import { STANDING_CENTRE } from '../../src/shared/constants.js'
 
 export const OBSTACLE_Z = 4
 export const RAMP_X = 0
 export const STEEP_X = 6
 export const KERB_X = -6
 export const WALL_X = -12
+export const TOWER_X = 12
 
 export const RAMP_LENGTH = 8
 export const PLATFORM_HEIGHT = RAMP_LENGTH * Math.sin(Math.PI / 6) // 4
@@ -24,9 +29,14 @@ export const PLATFORM_Z = OBSTACLE_Z + RAMP_LENGTH * Math.cos(Math.PI / 6) // wh
 export const PLATFORM_DEPTH = 6
 export const KERB_HEIGHT = 0.3
 export const WALL_HEIGHT = 1
+export const TOWER_HEIGHT = 3
+export const TOWER_DEPTH = 4
+
+/** The tower's ladder, in the shape a scene's JSON gives it (shared/level.js). */
+export const TOWER_LADDER = { name: 'tower', at: [TOWER_X, 0, OBSTACLE_Z - 0.2], yaw: 0, width: 0.8, height: TOWER_HEIGHT }
 
 /** Height of a standing character's centre above the surface it stands on. */
-export const STANDING = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
+export const STANDING = STANDING_CENTRE
 
 const LANE_HALF_WIDTH = 2
 const SLAB = 0.1 // half-thickness of ramps and platforms
@@ -62,5 +72,7 @@ export const TEST_LEVEL = {
     ramp({ x: STEEP_X, z: OBSTACLE_Z, degrees: 60, length: RAMP_LENGTH }),
     box({ x: KERB_X, top: KERB_HEIGHT, z: OBSTACLE_Z + 4, halfHeight: KERB_HEIGHT / 2, halfDepth: 4 }),
     box({ x: WALL_X, top: WALL_HEIGHT, z: OBSTACLE_Z + 4, halfHeight: WALL_HEIGHT / 2, halfDepth: 4 }),
+    box({ x: TOWER_X, top: TOWER_HEIGHT, z: OBSTACLE_Z + TOWER_DEPTH / 2, halfHeight: TOWER_HEIGHT / 2, halfDepth: TOWER_DEPTH / 2 }),
   ],
+  ladders: [TOWER_LADDER],
 }

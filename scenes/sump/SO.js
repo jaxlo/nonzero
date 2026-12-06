@@ -112,6 +112,15 @@ export default {
   points: {
     'overlook-telescope': { x: -5, y: 0, z: -19.5 },
     'overlook-bench': { x: -25, y: 0, z: -19 },
+    // The street cleaner's route (design.md D31, assets/props/street-cleaner):
+    // the corners of the lane loop on its centre line (the LANES above, 4 m
+    // wide, centred 16 m from the Root's axis), on the plaza floor, in the
+    // order the arrows run: up the west side, east along the north, down the
+    // east side, west along the south.
+    'robot-route-0': { x: 16, y: 0, z: -16 },
+    'robot-route-1': { x: 16, y: 0, z: 16 },
+    'robot-route-2': { x: -16, y: 0, z: 16 },
+    'robot-route-3': { x: -16, y: 0, z: -16 },
   },
   cameraViews: [
     { name: 'overlook-along-edge', position: [-44, 3.5, -18.5], target: [-10, 0, -30] },

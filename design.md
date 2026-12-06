@@ -133,6 +133,8 @@ Design rules that follow:
 
 ### D2. Noise: world-space surface noise plus screen-space grain, both in the main shader `DECIDED`
 
+> Changed 2026-12-06: grain is the Bayer dither only (D24); the world noise gains coarser layers and grime terms (D25).
+
 - **Alternatives:** world-space only; screen-space only; per-face random
   offset with no per-pixel noise.
 - **Rationale:** the two layers do different jobs. World-space noise is
@@ -448,6 +450,8 @@ Design rules that follow:
 
 ### D11. Scene: a compact hub plaza, overgrown cyberpunk `DECIDED`
 
+> Reopened 2026-12-06: how dark night is will be set with the night-darkness slider (D25).
+
 - Layout is proposed in section 6.
 - **Mood:** a dense neon district being reclaimed by plants at all hours.
   Dim even at noon; greenery is the accent. The day/night cycle is a shift
@@ -456,6 +460,8 @@ Design rules that follow:
   bright solarpunk with tech accents; split districts.
 
 ### D12. Avatars: code-built low-poly figure, instanced, rigid-bone rig with baked pose textures `DECIDED`
+
+> Changed 2026-12-06: the figure is a faceted man in a suit and fedora with a server-assigned skin tone (D26), and emotes (D27). The `avatars` switch is gone (D24).
 
 - **Alternatives:** stylised capsule; abstract non-human; conventional
   skinned character.
@@ -494,6 +500,8 @@ Design rules that follow:
   camera's yaw, turning with a 0.1 s time constant; drawing only.
 
 ### D13. Crowd size: design for 200, fall back to 50 `DECIDED`
+
+> Changed 2026-12-06: client-side fake players were removed (D24).
 
 - The profiler spawns client-side fake players to find the real limit
   `DEFAULT`. They stress rendering only, not the network.
@@ -588,6 +596,11 @@ Design rules that follow:
   bit-identical. Not done: with the player's back against a wall the
   camera ends up inside the player's own capsule; the avatar will need to
   be hidden or faded when the camera is that close.
+- **Added (2026-12-06, the maintainer's request):** the slider
+  `cameraDistance`, 2 to 8 m, brings the camera closer. 8 m (and 3 m
+  above) stays the default and the farthest; the height scales with the
+  distance, so the camera looks down at the same 20.6 degrees at every
+  setting. The collision works on the shorter boom unchanged.
 
 ### D19. Player controller: Rapier's kinematic character controller `DECIDED`
 
@@ -722,6 +735,748 @@ Design rules that follow:
   hand-over the ground gets 70% of full light from the sky: dim, a little
   brighter than under the midnight moon (`skyFill()` in
   `src/client/world-material.js`).
+
+### Decisions of 2026-12-06: refining the core before more content
+
+The maintainer played the Sump on a staging server (multiplayer, networking
+and frame rate "better than expected") and chose the next round of work.
+D23 to D31 below were chosen by the maintainer in that session (`DECIDED`)
+unless a line says `DEFAULT`. They are built on branch `overnight/2`.
+
+### D23. Jump: a short hop that cannot clear any railing `DECIDED`
+
+- Space jumps. The peak must stay well under every railing, so nobody can
+  jump off the catwalk, the overlook or the roof garden.
+- **The numbers.** Every railing collides as a wall 1.1 m tall
+  (`RAIL_HEIGHT` in `assets/catwalk/_edge.js`, `TOP` in
+  `assets/overlook/railing.js`, `HEIGHT` in `assets/garden/roof-railing.js`).
+  A capsule of radius 0.5 can ride up an edge whose contact normal is within
+  the 45 degree climb limit, that is an edge at most 0.5 (1 - cos 45) =
+  0.146 m above its lowest point. So the feet may rise at most
+  1.1 - 0.146 = 0.95 m. Target: feet peak about 0.6 m above the ground
+  `DEFAULT`, which leaves 0.35 m of margin and still lets a player hop onto
+  a ledge of about 0.75 m. With g = 9.81 and the semi-implicit integration
+  of `shared/movement.js` (velocity first, then position, at 30 Hz), the
+  discrete peak is about v0^2 / 2g - v0 dt / 2; v0 is chosen so that the
+  discrete peak is 0.6 m, and so that no tick's vertical velocity is ever
+  exactly 0 in floating point (see below). Airtime is about 0.7 s. Gravity
+  is not changed.
+- **No new motion state.** "Grounded" is still `vy === 0`. A rising player
+  (vy > 0) skips the ground check, so the floor under the take-off cannot
+  catch them; and v0 is picked so that the sequence v0, v0 - g dt, ... never
+  hits exactly 0, which removes the ambiguity the header of
+  `shared/movement.js` warned about without adding a flag.
+- **Input:** a one-shot `jump` flag, like `reset` (pressed this tick; held
+  inputs clear it, so a held input cannot jump twice). Holding Space does
+  not repeat jumps `DEFAULT`. The input message gains a field, so this is a
+  `feat(netcode)!`.
+- **Revisit when:** a jump reaches somewhere it should not (a stall roof, a
+  wall top); fix the level, not the jump, or lower v0.
+- **As implemented (2026-12-06).** `JUMP_SPEED` = 3.6 m/s in
+  `shared/constants.js`, with the arithmetic beside it: discrete peak
+  0.6006 m (11 rising ticks), 20 ticks in the air (0.67 s), and the vy tick
+  nearest 0 is +0.003 m/s, checked in doubles and 32-bit floats by
+  `test/movement.test.js`. Space is a one-shot `jump` flag in the input
+  message (`feat(netcode)!`); the server's held inputs clear it, and the
+  debug script letter `j` presses it.
+  - `DEFAULT` **The 0.146 m edge model above was wrong; three rules were
+    needed to make it true.** Jumping at 4 x 4 m blocks from 72 directions
+    (both a hop on every landing and a single press) on boxes and on a mesh
+    found: Rapier's controller lets a capsule that moves UPWARD slide up any
+    surface it meets, so a rising capsule rode the top edge of a wall up its
+    whole lower hemisphere (feet + 0.5 m: a 1.1 m wall was exactly at the
+    limit, and 1.05 m walls were cleared from 46 of 72 directions); and
+    auto-step worked in the air (another 0.35 m). Now a rising player gets
+    no ground check, auto-step is off in the air, and a rising move that
+    ends more than 1 mm higher than the jump, having touched a surface
+    steeper than the 45 degree climb angle, is asked for again straight up
+    (`shared/movement.js`, "Jumping"). The steepness condition was added by
+    the review: without it a jump while walking up a 30 degree ramp stalled
+    the player in mid-air for 7 ticks (2.3 m lost over 20 ticks). Measured after: the highest a player
+    reaches beside a 1.1 m or 0.95 m wall is the plain jump (centre +0.602
+    m), never over it; 0.9 m blocks are still reached from most directions,
+    by catching the top edge on the way down and auto-stepping from it. So
+    the real reach is peak + step height = 0.95 m, and the railing margin is
+    0.15 m, not 0.35. A 0.55 m ledge is hopped onto from 94% of the runs
+    (the rest are aimed past its corner).
+  - The client now also corrects when the server's VELOCITY differs at the
+    acked tick, not only the position: a held input at the top of a jump
+    changes vy by a whole tick of gravity while moving the player 0.1 mm,
+    under `RECONCILE_POSITION_EPSILON`.
+  - Not changed: a new character has vy = 0, so it counts as standing until
+    its first ground check, and a jump on that very first tick works even
+    in mid-air. Players spawn standing on the Sump, so only the flat-floor
+    fallback (spawn at 2 m) could show it. A falling player who pushes into
+    a wall's top edge can hang on it until they let go (Rapier's
+    controller; it happened before there was a jump).
+
+- **As implemented (2026-12-06), the railings of the baked Sump, played.**
+  `OPEN`, `DEFAULT` not to change the level tonight. Scratch scripts on
+  `scripts/walk.mjs` ran at every railing (catwalk K, overlook O, roof
+  garden G, footbridge F, the Root's balcony) from points along it,
+  running and jumping at full speed from many directions, hopping on
+  every landing.
+  - **From the floor, no jump clears a railing**: 0 of 8 540 runs on the
+    overlook, and none on the balcony, the K spur or F. The jump does what
+    this decision asks.
+  - **But a railing can be reached from something beside it.** Anything
+    0.5 to 0.9 m tall near a railing is a step: hop onto it, and from its
+    top the next jump lands on the railing (a 0.1 m wide top that a
+    capsule stands on) and over. Counted: K main, 33 runs that perched on
+    a railing and 183 that went over, from the top fences of ramp R1;
+    K north, 66 perches via the roof stairs' fences; G, 235 perches and
+    1 122 over (planters, the fences of ramp R2, a bench); O, 868 perches
+    and 4 203 over (the 16 bollards at z -18.25, 0.57 m tall and 3.5 m from
+    the rail, benches, boulders, planters). On R1 alone 126 of 4 680 runs
+    left the plaza. Over the overlook is a fall below `FALL_RESET_Y`, a
+    respawn; over K or G a drop to the floor below. No run was trapped: a
+    player who perches walks or falls off.
+  - **Why the jump cannot fix it**: the reach is peak + step height
+    (above), so a jump low enough to stop chaining from a 0.57 m bollard
+    to a 1.1 m railing would be about 0.2 m, which is not a jump.
+  - **Options, for the maintainer**: (1) railings collide 2.3 m tall (more
+    than 3 m along ramps), drawn as before; invisible walls, and the camera
+    would be pushed in by them along every edge. (2) Keep steps away from
+    railings: nothing 0.5 to 0.9 m tall within about 2 m of one (move the
+    bollards, boulders, planters; R1 and R2's fences become walls to 1.1 m
+    above the ramp's top). (3) Accept it: the Sump is a playground and the
+    worst case is a respawn. Until decided, (3) holds.
+  - **Decided (2026-12-06):** (3). The maintainer: jumping onto things and
+    over railings is fine.
+
+### D24. Profiler pruned: fake players, the avatars switch and three grain modes removed `DECIDED`
+
+- Removed entirely: `fakePlayers` (and `src/client/fake-players.js`), the
+  `avatars` switch and its wireframe capsules (figures are always drawn),
+  and the grain modes `pulse` and `white`. Grain is the static Bayer dither
+  only; the feature stays as an on/off switch `DEFAULT` (off removes its
+  cost, as every feature must).
+- Changes D2 (one grain mode, not three), D13 (no client-side fake players;
+  the crowd's rendering cost is measured with real or headless clients) and
+  D15 (the panel's contents). Every other switch is untouched.
+- **As implemented (2026-12-06), the look half:** `fake-players.js`, its
+  test and its register line are gone, and so is `remotePlayers` in the
+  features context, which only it read. `grain` is a boolean (`set=grain:0`
+  or `1`, default on); the `GRAIN` define is 1 for the Bayer matrix and 0
+  for hard steps, and the `grainShift` uniform, the white-noise branch and
+  the pulse timer are deleted, so `createHalos` no longer takes the light
+  uniforms. Checked by screenshot on the Sump at dusk with grain on and
+  off: both draw (glError 0, no page errors, 0 corrections). The `avatars`
+  switch is left to the avatar stream.
+- **As implemented, the avatar half (2026-12-06):** the `avatars` switch,
+  the capsule mesh and `showFigures()` are gone from
+  `src/client/avatars.js`; `registerAvatars` registered no feature after
+  that and was removed by the critics' clean-up (`main.js` begins the
+  avatars' frame itself). Without the baked avatar files nobody is drawn
+  (the console says to run the bake); `debugState().avatars` lost its
+  `figures` field. A crowd's drawing cost has not been measured since the
+  fake players went: it needs real or headless clients.
+
+### D25. New look controls `DECIDED`
+
+All live in the profiler and follow the rule that switching a feature off
+removes its cost (a `#define`), with a slider as a uniform beside it.
+
+- **Night darkness:** a slider that darkens the night keyframes (the light
+  rows chosen at night, so the hue shift of the colormap is kept). Default
+  0, today's look. D11's "not a bright-to-dark swing" is **reopened**: the
+  maintainer will choose a value in the profiler, and that value becomes
+  the default in a later session.
+- **Edge grime:** grime gathers in a noisy band along the creases of every
+  mesh. Each world vertex carries its distance to the triangle's edges that
+  are real creases (an edge is a crease when no triangle in the same plane
+  shares it, found once at load); interpolated, that is the exact distance
+  to the crease at every pixel, compared with a noise threshold. About 6
+  bytes a vertex and a few arithmetic operations a pixel, no texture fetch.
+  No check for T-junctions: where planar simplification leaves one, a
+  faint false line of grime may appear, and the maintainer chose to accept
+  that as part of the stylised look. A switch and a width slider.
+- **Height grime:** a separate switch: grime that builds up near the
+  ground, from world height and the surface noise. The cheapest of the
+  grime terms.
+- **Plant glow:** a slider for how far every foliage palette entry (leaves,
+  moss, vines, ferns, the fig) glows toward its full-bright colour. It shows
+  mostly at night. Plants are marked in the colormap's alpha channel, as
+  emissive entries already are.
+- **Layered world noise:** two coarser layers (about 0.25 m and 1.5 m
+  blotches) on top of the 4 cm speckle. Where the coarse layers are dark the
+  speckle is darker and denser, so grime pools in patches. The slider sets
+  the coarse layers' strength; at 0 they compile out. Each layer costs one
+  hash per pixel. Changes D2's "single hash".
+- **As implemented (2026-12-06):** all five are profiler controls in
+  `src/client/world.js`; the GLSL is in `src/client/world-material.js`,
+  the crease distances in `src/client/world-geometry.js`, the plant mark in
+  `src/bake/colormap.js`.
+  - *Night darkness* (`nightDarkness`, 0..1, default 0): a light uniform
+    (`nightDim`, the slider times the weight of the night keyframe at this
+    hour), so the figures darken with the walls. **DEFAULT:** rows alone
+    could not darken much: the darkest night row is the night's ambient,
+    0.45 of a colour's lightness, against 0.62 to 0.68 for the court floor
+    today. So at full darkness the light drops to 0.4 of itself (lower rows,
+    the hue shift kept) and then the colour to half. Emissive entries are left
+    alone, so neon stands out more the darker the night.
+  - *Edge grime* (`edgeGrime`, default **on**; `edgeGrimeWidth`, default
+    0.12 m at first; 0.001 to 0.01 m, default 0.005 m since 2026-12-06): three half floats a vertex (6 bytes, 5.3 MB on the Sump).
+    **DEFAULT:** "a crease is an edge no coplanar triangle shares" drew
+    every facet of the soft-meshed bushes, boulders and roots as a
+    wireframe (screenshots of 2026-12-06), so an edge is a crease when no
+    triangle sharing it exactly folds away by less than 30 degrees. 431 000
+    of the Sump's 877 000 triangle edges are creases. No T-junction check,
+    as decided; a few faint false lines cross the court floor. Load cost,
+    measured in Node on the Sump (292 000 triangles, machine load 5 to
+    10): `buildWorldAttributes` from about 70 ms to about 420 ms, with the
+    welding and edge matching in integer hash tables (Maps keyed by
+    strings took 2 s). Default on because the frame time did not move
+    measurably (below).
+  - *Height grime* (`heightGrime`, default **on**): grows from nothing at
+    y = 0.5 m to 40% of the speckle at y = -1 (the court floor), squared
+    so it gathers at the bottom. **DEFAULT:** the faces that point up get a
+    quarter of it; at full strength the whole court floor was one even
+    speckle that read as gravel. World height is all it knows, so a floor
+    up high is clean.
+  - *Plant glow* (`plantGlow`, 0..1, default 0): foliage is the palette
+    families leaf, moss, lichen, algae, vine, fern and grass (23 entries:
+    leaf, leaf.light, leaf.dark, leaf.yellow, moss, moss.dark, vine,
+    moss.bright, moss.wet, lichen, algae, fern, fern.dark, leaf.deep,
+    leaf.teal, leaf.sun, leaf.lime, leaf.olive, leaf.autumn, leaf.dead,
+    grass, grass.dry, vine.dark); bark, root, wood and flowers are not.
+    Colormap alpha 128 marks them (emissive stays 255; the halos test for
+    exactly 255). "Full-bright" is the noon keyframe's brightest row. At 0
+    the `PLANT_GLOW` define is off; on, it is one more colormap fetch per
+    vertex.
+  - *Layered world noise* (`worldNoiseLayers`, 0..1, default 0): cell
+    noise of 0.25 m and 1.5 m (one hash each), sampled 0.3 m off along the
+    diagonal by the speckle's own hash so their cells dither into each
+    other instead of showing as squares. Where dark they lower the speckle
+    by up to half a band and turn up to 45% of it into grime. At 0 the
+    `NOISE_LAYERS` define is off.
+  - *Grime itself:* a grimy pixel takes the lower band times 0.6; emissive
+    faces get none; all grime fades out with the surface noise between 10
+    and 22 m, the edge band settling into a solid line of half its width.
+  - *Frame cost:* headless Firefox at 1280 x 720, resolution 1, night, the
+    market lane: 16.7 ms a frame with every control off and 17.1 ms with
+    every control on, both at the 60 Hz vsync. Weak evidence: headless
+    Firefox has no GPU timer here and the frame is capped; measure on the
+    reference machine with the profiler.
+
+- **As implemented (2026-12-06), after the critics' review:**
+  - *Night darkness now fades the sky and the fog too*, by
+    `1 - NIGHT_FADE * nightDim` on the CPU (`client/world.js`). Before, at
+    `nightDarkness` 1 the near court floor went to (17,17,23) while the sky
+    stayed (36,33,69) and the distance faded into an unchanged purple haze,
+    brighter than the foreground. Seen at midnight from the court: sky,
+    distance and floor now darken together.
+  - *The creases are built only while `edgeGrime` is on*, and only for the
+    level (or the demo assets): `buildCreases()` in `world-geometry.js`,
+    called by `world.js` the first time the switch is on. With
+    `set=edgeGrime:0` the 5.3 MB and the ~350 ms above are not spent; the
+    ball and the robot never had a use for them.
+
+### D26. Avatars: suits and fedoras, faceted rather than blocky `DECIDED`
+
+- Every figure wears a suit and a fedora. Suit AND hat are the player's
+  colour (the 16 `player.*` entries, D12); shirt and tie are fixed palette
+  colours `DEFAULT`.
+- **Skin:** each player also gets a skin tone, handed out by the server from
+  a realistic range of human skin colours (new palette entries, appended).
+  The welcome and `playerJoined` messages carry it: `feat(netcode)!`.
+- **Style:** inspired by Superhot: low poly and faceted, natural human
+  proportions (tapered limbs, shoulders, a waist), crisp facets rather than
+  bevelled boxes. Still the rigid-bone rig of A4 and one instanced draw;
+  about the current 1 364 triangles, at most about 2 000.
+- Replaces the "as implemented" figure of D12.
+- **As implemented (2026-12-06):** 1 072 triangles (was 1 364). Every
+  part is a `loft()` (new in `src/bake/thin.js`): a closed solid through
+  rings of eight corners (a rectangle with its corners cut by 30%), written
+  as triangles directly; no grid and no mesher, so every edge is crisp and
+  the count is what the rings say. A jacket with hem, waist, chest, padded
+  shoulders (0.58 m across) and a collar; a V of shirt, a tie and two
+  lapels laid over its front, each at least 5 mm proud; trousers;
+  shoes lofted heel to toe; hands flat across, below a shirt cuff; a
+  faceless head with chin, jaw and cheekbones; a fedora with a twelve-corner
+  brim (sides up, front dipped), a crown pinched at the front and dented on
+  top, and a band. 1.95 m to the top of the hat. The skeleton and the clips
+  are unchanged. Look decisions `DEFAULT`: shirt and shirt cuffs
+  `paint.white`; tie, hat band and shoes `paint.black` (so on a
+  `player.black` suit the tie disappears); the brim is in the suit colour.
+  **Skin:** nine entries appended to the palette, `skin.ivory` to
+  `skin.ebony`, the Monk Skin Tone Scale (ten published steps of real skin)
+  minus its second step, which is next to the first; plus a `skin`
+  placeholder that the shader replaces, like `player`. The server draws a
+  tone at random per player (two may share one), after the spawn point so
+  seeded tests keep their draws; the wire carries `skin: '#rrggbb'` in
+  `welcome`, its roster and `playerJoined`, and the client uses the nearest
+  `skin.*` entry (a figure without one gets the middle tone). Per vertex a
+  `slot` (own entry, suit, skin), per instance a suit entry and a skin
+  entry: still one instanced draw. Checked by eye on the bake's sheets and
+  in the game at noon and at night with 15 players (one browser and 14
+  idle WebSocket clients); at the 8 m follow distance the figures read as
+  men in suits and hats. Under the world's four light bands a slightly
+  downward-facing facet can fall a band lower than its neighbour, and the
+  colormap's shade rows shift hue, so a `player.lime` suit can show lime
+  jacket over khaki trousers in some light; that is the world's lighting,
+  left as it is.
+
+- **As implemented (2026-12-06), skin after the critics' review:** the
+  colormap dimmed skin like everything else and then drained and tinted
+  it with the mood, so `skin.ivory` came out a blue-grey (888f90 on the
+  noon keyframe's row 8) and pale figures read as grey mannequins. The
+  `skin.*` entries are now only dimmed (`src/bake/colormap.js`), keeping
+  their hue in every mood: ivory at noon is 928c87 to d6cec6, honey
+  7f6f57 to bba482. A test holds every skin entry to red >= green >= blue.
+  Seen at noon: the face and hands read as skin.
+
+### D27. Emotes: 1 waves, 2 does push-ups `DECIDED`
+
+- Wave plays once (about 2 s); push-ups loop. Moving, jumping or another
+  emote cancels an emote. Physics is unaffected: the capsule stays upright,
+  only the drawn figure lies down.
+- **Wire:** the client announces an emote and the server relays it to
+  everyone else, stamped with server time so remote figures start it in
+  step with their interpolated position. A remote figure's emote also ends
+  when its interpolated velocity is non-zero, so no "cancel" message is
+  needed. `feat(netcode)!`.
+- Keys: the digit row and the numeric keypad `DEFAULT`.
+- **As implemented (2026-12-06):** two clips in `assets/avatar/animations.js`.
+  `wave` is one-shot, 2 s: the right arm rises to the side, the forearm
+  waves four times (25 degrees either way, 2 Hz), and it starts and ends in
+  the idle's first pose. `pushups` loops, 1.6 s each: the figure leans about
+  its hips from 71 to 85 degrees off upright, the shoe tips are put on the
+  floor and a small two-bone `reach()` puts the fingertips on it; lowest
+  point -8 mm to 0, highest 0.63 to 1.02 m in every frame (tested). The hips
+  are over the capsule's axis at the top, the head toward the way it faced.
+  Wire: client `{ type:'emote', emote }`, relay `{ type:'emote', playerId,
+  emote, serverTime }`; the server drops an id not in `EMOTES` and any emote
+  within `EMOTE_MIN_INTERVAL` = 0.25 s of the player's last `DEFAULT`; the
+  relay goes to everyone but the sender. Decisions `DEFAULT`:
+  "moving" is "velocity not exactly 0" on both sides (the local predicted
+  velocity, a remote's interpolated one: either snapshot of the bracketing
+  pair), which covers walking, falling and jumping without naming the jump
+  flag; an emote key pressed while moving is ignored (not started, not
+  sent); pressing an emote again restarts it; while an emote plays the
+  figure keeps the facing it began with, so the camera can orbit to watch
+  it. Checked in the game with headless clients playing each emote seen
+  from a browser: the remote push-ups lie on the floor, shoes and hands
+  on it; the wave raises the right hand. The local key path is covered by
+  unit tests only (a headless browser cannot press keys).
+  Fixed after review: the server stamps an emote when it arrives, but the
+  last inputs of the stop are still in its queue (2 ticks, up to 8), so a
+  player who pressed 1 just after stopping was still moving at the stamp
+  and every remote cancelled the emote at once. A remote now starts a
+  relayed emote at the first frame at or after its stamp where it stands
+  still, and drops it if that has not happened 0.5 s after the stamp
+  (`EMOTE_START_WINDOW` in `client/remote-players.js`) `DEFAULT`.
+  Later (2026-12-06): the debug script letters `1` and `2` press the emote
+  keys once at the start of their step (`client/debug.js`), so a headless
+  client can wave in a screenshot; the local path is now seen in the game
+  (a local figure waving in the server room), not only in unit tests.
+
+- **As implemented (2026-12-06), late joiners:** an emote was relayed once
+  and stored nowhere, so someone who joined while another player did
+  push-ups saw them standing. The welcome roster now carries each
+  player's last emote, `{ emote, serverTime }`, while it may still be
+  playing (they stood still within `EMOTE_START_WINDOW` of it and have
+  not moved since; the window moved to `shared/protocol.js`), and the
+  client starts it as far into its clip as the render time is past the
+  stamp, so a wave long over does not replay (`feat(netcode)!`).
+
+### D28. Ladders are climbable `DECIDED`
+
+- **Mechanism:** a ladder is a volume in the scene data (an oriented box and
+  the direction you face to climb it). A player whose capsule is inside a
+  ladder volume and who holds W (or S) moves up (or down) at a climb speed
+  of about 3 m/s `DEFAULT`, with no gravity; on the ladder with no input
+  they hang still. Leaving the volume at the top with forward input puts
+  them on the floor above; walking off at the bottom ends the climb.
+- **No new motion state:** being on a ladder is a function of the position
+  and the level, as "grounded" is a function of vy. The ladder volumes go
+  into `<scene>.json` and into the level, and into `level.hash`, so a
+  client and server with different ladders see a LEVEL MISMATCH rather
+  than silent corrections. Remote figures are drawn climbing when they are
+  inside a ladder volume (the client has the level), so the state message
+  does not change.
+- Every ladder that is drawn becomes climbable where it leads somewhere or
+  is fun to climb (the Root's, the alley's ladder to nowhere, the garden's
+  tank).
+- Changes the per-tick contract in `shared/`, so it is a `feat(shared)!`
+  and needs prediction and acceptance tests on a ladder.
+- **As implemented, the climb clip (2026-12-06):** `climb` in
+  `assets/avatar/animations.js` (selected by `client/avatars.js` since the
+  note "the climb, played" below). Facing the
+  ladder (+Z), hands on rungs at z = 0.42 and feet at z = 0.25, rungs 0.3 m
+  apart; left hand with right foot, then the other pair. Each limb grips
+  for half a cycle (sliding down one rung in the figure's space as the body
+  rises) and reaches up for the other half, so one cycle is 0.6 m of
+  climbing; `duration` is 0.2 s, that at 3 m/s. The runtime should advance
+  its phase by height climbed / 0.6 m, as the run advances by distance,
+  and freeze it when the player hangs still. The feet stand 0.15 to 0.45 m
+  above the figure's origin; where the figure is drawn on the ladder is the
+  runtime's choice.
+
+As implemented (2026-12-06), the data (stream "room"): a scene, or a Sump
+fragment, lists `ladders: [{ name, at: [x, y, z], yaw, width, height }]`
+in world metres: `at` is the foot (the middle of the bottom rung line, at
+the floor the climb starts from), `yaw` the way a climber faces, `width`
+across (0.8), `height` up to the floor the top delivers onto; the volume
+reaches 0.9 m from the rungs back towards the climber and 0.1 m past them.
+`composeScene` concatenates the fragments' ladders. Three entries:
+`root-ladder` (C: balcony +6 to the server room's door at +12),
+`alley-ladder` (A1P: lane to the bricked-up doorway at 9 m, where there
+is no floor, so the climber hangs at the top `DEFAULT`; its missing bottom
+metre does not stop the climb), `garden-tank-ladder` (G: roof +9 to the
+tank's top at +12). The tenement's drop ladders are pulled up and lead
+nowhere reachable: no entry.
+
+- **As implemented (2026-12-06).** A scene (or a Sump fragment) lists
+  `ladders: [{ name, at, yaw, width, height }]`: `at` the foot (middle of
+  the bottom rung line, on the floor), `yaw` the way the climber faces,
+  `height` up to the floor at the top. The bake writes them into
+  `<scene>.json` and stops if the foot has no ground or if 1 m past the
+  rungs at the top there is no floor with room for a player. `level.ladders`
+  is in `level.hash` (a level without ladders keeps its old hash).
+  `ladderAt(ladders, position)` in `shared/level.js` is the one test of
+  "on a ladder": the capsule's middle within the ladder's width, 0.9 m back
+  from the rungs to 0.1 m past them, and the FEET between the foot and the
+  top floor. Movement (`shared/movement.js`, "Ladders"): W up and S down at
+  `CLIMB_SPEED` 3 m/s, no key hangs still (a fixed point), and a moving
+  climber is drawn in to 0.3 m behind the rungs. Measured on the test
+  tower (3 m): 30 ticks of climbing, then W carries the climber level over
+  the edge (below). Prediction against a crowded server that also climbs, and
+  held inputs on the ladder, replay with `largestMismatch` 0; an acceptance
+  scenario on a mesh level has zero corrections.
+  - `DEFAULT` **The foot is floor.** Within 0.25 m (`LADDER_FOOT`) of the
+    foot a player walks as anywhere else, and only W while facing the
+    ladder within 60 degrees starts a climb. Without it, a climber at the
+    bottom could not walk away backwards (S only pressed them into the
+    floor), and walking along a wall past a ladder with W held lifted the
+    player up it.
+  - `DEFAULT` **A and D move along the ladder** at 3 m/s (left and right as
+    seen facing it), and carry the climber off its side, where they fall.
+    That is the only way to let go half way up.
+  - `DEFAULT` **Space on a ladder does nothing.** A push-off would land back
+    inside the volume a tick later and be caught, unless being on a ladder
+    were remembered, which is new motion state. A jump at the foot rises
+    past 0.25 m and the ladder catches the player, who then hangs; that is
+    the one surprise of the rule, and S takes them down in two ticks.
+  - `DEFAULT` **Over the top** (fixed by the review of 2026-12-06). The
+    volume reaches 0.2 m (`LADDER_OVER_TOP`) above `height`; once the feet
+    are past `height`, W carries the climber forward, level, at 3 m/s
+    instead of up. They leave the volume standing on the edge of the floor
+    above, about 0.2 m past the rungs, rising 0 m. As first built they
+    left the top still rising at 3 m/s, rose 0.41 m and were in the air
+    0.6 s; with W held they came down over 4 m past the rungs, right over
+    the test tower's 4 m roof, and would have gone over the garden's rain
+    tank (about 2 m deep) and dropped 9 m. On a ladder that leads nowhere,
+    W now presses the climber into the wall at the top (they used to bob
+    half a metre above it).
+  - `DEFAULT` **A ladder to nowhere says `nowhere: true`** in the scene
+    data (not in the hash; since the note below it is also in
+    `<scene>.json` and the level, for the drawing). The bake checked
+    every ladder for a floor at the top, so it would have stopped on the
+    alley's ladder to nowhere, which this decision names as climbable.
+    `scenes/sump/A1P.js` (world stream) must add `nowhere: true` to
+    `alley-ladder` when the streams meet, or `npm run bake` stops with a
+    sentence that says so.
+  - The bake's foot check allows the ground at most 2 cm
+    (`CHARACTER_SKIN`) below `at`: a foot written 2.5 to 5 cm above the
+    floor passed the old 5 cm tolerance but could not be climbed from it.
+  - **Getting on at the top:** back off the floor above the ladder; the
+    player drops into the volume and is caught. Or stand on the very edge,
+    over the rungs, and press S. There is no "grab" key.
+  - A hanging climber has velocity (0, 0, 0), so `isGrounded` is true for
+    them. Animation must call `ladderAt` first (a remote climber is
+    recognised the same way from the interpolated position).
+  - The test yard has a 3 m tower with the ladder (`scenes/testyard.js`);
+    the Sump's ladders are the world stream's (fragments' `ladders`).
+
+- **As implemented (2026-12-06), the climb, played and checked on the
+  baked Sump.** `client/avatars.js` draws any figure, local or remote,
+  whose position `ladderAt` puts on a ladder with the `climb` clip: it
+  faces the ladder's yaw, an emote ends, and the phase is the feet's height
+  above the foot / 0.6 m, so it freezes while the climber hangs and runs
+  backwards going down. The figure is drawn 0.42 m behind the rungs (the
+  clip's hands) whatever the capsule's distance from them.
+  - `DEFAULT` **Within 5 cm of either end the figure is not climbing**
+    (`CLIMB_DRAW_MARGIN`): at the foot a player who stands in the volume
+    plays idle or run, and one who has stepped over the top plays idle on
+    the floor above. A ladder to nowhere has no top end, so its `nowhere`
+    flag now goes into `<scene>.json` and `level.ladders` (still not hashed).
+  - **Fixed: the climb down from the rain tank.** Its rungs stand 0.07 m in
+    front of the tank's collision box, and the pull to 0.3 m behind the
+    rungs held a climber going down on the tank's top edge (feet stuck at
+    11.92, S held). Going down, the pull now goes only to one capsule radius
+    behind the rungs (`fix(shared)!`); `test/character.test.js` has the
+    case on a ladder 0.07 m off its wall.
+  - **Checked with `scripts/walk.mjs`** (the shared physics on the baked
+    level, written for this; docs/looking.md): from the balcony W climbs
+    the Root's ladder to the door (feet 12.00 in the room), the room can be
+    walked round, and S at the sill goes back down to the balcony (feet
+    6.00). The alley ladder climbs to 9.06 and hangs; A lets go, S goes all
+    the way down. The tank ladder goes up and, after the fix, down. W held
+    at the very top of the Root's ladder, facing out of the door, steps the
+    climber onto the sill; W held facing the ladder on the sill takes them
+    back over the edge, which is "W is up", not a fault.
+  - **Checked in the game** with two headless Firefox clients on one
+    server (`scripts/shot.mjs`): one climbing, waving and kicking the ball,
+    the other watching. The watcher's corrections stayed 0 in every run;
+    the climber had 2 to 21 corrections per run, with `largestMismatch` at
+    most 0.2 m. Replaying the climber's inputs in Node on a server world
+    (with the ball and the feet) and on a lone client world gives
+    identical states every tick, and the server counted as many held
+    inputs as the client counted corrections: they are late inputs from a
+    headless browser, not a divergence. Screenshots: the local and a
+    remote figure on the alley ladder in the climb clip, a remote one on
+    the Root's ladder with the door above, the room by day and by night.
+    Not seen: the push-ups in the room at night (the picture caught the
+    figure standing).
+
+- **As implemented (2026-12-06), letting go sideways:** with only A or D
+  held, a climber who slid off the side of a ladder left it with
+  velocity.y exactly 0, which is standing: the next tick Space jumped
+  them from mid-air (walk.mjs on the alley ladder: feet 4.5 m above the
+  lane, then up to 5.10). A climb with A or D alone now leaves velocity.y
+  at one tick of gravity, so whoever lets go is falling from the first
+  tick (`fix(shared)!`). Hanging still is unchanged, (0, 0, 0).
+
+### D29. The Root's server room `DECIDED`
+
+- The ladder on the stack's north face starts at the catwalk balcony
+  (world +6) and now ends, about 6 m up, at a white, rounded, ship-like
+  door just above the pale ledge (the "thin white ring", local 13, world
+  +12). It no longer reaches the rim. The ladder is reached only from the
+  balcony.
+- Through the door, a makeshift server room fills the hollow shaft (5.5 m
+  across) from the door's sill up to just below the white and red warning
+  bands (local 19), so its ceiling is there and the top of the stack looks
+  exactly as before. Racks, cable runs, a desk, status LEDs, the fig's roots
+  breaking in through the cracks.
+- The stack's collision becomes hollow where it must (the door, the room).
+- **Trade-off accepted:** inside a 5.5 m room the camera (8 m back) is
+  pulled in by camera collision to about 2 m.
+
+As implemented (2026-12-06), stream "room": `ROOM` and `DOOR` in
+`assets/root/_plan.js`; `root/stack.js` cuts the door and the room;
+`assets/root/server-room.js` furnishes it; `scenes/sump/C.js` places it,
+names the point `server-room` (world 0, 12, 0) and the view
+`server-room-view`. The room's floor is the top of the pale ledge (world
++12) so the door's sill is flush with the ledge a climber steps onto; its
+ceiling is at +17.5, half a metre under the white band, black on top like
+the mouth. The door is 1.3 x 2.4 m with 0.3 m chamfered corners, not
+rounded `DEFAULT`: a chamfer is a plane the mesher bakes exactly, a 0.3 m
+round on the 0.25 m grid comes out as steps; a white tube frame round it
+and a white leaf held open outward (110 degrees, east side) make it read
+as a ship's bulkhead door. The ladder's rails moved from 0.2 to 0.35 m off
+the wall so they clear the ledge's 0.25 m lip; they flare round the door
+and end as handholds; the cage's hoops stop below the ledge. The stack now
+collides as its drawn shape (lower wall, ledge, upper shaft, bands) less
+the room and the door, on a 0.25 m grid (the ledge is reachable now):
+60 -> 1 074 collision triangles. Five racks against the walls (LEDs in
+`led.green`, `led.red`, `neon.amber`, `neon.blue`), a plank-on-crates desk
+with two monitors (`screen.blue`, `screen.green`), a `lamp.cool` strip
+light, cable tray, cables and a feed in over the door, fig roots in
+through the two cracks and down from the ceiling: no palette entry was
+added. Racks and desk collide; the floor, walls and ceiling are the
+stack's collision; the middle of the room is left open for the camera.
+Numbers: the Sump 296 962 -> 297 848 triangles to draw (2 152 under the
+300 000 budget), 14 048 -> 15 134 to collide with. Checked with the
+shared physics on the baked level (a player stands on the room floor at
+y 12.000, walks in from the ledge, is stopped by racks and desk, drops
+off the ledge to the balcony walking out) and by screenshots from the
+balcony and inside at night. A side effect: a player on the ledge (0.5 m
+deep) can walk round the stack on it; falling off lands on the balcony.
+
+- **As implemented (2026-12-06), the floor:** its top is `wood.dark`, not
+  `plywood`. With no shadows, a floor under a ceiling is lit like open
+  ground, and the pale boards were the brightest thing seen through the
+  door, day and night; dark boards leave the strip light, the LEDs and
+  the monitors as the room's light.
+
+### D30. A soccer ball `DECIDED`
+
+- One ball, a dynamic Rapier body on the SERVER only. It collides with the
+  static level, and players' capsules push it (a kinematic body pushes a
+  dynamic one); the ball never blocks a player, so player prediction stays
+  exact (the character still collides only with fixed colliders, and the
+  client's world gains nothing). D20 holds.
+- The state message carries the ball's position and velocity
+  (`feat(netcode)!`). The client draws it extrapolated to the estimated
+  server "now", so a kick shows about one round trip late (around 0.1 s,
+  about 1 m of running into the ball) and a bounce may pop briefly.
+- **Rejected:** a local predicted kick blended to the server (instant feel,
+  ~150 more lines); interpolated like remote players (0.3 s late kicks).
+- **Revisit when:** kicks feel late in play. The local kick is the upgrade.
+- The ball returns to its spot if it falls below `FALL_RESET_Y` or leaves
+  the plaza `DEFAULT`.
+
+As implemented (2026-12-06), the mesh: `assets/props/soccer-ball.js`, a
+truncated icosahedron (12 black pentagons, 20 white hexagons, 116
+triangles) written as triangles, since the grid cannot hold a 22 cm
+polyhedron. Its edge middles lie at 0.11 m; the vertices are 2% further
+out, the face centres 4 to 7% further in. Nothing collides.
+
+**As implemented (2026-12-06), server, wire and client data** (drawn since: "drawn", below).
+
+- `src/server/ball.js`: a dynamic body, radius 0.11 m, 0.43 kg, a hollow
+  shell (inertia 2/3 m r^2), restitution 0.7 with the Max combine rule
+  (about half the drop height back), friction 0.6, linear and angular
+  damping 0.5 (a ball at 13 m/s rolls about 25 m), CCD. Its spot is the
+  scene point `ball-spot` if the scene has one (none does yet), else 2 m in
+  front of the first spawn point: on the Sump it rests on the court floor at
+  (0, -0.89, 6). `createLevel` now keeps the scene's `points` (not hashed).
+- **Leaves the plaza** `DEFAULT`: only the fall rule. The way out of the
+  Sump is the overlook's drop, which ends below `FALL_RESET_Y`. A ball that
+  stops somewhere unreachable stays until the server restarts.
+- **The contact margin** `DEFAULT`: Rapier finds a contact only between
+  colliders within 2 mm at the start of a step. A capsule at 10 m/s moves
+  0.33 m a tick, so it met the ball a tick late with its rounded bottom
+  over it, pressed it into the floor and walked through it (in about half
+  the run-ups). The server world's prediction distance is 0.4 m; a run-up
+  now sends the ball off at 11 to 14 m/s.
+- **The foot** (added by the break-it review): the capsule meets a ball
+  0.22 m tall with its lower half-sphere, whose centre is 0.52 m up, so it
+  pressed the ball into the floor at about 42 degrees. A rolling ball slows
+  below 10 m/s, so a player chasing a ball they kicked caught up with it
+  and ran over it (7 of 17 straight chases on a flat floor; in one it shot
+  out backward under the player). On the server each character now carries
+  a cylinder as wide as the capsule, from its bottom to the half-sphere's
+  centre (`addFoot` in `server/ball.js`): 0 of 17 run over, and the player
+  dribbles the ball. A run-up now sends it off at 13 to 17 m/s. The 0.4 m
+  margin is still needed (without it 2 of 17 run-ups pass through the ball).
+  The feet cost about 0.015 ms a step for 20 players. They are colliders of
+  kinematic bodies, so the character's ONLY_FIXED queries never see them;
+  the bit-for-bit test in `test/ball.test.js` still passes.
+- **Wire**: `state.ball = {x,y,z,vx,vy,vz,qx,qy,qz,qw,wx,wy,wz,air}`. Beyond
+  the decision: the angular velocity (`wx wy wz`), so the client can turn
+  the ball between states instead of in 10 Hz steps, and `air` (a ray down
+  from the ball's centre finds no level within 1.5 radii), so the client adds
+  gravity only in flight; on a ramp it would otherwise sink the ball.
+- `src/client/ball.js`: the newest state's ball, extrapolated to
+  `clock.serverNow()`, at most 0.25 s. `main.js` puts it in the features
+  context as `ball`; a drawer calls `ball.current()` once a frame.
+- **Proof that it moves nobody**: `test/ball.test.js` runs a game in which
+  two players kick the ball about for 12 s, and a lone world without it on
+  the same applied inputs: identical states every tick, on boxes and on a
+  triangle mesh (with the movement filter widened to `EXCLUDE_KINEMATIC` it
+  fails at tick 10). The acceptance test has a run into the ball with no
+  corrections; the drawn ball was at most 0.66 m from the server's (0.91 m with the foot, above, until the kick takes the ball off the edge of the flat floor).
+- **Cost**, the Sump with 20 players and the ball kicked every 2 s:
+  `world.step()` 0.10 ms instead of 0.05 ms, the snapshot's ray 0.01 ms per
+  broadcast, against about 5 ms for the whole tick. A sleeping ball costs
+  nothing measurable.
+
+**As implemented (2026-12-06), drawn.** `src/client/movers.js` draws the
+baked ball where `client/ball.js` puts it, turned by its quaternion, lit by
+the world's lighting code on the world's light like the avatars (one
+material shared with the robot, D31; its vertex shader turns the normal by
+the object's matrix). Hidden until the first state. Seen at noon and at
+night in the game: white with black pentagons, dimming with the court.
+- **The spot** `DEFAULT`: the fallback 2 m in front of the first spawn,
+  (0, 6), is inside a shrub of the grove ring and the ball could not be
+  seen. `scenes/sump/C.js` now has the point `ball-spot` at (0, -1, 7), 1 m
+  in front of that spawn, on open court floor.
+- **Played (2026-12-06):** a scripted headless client ran into the ball
+  and pushed it from the spot round the court ring to about (-6.3, -1.8)
+  while a second client watched; the watcher's `debugState().ball` agreed
+  with the kicker's, and the watcher had 0 corrections. The ball is not
+  visible in the watcher's screenshots of that run (the reason was not
+  found: off screen or too small), so the drawing was not checked again.
+
+- **As implemented (2026-12-06), a speed cap:** a crowd chasing the ball
+  pressed it against the level or their feet and the solver threw it out
+  at 21 to 35 m/s (the netcode critic: 4 and 40 chasers), and a client
+  extrapolates it for up to 0.25 s. `ball.settle()` now slows anything
+  faster to 18 m/s, the top of the measured kicks.
+
+- **Changed by the maintainer (2026-12-06, after the run):** the ball is
+  1 m tall (radius 0.5 m; mass and bounce unchanged, so it moves like an
+  inflatable) and starts in the service trench, on the point `ball-spot` of
+  `scenes/sump/TF.js` (10 m east of the footbridge). The notes above that
+  give 0.11 m and the court are the first version.
+
+### D31. A street-cleaner robot on the service lane `DECIDED`
+
+- A waist-high utility robot with brushes and an amber beacon drives the
+  square service lane round the Root at about 1.5 m/s, slowing to turn at
+  the corners.
+- Purely visual: players and the ball pass through it. Its position is a
+  function of the server time (the clock estimate the day already uses), so
+  every client draws it in the same place with no wire change and the
+  server knows nothing of it.
+
+As implemented (2026-12-06), the mesh and the route: `assets/props/street-cleaner.js`
+is 0.8 m wide, 1.1 m long and 1.11 m to the top of its `neon.amber`
+beacon, 1 558 triangles, `collision: false`. The brushes are static. The
+route is four points in `scenes/sump/SO.js`, `robot-route-0` to `-3`, the
+lane loop's corners on its centre line at (16, 0, -16), (16, 0, 16),
+(-16, 0, 16), (-16, 0, -16), in the direction the lane's arrows run.
+
+**As implemented (2026-12-06), drawn and driven.** `src/client/movers.js`:
+- `createRoute(corners)`: a pure function of the server time. Each corner
+  is rounded by an arc of 2 m tangent to both sides, its heading turning
+  evenly along it (a turn while driving, not a pivot); the arcs at
+  0.5 m/s, the straights at up to 1.5 m/s, braking and speeding up at
+  0.5 m/s^2 (2 m and 2 s each way). On the Sump a lap is 105.1 s; the pose
+  at t is the pose at t modulo that. The 2 m arc cuts a corner by 0.83 m
+  at its middle, so the 0.8 m robot stays inside the 4 m lane. The corners
+  come from the page's level (`client/load-level.js` now keeps the scene's
+  points, as the server's did). Every client evaluates it at its clock's
+  estimate of the server time; hidden until the clock has synced. No wire
+  change, no server code.
+- Drawn with the ball's material (D30, above), its +Z toward its heading.
+- **The beacon's glow**: halos could include it cheaply. `world.halosFor()`
+  makes the halos of the robot's own mesh in its coordinates and the halo
+  mesh is the robot's child; the halo shader now places its squares by the
+  mesh's matrix (the identity for the level's halos). Three halos (the
+  amber beacon and the two `lamp.white` headlights, which fall in two
+  2 m clusters), one more draw call, no work per frame. At night the
+  headlights' white glow is the stronger of the three.
+- Cost: 1 558 + 116 triangles, three draw calls (robot, ball, halos).
+- Tests: `test/movers.test.js` (continuity of place, heading and speed,
+  across the loop point too; the period; the turn speed at the arc's middle
+  and the cruise at a side's middle; both drawn against a real world).
+
+- **As implemented (2026-12-06), the halo up close:** from 2.3 m the
+  beacon's halo washed a quarter of the screen white. Every halo now fades
+  as the camera comes near it, from 4 m to nothing at 1.5 m
+  (`client/halos.js`, `NEAR_FULL`), in metres so a big sign is whole from
+  10 m. Seen at night from 2.1 m: the robot's lights, no wash.
+
+### Unused assets placed `DECIDED`
+
+The assets no scene placed (`depot/kei-truck`, `kit/shell`, `kit/catwalk`,
+`kit/low-wall`, and the demo assets `kiosk`, `boulder`, `lamp-post` and
+`cable`) go into the Sump, crowded if need be. The greybox primitives stay
+out. This reverses the report's defect 11 for the kei truck ("dead, delete
+it").
+
+As implemented (2026-12-06): one new fragment, `scenes/sump/extras.js`
+(it owns no zone, like `props`), places each asset once: the kiosk closes
+the market lane's south end, door up the lane, in the dead corner between
+the catwalk portal, the west wall and the overlook railing (6 x 4 m, one
+metre shallower than its default, so 1.5 m stays between its front and the
+lane's south lamp); the depot's kei truck (cream, tarp load) is parked on
+the strip between the apron and the trench, 2 m clear on both sides; a
+one-storey `kit/shell` is a lock-up shop in the corner between the shed's
+south end and the basin wall, its shop front and an amber name board facing
+the overlook, low enough that the cyan sign on the basin wall shows over
+it; a `kit/catwalk` 7.5 m long and 1.5 m wide is a maintenance gallery 3 m
+up along the shed's front, south of the roller door, on two posts that are
+`kit/low-wall` pieces 0.5 m long and 2.75 m tall (nobody reaches it; it is
+dressing); the demo lamp stands at the shop's corner with the demo cable
+strung to it from the shop's parapet; two boulders (size 1, not the
+default 1.6) sit on the overlook, one by the east end bench and one between
+the lamp and the telescope west of the Root's axis. Nothing enters a lane
+volume of the blockout. Measured: 292 482 -> 296 962 triangles to draw
+(kei truck 1 818, lamp 900, catwalk 644, boulders 316 and 288, kiosk 264,
+the rest under 100 each) and 13 044 -> 14 048 to collide with; every scene
+check passes. Walked with the shared physics in Node on the baked level
+(the same code the server runs): the market's south end round the kiosk to
+the grove, into the kiosk and out, the depot apron to the overlook past the
+shop and lamp and back, under the gallery, both sides of the truck along
+the north strip to the east trench ramp, and the overlook past both
+boulders: all arrive. In the game a scripted walk from a court spawn to the
+overlook ended with 0 corrections. The smaller boulders and one copy each
+are the triangle budget's doing: 3 000 are left for everything else tonight.
 
 ---
 
@@ -1023,7 +1778,18 @@ broadcast under 0.5 ms.
 
 ### Constraints from the current movement code
 
-- There is no jump. Level changes are ramps and stairs, which the
+- Space jumps (D23, 2026-12-06): the feet rise 0.6 m, and with a 0.35 m
+  step off a caught edge a jump reaches anything up to about 0.95 m. That
+  is under every 1.1 m railing from the floor, but a prop 0.5 to 0.9 m
+  tall beside a railing is a step onto it (D23, "the railings of the
+  baked Sump, played"): keep such props about 2 m from railings in new
+  layout work.
+- Ladders climb (D28): a ladder is listed in the scene data, needs ground
+  at its foot and, unless it says `nowhere: true`, a floor with 2 m of
+  headroom 1 m past the rungs at its top; the bake checks both. A climber
+  rises at 3 m/s, so a 6 m ladder takes 2 s, and steps off the top level
+  (the Root's 2.4 m door is tall enough).
+- Level changes are otherwise ramps and stairs, which the
   kinematic controller (D19) climbs. Stairs are still drawn as steps and
   collide as ramps where possible, because that is smoother for the camera
   and cheaper to simulate; auto-step covers kerbs and the sunken court's
@@ -1104,6 +1870,25 @@ should not start on an unverified base.
 ## 9. Measured costs
 
 To be filled in during phase 8, on the reference machine at 1080p.
+
+**Server tick, by player count** (the netcode critic's harness on
+2026-12-06: the real `createGame` on the baked Sump, fake sockets, a
+quarter of the players each wandering and jumping, climbing, starting at
+a ladder top, or chasing the ball). Budget: 33 ms a tick.
+
+| Players | Mean | p95 | Max |
+|---|---|---|---|
+| 20 | 5.4 ms | 8.8 ms | 17.3 ms |
+| 50 | 13.6 ms | 20.7 ms | 35.8 ms |
+| 100 | 25.8 ms | 34.0 ms | 42.7 ms |
+
+`world.step()` is 0.9 ms of a 100-player tick (the ball about 0.4 ms of
+it); the rest is the players' movement, and pushing against walls (where
+`moveIsSound` asks the controller again) is the expensive case, as
+section 6 records. Movement got no slower in the 2026-12-06 run (100
+walkers: 50.3 ms before, 54.0 / 51.4 ms after). Plan for about
+**60 players** a server until that path is profiled; nothing enforces it.
+`DECIDED` 2026-12-06: the maintainer accepted 60.
 
 | Feature | Frame time off | Frame time on | Delta | Verdict |
 |---|---|---|---|---|
@@ -1327,3 +2112,39 @@ the figure is lit by the world's code (D12).
   - D21's revisit trigger has fired (C1).
   - The overlook gained a gondola, a cliff and lit towers (A5).
   - Section 9 is still empty.
+- 2026-12-06: the maintainer played the Sump on a staging server
+  (multiplayer, networking and frame rate better than expected), answered
+  parts of the overnight report, and chose the next round: D23 to D31 and
+  the placement of unused assets. On three known blemishes they wrote "not
+  enough of a problem to deliberately fix": the oversized fruit and trench
+  leaves, the camera passing into foliage, awnings and pipes, and the
+  magenta on double-sided panels in preview sheets. The report itself was
+  then deleted; `git show 8f42f81:overnight-report.md` prints it. D2, D11,
+  D12, D13 and D15 are changed by these decisions, as their entries say.
+- 2026-12-06 (night): the second overnight run built D23 to D31 and the
+  unused assets on branch `overnight/2` (not pushed), in four streams on
+  worktrees, each builder followed by an agent told to break its work:
+  `net` (jump, ladders, the ball on the server), `av` (suits, skin tones,
+  emotes, the climb clip), `look` (D24's removals, D25's controls) and
+  `world` (the server room, the ladders' data, the extras fragment, the
+  ball's and robot's meshes and route); then one integration pass drew the
+  ball and the robot and wired the climb clip, and critics played
+  and measured the merged game. Every decision above has its "as
+  implemented" notes; `overnight-report.md` is the briefing. Wire changes
+  (old clients cannot talk to new servers): `jump` in the input, `skin`
+  and a running emote in the roster, `emote` messages, `ball` in every
+  state. Not done: the CLAUDE.md map was left to the maintainer (the
+  report lists the lines that are now out of date).
+- 2026-12-06 (night): the critics' findings on the merged round, acted
+  on: letting go of a ladder sideways (D28), emotes for late joiners
+  (D27), night darkness on the sky and fog and lazy creases (D25), skin
+  hue (D26), the room's floor (D29), the ball's top speed (D30), halos
+  up close (D31), a new player spawning on a free point
+  (`server/players.js`), the server tick by player count (section 9),
+  and smaller clean-ups (one `STANDING_CENTRE`, `registerAvatars` gone,
+  docs).
+- 2026-12-06, after the second run: the maintainer accepted jumping onto
+  props and over railings (D23, the question it left open is closed) and
+  about 60 players per server; made the ball 1 m tall and put it in the
+  trench (D30); lowered `worldNoiseStrength`'s default from 0.8 to 0.6; set
+  `edgeGrimeWidth` to 0.001 to 0.01 m, default 0.005 (D25).

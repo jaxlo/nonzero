@@ -34,9 +34,12 @@
 //   at night; D22), computes a light amount in 0..1 from
 //   intensity * max(0, dot(normal, direction)) and uses level = light * 31;
 //   it adds no ambient COLOUR of its own.
-// - Alpha is 255 for emissive entries (neon) and 0 for all others. Emissive
-//   entries hold the same colour on all 32 levels, so the lookup needs no
-//   branch; alpha is there for effects that want to know (halos, D17).
+// - Alpha marks two kinds of entry (PLANT_ALPHA, EMISSIVE_ALPHA); it is 0
+//   for all others. 255 is emissive (neon): emissive entries hold the same
+//   colour on all 32 levels, so the lookup needs no branch, and the alpha is
+//   there for effects that want to know (halos, D17, test for exactly 255).
+//   128 is foliage (isFoliage()), for the world shader's plant glow (D25);
+//   a plant is otherwise shaded like any other entry.
 // - Entries beyond the end of the palette are transparent black.
 // - Time of day: shared/daytime.js gives the two keyframes and the blend
 //   weight. Either fetch both with texelFetch and mix them, or sample once
@@ -86,10 +89,33 @@
 // Emissive entries skip all of this: they are their palette colour scaled by
 // mood.glow on every level.
 //
+// Skin entries (skin.*) skip steps 2 and 3: they are only dimmed, so their
+// hue survives every mood. Pale skin has little colour to begin with, and
+// the moods' cool shade tints turned it grey: skin.ivory came out 888f90 on
+// the noon keyframe's row 8, a blue-grey, and the figures read as grey
+// mannequins (design.md D26 asks for the range of human skin).
+//
 // Everything here is plain arithmetic on its arguments (no clock, no random
 // numbers), so the same palette always bakes to the same bytes (D8).
 
 import { KEYFRAME_NAMES } from '../shared/daytime.js'
+
+// The alpha of an entry in the table (see the header). A shader tells them
+// apart with thresholds half way between: above 0.75 emissive, between 0.25
+// and 0.75 a plant, so the bytes could move a little without breaking it.
+export const EMISSIVE_ALPHA = 255
+export const PLANT_ALPHA = 128
+
+// Foliage, by the family of its palette name (the part before the dot):
+// leaves (all of them, the dead and autumn ones too: they are still a
+// plant's leaf), moss, lichen, algae, vines, ferns and grass. Bark, roots,
+// wood and flowers are not foliage. The fig and the other trees are built
+// from these names (docs/authoring.md), so they glow without a name of
+// their own.
+const FOLIAGE = new Set(['leaf', 'moss', 'lichen', 'algae', 'vine', 'fern', 'grass'])
+
+/** Whether a palette name is foliage, which the plant glow lights (design.md D25). */
+export const isFoliage = (name) => FOLIAGE.has(name.split('.')[0])
 
 export const COLORMAP_ENTRIES = 256
 // 32 levels: with the dither choosing between neighbours, steps this fine no
@@ -176,9 +202,10 @@ const mix = (from, to, t) => from + (to - from) * t
 /** Relative luminance (Rec. 709) of sRGB bytes: how much light the colour puts out. */
 const luminance = ([r, g, b]) => 0.2126 * toLinear(r / 255) + 0.7152 * toLinear(g / 255) + 0.0722 * toLinear(b / 255)
 
-/** One palette colour (already in OKLab) at light amount t in 0..1 under a mood, as sRGB bytes. */
-function shadeColour([L, a, b], mood, t) {
+/** One palette colour (already in OKLab) at light amount t in 0..1 under a mood, as sRGB bytes; `dimOnly` skips the drain and the tint (skin). */
+function shadeColour([L, a, b], mood, t, dimOnly) {
   const dim = mix(mood.shade, mood.lit, t)
+  if (dimOnly) return oklabToRgb(L * dim, a * dim, b * dim)
   const keep = dim * mix(mood.shadeColour, 1, t)
   const lightness = L * dim
   return oklabToRgb(
@@ -218,10 +245,10 @@ export function buildColormap(palette) {
       for (let level = COLORMAP_LIGHT_LEVELS - 1; level >= 0; level--) {
         let out = emissive
           ? oklabToRgb(colour[0] * mood.glow, colour[1] * mood.glow, colour[2] * mood.glow)
-          : shadeColour(colour, mood, level / (COLORMAP_LIGHT_LEVELS - 1))
+          : shadeColour(colour, mood, level / (COLORMAP_LIGHT_LEVELS - 1), name.startsWith('skin.'))
         if (above && luminance(out) > luminance(above)) out = above
         above = out
-        data.set([...out, emissive ? 255 : 0], ((keyframe * COLORMAP_LIGHT_LEVELS + level) * COLORMAP_ENTRIES + entry) * 4)
+        data.set([...out, emissive ? EMISSIVE_ALPHA : isFoliage(name) ? PLANT_ALPHA : 0], ((keyframe * COLORMAP_LIGHT_LEVELS + level) * COLORMAP_ENTRIES + entry) * 4)
       }
     })
   })
@@ -240,8 +267,8 @@ export function buildColormap(palette) {
  * band per keyframe stacked in KEYFRAME_NAMES order.
  *
  * That is the colormap's own memory order, so the picture is `data` made
- * opaque: the alpha channel, which marks emissive entries in the texture,
- * would otherwise hide every ordinary colour.
+ * opaque: the alpha channel, which marks emissive entries and plants in the
+ * texture, would otherwise hide every ordinary colour.
  *
  * @param {{data:Uint8Array, entries:number, lightLevels:number, keyframes:number}} colormap
  * @returns {{width:number, height:number, data:Uint8Array}} RGBA, row 0 at the top

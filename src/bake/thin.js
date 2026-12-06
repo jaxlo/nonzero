@@ -22,12 +22,14 @@
 //
 // HOW IT STAYS SAFE WITHOUT A MESHER. The argument for SDFs was that they
 // cannot produce an invalid surface. Hand-emitted triangles can, so the
-// module is kept to two shapes whose validity is easy to prove and to test:
+// module is kept to three shapes whose validity is easy to prove and to test:
 //
 //   tube   a regular polygon swept along a polyline
 //   panel  a quad, or a quad given thickness (a box)
+//   loft   a solid through a row of rings of corners (tapered prisms: the
+//          faceted body parts of the avatar, assets/avatar/parts.js)
 //
-// railing and grating are only arrangements of those two. Every solid they
+// railing and grating are only arrangements of the first two. Every solid they
 // produce is closed and wound outward; test/thin.test.js checks both for each
 // primitive (every edge is matched by its reverse; the signed volume is
 // positive).
@@ -473,6 +475,78 @@ export function grating(sizeX, sizeZ, { material = 0, spacing = 0.5, bar = 0.05 
     ))
   }
   return mergeMeshes(parts)
+}
+
+// ---------------------------------------------------------------------------
+// loft
+
+/**
+ * A closed solid through a row of rings: a tapered prism, or a faceted limb,
+ * torso or head when there are more than two rings.
+ *
+ * Every ring is a list of [x, y, z] corners, all rings with the same count,
+ * listed the same way round (corner k of one ring is joined to corner k of
+ * the next). Between two rings each pair of neighbouring corners makes a
+ * quad of two triangles, which need not be planar: that is the facet look.
+ * Each end is closed by a fan from the ring's centroid (so a ring should be
+ * convex seen along the loft), and the last ring's fan can be pulled to
+ * another point with `endCentre`: a pinched hat crown, a pointed tie.
+ *
+ * Which way round the corners go does not matter: the solid is turned
+ * outward afterwards by the sign of its volume. A ring that collapses to a
+ * point would make triangles of no area, which throws; end a shape on a
+ * small ring instead.
+ *
+ * Triangles: 2 * corners * (rings - 1) + 2 * corners.
+ *
+ * @param {number[][][]} rings  at least two rings of at least three [x, y, z] corners each
+ * @param {object} [options]
+ * @param {string|number} [options.material=0]  material name, or palette index 0..255
+ * @param {number[]} [options.endCentre]        where the last ring's fan meets; its centroid by default
+ * @returns {{positions: Float32Array, materials: Uint8Array}}
+ */
+export function loft(rings, { material = 0, endCentre } = {}) {
+  const n = rings[0]?.length
+  if (rings.length < 2 || !(n >= 3) || rings.some((ring) => ring.length !== n)) {
+    throw new RangeError('loft: needs at least two rings with the same number (at least 3) of corners')
+  }
+  const centroid = (ring) => mul(ring.reduce(add, [0, 0, 0]), 1 / n)
+  const out = []
+  for (let r = 0; r + 1 < rings.length; r++) {
+    for (let k = 0; k < n; k++) {
+      const j = (k + 1) % n
+      quad(out, rings[r][k], rings[r][j], rings[r + 1][j], rings[r + 1][k])
+    }
+  }
+  const first = rings[0]
+  const last = rings[rings.length - 1]
+  const start = centroid(first)
+  const end = endCentre ?? centroid(last)
+  for (let k = 0; k < n; k++) {
+    const j = (k + 1) % n
+    tri(out, start, first[j], first[k])
+    tri(out, end, last[k], last[j])
+  }
+  // Six times the signed volume (tetrahedra against the first corner). The
+  // triangles above share one winding, so one sign says whether all of them
+  // face in; a solid of no volume at all is an error.
+  const o = first[0]
+  let six = 0
+  for (let i = 0; i < out.length; i += 9) {
+    const a = sub(out.slice(i, i + 3), o)
+    const b = sub(out.slice(i + 3, i + 6), o)
+    const c = sub(out.slice(i + 6, i + 9), o)
+    six += dot(a, cross(b, c))
+    if (!(length(cross(sub(b, a), sub(c, a))) > SAME_POINT)) {
+      throw new RangeError(`loft: triangle ${i / 9} has no area; rings must not repeat or collapse to a point`)
+    }
+  }
+  if (six < 0) {
+    for (let i = 0; i < out.length; i += 9) {
+      for (let k = 3; k < 6; k++) [out[i + k], out[i + k + 3]] = [out[i + k + 3], out[i + k]]
+    }
+  }
+  return toMesh(out, material, 'loft')
 }
 
 // ---------------------------------------------------------------------------

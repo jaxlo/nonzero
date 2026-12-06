@@ -35,7 +35,13 @@
 //   lighting            colormap | multiply      how light picks a colour (D4)
 //   worldNoise          on/off                   noise anchored to surfaces (D2)
 //   worldNoiseStrength  0..2                     how strongly, in light bands
-//   grain               off | bayer | white | pulse   the screen-space dither (D2)
+//   worldNoiseLayers    0..1                     coarse layers where grime pools (D25)
+//   edgeGrime           on/off                   grime along the creases of the meshes (D25)
+//   edgeGrimeWidth      0.001..0.01 m            how wide that band is
+//   heightGrime         on/off                   grime building up toward the ground (D25)
+//   plantGlow           0..1                     foliage glows toward full bright (D25)
+//   nightDarkness       0..1                     how much darker the night is (D25)
+//   grain               on/off                   the screen-space Bayer dither (D2, D24)
 //   fog                 on/off
 //   halos               on/off                   the glow around emissive faces (client/halos.js, D17)
 //   timeOfDay           server | fixed           follow the server, or hold
@@ -47,20 +53,14 @@ import { decodeColormap } from '../shared/colormap-format.js'
 import { KEYFRAME_NAMES, colormapKeyframes, dayFraction, directionalLight } from '../shared/daytime.js'
 import { decodeMesh } from '../shared/mesh-format.js'
 import { createHalos, findHaloSources, haloStrength } from './halos.js'
-import { buildWorldAttributes } from './world-geometry.js'
-import { createWorldMaterials, setDefine, skyFill } from './world-material.js'
+import { buildWorldAttributes, buildCreases } from './world-geometry.js'
+import { createWorldMaterials, setDefine, skyFill, NIGHT_FADE } from './world-material.js'
 
 // Where the bake's output is served (public/baked/ in the repository).
 const BAKED_URL = '/baked/'
 
 // The stand-in for a level: [asset, x, z], spread around the spawn area.
 const DEMO_ASSETS = [['kiosk', 0, 9], ['boulder', -7, 4], ['lamp-post', 5, 5]]
-
-// The pulsing dither moves its matrix this many times a second: slow enough
-// to read as a flicker of the display, not as noise.
-const PULSE_HZ = 4
-
-const GRAIN_DEFINE = { off: 0, bayer: 1, pulse: 1, white: 2 }
 
 /** Fetch a file as bytes. Throws with the URL if the server does not have it. */
 async function fetchBytes(url) {
@@ -74,20 +74,31 @@ async function fetchBytes(url) {
  * answers a missing file with the page itself (status 200, HTML), so that
  * counts as missing too.
  */
-async function fetchMesh(url) {
+export async function fetchMesh(url) {
   const response = await fetch(url)
   if (!response.ok || response.headers.get('content-type')?.includes('text/html')) return null
   return decodeMesh(await response.arrayBuffer())
 }
 
+// The colormap keyframe that the night darkness darkens.
+const NIGHT = KEYFRAME_NAMES.indexOf('night')
+
 /** A baked mesh as a drawable object: non-indexed, every vertex carrying its face (world-geometry.js). */
-function createWorldMesh(mesh, material) {
+export function createWorldMesh(mesh, material) {
   const { position, normal, face } = buildWorldAttributes(mesh)
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
   geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3, true)) // true: 127 arrives as 1.0
   geometry.setAttribute('face', new THREE.BufferAttribute(face, 2)) // not normalised: 255 arrives as 255.0
   return new THREE.Mesh(geometry, material)
+}
+
+/** Give a world mesh its creases (the `edge` attribute the edge grime reads), unless it has them. */
+function addCreases(object) {
+  const { geometry } = object
+  if (geometry.attributes.edge) return
+  const edge = buildCreases({ positions: geometry.attributes.position.array })
+  geometry.setAttribute('edge', new THREE.Float16BufferAttribute(edge, 3)) // half floats, metres
 }
 
 /** The sky: one triangle that covers the screen (its corners are clip coordinates), drawn last. */
@@ -113,10 +124,11 @@ function createSky(material) {
  * @param {() => number | null} context.dayStart  server time at which a day began; null before the welcome
  * @param {string} context.levelName           which scene under /baked/scenes/ is the level
  * @param {ReturnType<import('./avatars.js').createAvatars>} context.avatars  lit like the world: its `lighting` uniforms become the world's, its `litMaterial` follows the modes
- * @returns {{loaded: Promise<void>, debugState: () => object}}
+ * @returns {{loaded: Promise<void>, follow: Function, halosFor: Function, debugState: () => object}}
  *   `loaded` settles when loading has ended, whether it worked or not (a
- *   failure is a console.error); `debugState` is for window.debugState and
- *   is empty until something is drawn.
+ *   failure is a console.error); `follow` and `halosFor` (below) are for
+ *   other things lit like the world (client/movers.js); `debugState` is for
+ *   window.debugState and is empty until something is drawn.
  */
 export function registerWorld({ features, scene, camera, clock, onFrame, floor, dayStart, levelName, avatars }) {
   // The avatars' light uniforms ARE the world's (createLightUniforms() in
@@ -124,34 +136,60 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
   const materials = createWorldMaterials(camera, avatars.lighting)
   const uniforms = { ...materials.world.uniforms, ...materials.sky.uniforms }
   const sky = createSky(materials.sky)
-  // The materials lit like the world, whose modes follow the world's.
-  const lit = [materials.world, avatars.litMaterial].filter(Boolean)
+  // Everything whose LIGHTING, GRAIN and FOG follow the world's modes: the
+  // world, the figures, the halos and whatever else follow() is given.
+  const followers = [materials.world, avatars.litMaterial].filter(Boolean)
+  const halos = []      // every halo mesh (client/halos.js): the level's, and those halosFor() made
+  const worldMeshes = [] // what is drawn with the world material: the level, or the demo assets
+  let colormap = null   // the decoded colormap file, once loaded
   let skyColours = null // from the colormap file: nine bytes per keyframe
   let drawn = null      // what is on screen, for debugState: { level, triangles, halos }
-  let halos = null      // the level's halos (client/halos.js), once loaded
-  // Everything whose LIGHTING, GRAIN and FOG follow the world's modes.
-  const followers = () => (halos ? [...lit, halos.material] : lit)
   let fraction = 0.25   // the day fraction on screen; noon until the server's time is known
 
   // --- Features --------------------------------------------------------------
 
   features.choice('lighting', ['colormap', 'multiply'], 'colormap', (mode) => {
-    for (const material of followers()) setDefine(material, 'LIGHTING', mode === 'multiply' ? 1 : 0)
+    for (const material of followers) setDefine(material, 'LIGHTING', mode === 'multiply' ? 1 : 0)
   })
 
   // Both are #defines (world-material.js): off means the code is not there.
   features.boolean('worldNoise', true, (on) => setDefine(materials.world, 'NOISE', on ? 1 : 0))
-  features.range('worldNoiseStrength', { min: 0, max: 2, step: 0.05 }, 0.8, (strength) => { uniforms.noiseStrength.value = strength })
+  features.range('worldNoiseStrength', { min: 0, max: 2, step: 0.05 }, 0.6, (strength) => { uniforms.noiseStrength.value = strength })
 
-  let grain = 'bayer'
-  features.choice('grain', Object.keys(GRAIN_DEFINE), grain, (mode) => {
-    grain = mode
-    for (const material of [...followers(), materials.sky]) setDefine(material, 'GRAIN', GRAIN_DEFINE[mode])
-    uniforms.grainShift.value.set(0, 0)
+  // The look controls of D25. Each switch is a #define and each slider a
+  // uniform beside it; a slider whose 0 means "not there" (the layers, the
+  // plant glow) also switches its #define, so at 0 it costs nothing.
+  features.range('worldNoiseLayers', { min: 0, max: 1, step: 0.05 }, 0, (amount) => {
+    uniforms.worldNoiseLayers.value = amount
+    setDefine(materials.world, 'NOISE_LAYERS', amount > 0 ? 1 : 0)
+  })
+  // The creases are worked out the first time the switch is on, so with it
+  // off nothing is computed or uploaded (world-geometry.js, "Creases").
+  let edgeGrimeOn = false
+  features.boolean('edgeGrime', true, (on) => {
+    edgeGrimeOn = on
+    if (on) worldMeshes.forEach(addCreases)
+    setDefine(materials.world, 'EDGE_GRIME', on ? 1 : 0)
+  })
+  // 1 mm to 1 cm, 5 mm by default: the maintainer's range (2026-12-06). A thin
+  // dirty line on every crease reads as worn paint; wider bands read as soot.
+  features.range('edgeGrimeWidth', { min: 0.001, max: 0.01, step: 0.0005 }, 0.005, (metres) => { uniforms.edgeGrimeWidth.value = metres })
+  features.boolean('heightGrime', true, (on) => setDefine(materials.world, 'HEIGHT_GRIME', on ? 1 : 0))
+  features.range('plantGlow', { min: 0, max: 1, step: 0.05 }, 0, (amount) => {
+    uniforms.plantGlow.value = amount
+    setDefine(materials.world, 'PLANT_GLOW', amount > 0 ? 1 : 0)
+  })
+  // A uniform of the light, so the figures darken with the world. What the
+  // shader gets is this times how much of the moment is night (every frame).
+  let nightDarkness = 0
+  features.range('nightDarkness', { min: 0, max: 1, step: 0.05 }, nightDarkness, (amount) => { nightDarkness = amount })
+
+  features.boolean('grain', true, (on) => {
+    for (const material of [...followers, materials.sky]) setDefine(material, 'GRAIN', on ? 1 : 0)
   })
 
   features.boolean('fog', true, (on) => {
-    for (const material of followers()) setDefine(material, 'FOG', on ? 1 : 0)
+    for (const material of followers) setDefine(material, 'FOG', on ? 1 : 0)
   })
 
   // Off: the halos' mesh is not drawn at all, so the difference is their cost.
@@ -165,9 +203,7 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
 
   // --- Every frame -----------------------------------------------------------
 
-  let frame = 0
   onFrame(() => {
-    frame++
     if (!followServer) fraction = fixedFraction
     else if (clock.isSynced() && dayStart() !== null) fraction = dayFraction(clock.serverNow(), dayStart())
 
@@ -178,36 +214,66 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
     const { from, to, blend } = colormapKeyframes(fraction)
     uniforms.keyframes.value.set(from, to)
     uniforms.keyframeBlend.value = blend
+    const night = (from === NIGHT ? 1 - blend : 0) + (to === NIGHT ? blend : 0)
+    uniforms.nightDim.value = nightDarkness * night
     if (skyColours) {
       // The sky's three colours, blended between the two keyframes as the
-      // shader blends the table.
+      // shader blends the table, and faded as the world's colours are by the
+      // night darkness, so the distance does not outshine the foreground.
+      const fade = 1 - NIGHT_FADE * uniforms.nightDim.value
       ;[uniforms.skyZenith, uniforms.skyHorizon, uniforms.fogColor].forEach((uniform, which) => {
         const at = (keyframe, channel) => skyColours[keyframe * 9 + which * 3 + channel] / 255
-        uniform.value.set(...[0, 1, 2].map((channel) => at(from, channel) + (at(to, channel) - at(from, channel)) * blend))
+        uniform.value.set(...[0, 1, 2].map((channel) => fade * (at(from, channel) + (at(to, channel) - at(from, channel)) * blend)))
       })
-    }
-
-    if (grain === 'white') uniforms.grainShift.value.x = frame % 4096
-    if (grain === 'pulse') {
-      // A new offset of the 4 x 4 matrix, 0..3 each way, PULSE_HZ times a second.
-      const step = Math.floor(performance.now() / 1000 * PULSE_HZ)
-      uniforms.grainShift.value.set((step * 7) & 3, (step * 13 >> 2) & 3)
     }
 
     // The wireframe view replaces every material, and would draw the sky's
     // triangle as three lines somewhere in the world (and the halos' squares
     // as wire squares).
     sky.visible = scene.overrideMaterial === null
-    if (halos) {
-      halos.visible = halosOn && sky.visible
-      halos.material.uniforms.strength.value = haloStrength(fraction)
+    for (const halo of halos) {
+      halo.visible = halosOn && sky.visible
+      halo.material.uniforms.strength.value = haloStrength(fraction)
     }
   })
+
+  /** From now on, `material`'s LIGHTING, GRAIN and FOG defines follow the world's modes; they are set to them now. */
+  function follow(material) {
+    setDefine(material, 'LIGHTING', features.get('lighting') === 'multiply' ? 1 : 0)
+    setDefine(material, 'GRAIN', features.get('grain') ? 1 : 0)
+    setDefine(material, 'FOG', features.get('fog') ? 1 : 0)
+    followers.push(material)
+  }
+
+  /**
+   * The halos of a mesh's emissive faces, in the mesh's own coordinates, as
+   * a halo mesh that follows the modes, the hour and the `halos` feature.
+   * The caller adds it to the scene, or to a moving object (it rides along,
+   * see client/halos.js). Null when the mesh has no light, or before the
+   * colormap has loaded (await `loaded` first).
+   *
+   * @param {{ positions: Float32Array, materials: Uint8Array }} mesh  a baked mesh
+   */
+  function halosFor(mesh) {
+    if (!colormap) return null
+    // The colour the colormap gives an emissive entry at night, when neon
+    // is its own colour; null for any other entry.
+    const lightOf = (entry) => {
+      const at = ((NIGHT * colormap.lightLevels + colormap.lightLevels - 1) * colormap.entries + entry) * 4
+      return colormap.data[at + 3] === 255 ? [0, 1, 2].map((channel) => colormap.data[at + channel] / 255) : null
+    }
+    const sources = findHaloSources(mesh, lightOf)
+    if (sources.length === 0) return null
+    const halo = createHalos(sources)
+    follow(halo.material)
+    halos.push(halo)
+    return halo
+  }
 
   // --- Loading ---------------------------------------------------------------
 
   async function load() {
-    const colormap = decodeColormap(await fetchBytes(`${BAKED_URL}colormap.bin`))
+    colormap = decodeColormap(await fetchBytes(`${BAKED_URL}colormap.bin`))
     // Data3DTexture's defaults are what a lookup table wants: nearest
     // filtering, no mipmaps, no colour-space conversion.
     const texture = new THREE.Data3DTexture(colormap.data, colormap.entries, colormap.lightLevels, colormap.keyframes)
@@ -217,24 +283,13 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
 
     const level = await fetchMesh(`${BAKED_URL}scenes/${levelName}.mesh.bin`)
     if (level) {
-      scene.add(createWorldMesh(level, materials.world))
+      worldMeshes.push(createWorldMesh(level, materials.world))
+      scene.add(worldMeshes[0])
       floor.visible = false
-      // A halo around every cluster of emissive faces, in the colour the
-      // colormap gives the entry at night, when neon is its own colour.
-      const night = KEYFRAME_NAMES.indexOf('night')
-      const lightOf = (entry) => {
-        const at = ((night * colormap.lightLevels + colormap.lightLevels - 1) * colormap.entries + entry) * 4
-        return colormap.data[at + 3] === 255 ? [0, 1, 2].map((channel) => colormap.data[at + channel] / 255) : null
-      }
-      const sources = findHaloSources(level, lightOf)
-      if (sources.length > 0) {
-        halos = createHalos(sources, uniforms)
-        // The modes as they are now; later changes reach it through followers().
-        setDefine(halos.material, 'GRAIN', GRAIN_DEFINE[grain])
-        setDefine(halos.material, 'FOG', features.get('fog') ? 1 : 0)
-        scene.add(halos)
-      }
-      drawn = { level: levelName, triangles: level.materials.length, halos: sources.length }
+      // A halo around every cluster of emissive faces.
+      const levelHalos = halosFor(level)
+      if (levelHalos) scene.add(levelHalos)
+      drawn = { level: levelName, triangles: level.materials.length, halos: levelHalos?.geometry.instanceCount ?? 0 }
     } else {
       drawn = { level: null, triangles: 0 }
       for (const [name, x, z] of DEMO_ASSETS) {
@@ -242,10 +297,12 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
         if (!mesh) continue
         const object = createWorldMesh(mesh, materials.world)
         object.position.set(x, 0, z)
+        worldMeshes.push(object)
         scene.add(object)
         drawn.triangles += mesh.materials.length
       }
     }
+    if (edgeGrimeOn) worldMeshes.forEach(addCreases)
     scene.add(sky)
   }
 
@@ -255,6 +312,8 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
 
   return {
     loaded,
+    follow,
+    halosFor,
     debugState: () => (drawn ? { ...drawn, dayFraction: fraction, lightIntensity: uniforms.lightIntensity.value } : {}),
   }
 }

@@ -28,10 +28,20 @@
 // into a few steps that the world's dither blends (the grain of D2), so the
 // glow has the same texture as everything else. It is multiplied by the
 // strength of the hour (haloStrength(): faint at noon, full at night), and
-// it fades with the world's fog: a light far away is a dot, not a cloud.
+// it fades with the world's fog: a light far away is a dot, not a cloud,
+// and as the camera comes close (NEAR_FULL): a light next to the camera is
+// not a wash over the screen.
 // The halo does not write depth and is tested against it, so walls in front
 // of a light hide its glow. Its square is drawn nearer the camera than the
 // light, by its radius, so the wall the light is set into does not.
+//
+// Halos that move
+// ---------------
+// The squares are placed by the mesh's model matrix as well, so a halo mesh
+// made from a moving object's own mesh (in its own coordinates) and added
+// as a child of that object rides along with it, at the cost of nothing
+// but its pixels: client/movers.js does that for the street cleaner's
+// beacon (client/world.js, halosFor()).
 //
 // The `halos` feature switches them off (the mesh is then not drawn at all),
 // so their cost can be measured.
@@ -78,6 +88,16 @@ const HALO_DAY = 0.25
 
 // Steps of the falloff, dithered into each other (see "How a halo looks").
 const HALO_BANDS = 4
+
+// A halo fades out as the camera comes near it: fully there from NEAR_FULL
+// metres away, gone at NEAR_GONE. The robot's beacon passes right by
+// players (they walk through it, D31), and from 2.3 m its 0.9 m halo washed
+// out a quarter of the screen, the robot included; from 4 m it looked
+// right. A lamp on a wall the camera is pulled against is the same. Metres,
+// not radii: a big sign's glow (up to HALO_MAX) is meant to be seen from
+// 10 m, and inside 4 m of its middle the camera is in the glow anyway.
+const NEAR_FULL = 4
+const NEAR_GONE = 1.5
 
 /**
  * The halo strength of a moment: faint by day, full at night.
@@ -156,14 +176,19 @@ void main() {
   vCorner = position.xy;
   // A one-sided light glows fully from in front, half from the side and
   // not at all from behind, where its own back hides it.
-  float seen = dot(facing, facing) > 0.0 ? clamp(0.5 + dot(facing, normalize(cameraPosition - centre)), 0.0, 1.0) : 1.0;
+  // The mesh's own matrix places the halos: the identity for a level's, the
+  // robot's pose for the robot's (client/movers.js). It only turns and moves.
+  vec3 world = (modelMatrix * vec4(centre, 1.0)).xyz;
+  vec3 towards = mat3(modelMatrix) * facing;
+  float seen = dot(towards, towards) > 0.0 ? clamp(0.5 + dot(towards, normalize(cameraPosition - world)), 0.0, 1.0) : 1.0;
   vTone = tone * seen;
-  vec4 view = viewMatrix * vec4(centre, 1.0);
+  vec4 view = viewMatrix * vec4(world, 1.0);
+  float distance = length(view.xyz);
+  vTone *= smoothstep(${NEAR_GONE.toFixed(1)}, ${NEAR_FULL.toFixed(1)}, distance); // see NEAR_FULL
   // Pulled toward the camera by its radius (at most half the way), and
   // shrunk to match, so it looks the same size: a light in a recess or
   // flat on a wall would otherwise have the back half of its glow cut off
   // by the very wall it is on, and lit windows showed no glow at all.
-  float distance = length(view.xyz);
   float pull = min(radius, 0.5 * distance);
   view.xyz *= (distance - pull) / distance;
   view.xy += position.xy * radius * (distance - pull) / distance;
@@ -195,10 +220,9 @@ void main() {
  * The halos of a level as one instanced mesh (one draw call).
  *
  * @param {ReturnType<typeof findHaloSources>} sources
- * @param {{ grainShift: { value: THREE.Vector2 } }} light  the world's light uniforms (createLightUniforms() in world-material.js), for its dither
  * @returns {THREE.Mesh} with `material.uniforms.strength` to set every frame
  */
-export function createHalos(sources, light) {
+export function createHalos(sources) {
   const geometry = new THREE.InstancedBufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3))
   geometry.setIndex([0, 1, 2, 0, 2, 3])
@@ -211,7 +235,7 @@ export function createHalos(sources, light) {
 
   const material = new THREE.ShaderMaterial({
     defines: { GRAIN: 1, FOG: 1 },
-    uniforms: { strength: { value: 1 }, grainShift: light.grainShift },
+    uniforms: { strength: { value: 1 } },
     vertexShader: VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,
     transparent: true, // drawn after everything opaque, the sky included

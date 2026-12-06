@@ -10,7 +10,8 @@ import { createGame } from '../src/server/game.js'
 import { dayFraction, directionalLight } from '../src/shared/daytime.js'
 import { attachGameNetwork } from '../src/server/network.js'
 import { startGameLoop } from '../src/server/loop.js'
-import { WS_PATH, MAX_CLIENT_MESSAGE_BYTES, MOVEMENT_SPEED, SPAWN_HEIGHT } from '../src/shared/constants.js'
+import { WS_PATH, MAX_CLIENT_MESSAGE_BYTES, MOVEMENT_SPEED, SKIN_TONES, SPAWN_HEIGHT } from '../src/shared/constants.js'
+import { EMOTE_MIN_INTERVAL } from '../src/shared/protocol.js'
 import { connectTestClient } from './helpers/ws-client.js'
 
 let game, wss, stopLoop, detach, baseUrl
@@ -51,7 +52,7 @@ async function leave(...joined) {
 const inputMessage = (seq, keys = {}, yaw = 0) =>
   ({ type: 'input', seq, forward: false, backward: false, left: false, right: false, ...keys, yaw })
 
-test('each client is welcomed with a unique id, a unique color, a spawn point, the roster, the start of the day and the level', async () => {
+test('each client is welcomed with a unique id, a unique color, a skin tone, a spawn point, the roster, the start of the day and the level', async () => {
   const a = await join()
   const b = await join()
   try {
@@ -59,6 +60,7 @@ test('each client is welcomed with a unique id, a unique color, a spawn point, t
     assert.notEqual(a.welcome.color, b.welcome.color)
     for (const w of [a.welcome, b.welcome]) {
       assert.match(w.color, /^#[0-9a-f]{6}$/i)
+      assert.ok(SKIN_TONES.includes(w.skin), `skin ${w.skin}`)
       assert.equal(typeof w.spawn.x, 'number')
       assert.equal(w.spawn.y, SPAWN_HEIGHT)
       assert.equal(typeof w.spawn.z, 'number')
@@ -74,7 +76,7 @@ test('each client is welcomed with a unique id, a unique color, a spawn point, t
     assert.deepEqual(a.welcome.level, { name: 'flat-floor', hash: 'built-in' })
     assert.deepEqual(b.welcome.level, a.welcome.level)
     assert.deepEqual(a.welcome.players, [], 'A was first: nobody else present')
-    assert.deepEqual(b.welcome.players, [{ playerId: a.welcome.playerId, color: a.welcome.color }], 'B sees A in the roster')
+    assert.deepEqual(b.welcome.players, [{ playerId: a.welcome.playerId, color: a.welcome.color, skin: a.welcome.skin, emote: null }], 'B sees A in the roster')
   } finally {
     await leave(a, b)
   }
@@ -92,7 +94,7 @@ test('existing players are told about a newcomer with playerJoined', async () =>
   const joined = a.client.nextOfType('playerJoined')
   const b = await join()
   try {
-    assert.deepEqual(await joined, { type: 'playerJoined', playerId: b.welcome.playerId, color: b.welcome.color })
+    assert.deepEqual(await joined, { type: 'playerJoined', playerId: b.welcome.playerId, color: b.welcome.color, skin: b.welcome.skin })
   } finally {
     await leave(a, b)
   }
@@ -176,6 +178,60 @@ test('when a client disconnects the others get playerLeft and later states omit 
     assert.ok(state.players[a.welcome.playerId], 'A is still present')
   } finally {
     await leave(a)
+  }
+})
+
+test('an emote is relayed to everyone else, stamped with server time, and rate-limited per player', async () => {
+  const a = await join()
+  const b = await join()
+  try {
+    const before = await b.client.nextOfType('state')
+    const relayed = b.client.nextOfType('emote')
+    a.client.send({ type: 'emote', emote: 'wave' })
+    // Too soon after the wave, and an unknown id: neither is relayed.
+    a.client.send({ type: 'emote', emote: 'pushups' })
+    a.client.send({ type: 'emote', emote: 'dance' })
+    const emote = await relayed
+    assert.deepEqual({ ...emote, serverTime: 0 }, { type: 'emote', playerId: a.welcome.playerId, emote: 'wave', serverTime: 0 })
+    assert.ok(emote.serverTime >= before.serverTime, 'on the clock of state.serverTime')
+    // Two broadcasts (about 200 ms) later, nothing else has come.
+    await b.client.nextOfType('state')
+    await b.client.nextOfType('state')
+    assert.equal(b.client.received.filter((m) => m.type === 'emote').length, 1)
+    assert.equal(a.client.received.filter((m) => m.type === 'emote').length, 0, 'not echoed to the sender')
+    // After the interval the next one goes through.
+    await new Promise((resolve) => setTimeout(resolve, EMOTE_MIN_INTERVAL * 1000))
+    const second = b.client.nextOfType('emote')
+    a.client.send({ type: 'emote', emote: 'pushups' })
+    assert.equal((await second).emote, 'pushups')
+  } finally {
+    await leave(a, b)
+  }
+})
+
+test('someone who joins later learns of an emote under way from the roster, until its player moves', async () => {
+  const a = await join()
+  const others = []
+  try {
+    await a.client.nextOfType('state')
+    a.client.send({ type: 'emote', emote: 'pushups' })
+    await a.client.nextOfType('state')
+    others.push(await join())
+    const entry = others[0].welcome.players.find((p) => p.playerId === a.welcome.playerId)
+    assert.equal(entry.emote.emote, 'pushups')
+    assert.ok(Number.isFinite(entry.emote.serverTime), 'stamped on the server clock')
+
+    // A walks for a second, well past EMOTE_START_WINDOW: the push-ups are over.
+    for (let seq = 0; seq < 30; seq++) {
+      a.client.send(inputMessage(seq, { forward: true }))
+      await new Promise((r) => setTimeout(r, 1000 / 30))
+    }
+    await a.client.next((m) => m.type === 'state' && m.ack === 29, 'ack 29')
+    others.push(await join())
+    const later = others[1].welcome.players.find((p) => p.playerId === a.welcome.playerId)
+    assert.equal(later.emote, null)
+  } finally {
+    await leave(a, ...others)
   }
 })
 

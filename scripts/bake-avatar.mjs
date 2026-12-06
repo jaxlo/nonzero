@@ -20,8 +20,8 @@
 //                      and the formula a shader needs.
 //   avatar.json        `info` from bakeAvatar (texture size, clip table, bone
 //                      names, the colours of the materials used, which
-//                      material is the player's colour), plus the warnings
-//                      and the mesh report of the bind pose
+//                      materials are the player's colour and skin), plus
+//                      the mesh report of the bind pose
 //   avatar.png         the bind pose, as the usual four-view sheet
 //   avatar.<clip>.png  one sheet per clip: four moments of it (phases 0,
 //                      1/4, 1/2 and 3/4) standing in a diagonal row, the
@@ -31,7 +31,7 @@
 //
 // The pictures are the feedback loop of design.md A6 for the figure: open
 // them after changing a part or a clip. Limbs must stay attached, the figure
-// faces +Z (the dark visor), and in `idle` and `run` the feet reach the
+// faces +Z (the shirt and tie), and in `idle` and `run` the feet reach the
 // ground line.
 //
 // There is no cache: the whole stage takes about 0.3 s, most of it drawing
@@ -40,7 +40,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { CLIPS, FRAMES_PER_CLIP } from '../assets/avatar/animations.js'
-import { CELL_SIZE, PARTS } from '../assets/avatar/parts.js'
+import { PARTS } from '../assets/avatar/parts.js'
 import { RIG } from '../assets/avatar/skeleton.js'
 import { bakeAvatar, poseMesh } from '../src/bake/avatar.js'
 import { paletteRGB } from '../src/bake/palette.js'
@@ -65,9 +65,7 @@ export async function bakeAvatarFiles(outDir) {
   const dir = path.join(outDir, 'avatar')
   await mkdir(dir, { recursive: true })
 
-  const { mesh, bones, pose, info, warnings } = bakeAvatar({
-    rig: RIG, parts: PARTS, cellSize: CELL_SIZE, clips: CLIPS, framesPerClip: FRAMES_PER_CLIP,
-  })
+  const { mesh, bones, pose, info } = bakeAvatar({ rig: RIG, parts: PARTS, clips: CLIPS, framesPerClip: FRAMES_PER_CLIP })
 
   // Written through a DataView with an explicit byte order, like the mesh
   // format, so the file does not depend on the machine that baked it.
@@ -89,8 +87,9 @@ export async function bakeAvatarFiles(outDir) {
     }
     await writeFile(path.join(dir, `avatar.${clip.name}.png`), renderViews(mergeMeshes(moments), { paletteRGB: palette }))
   }
-  const json = { ...info, warnings, report: analyseMesh(mesh) }
+  const json = { ...info, report: analyseMesh(mesh) }
   await writeFile(path.join(dir, 'avatar.json'), JSON.stringify(json, null, 2) + '\n')
 
-  return { name: 'avatar', skipped: false, triangles: info.triangles, seconds: (performance.now() - started) / 1000, warnings }
+  // No mesher, so no thin-feature warnings; the field is there for bake.mjs.
+  return { name: 'avatar', skipped: false, triangles: info.triangles, seconds: (performance.now() - started) / 1000, warnings: [] }
 }

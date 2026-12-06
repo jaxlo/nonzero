@@ -7,6 +7,15 @@
 //                 (client/remote-players.js).
 // Both are drawn as animated figures by client/avatars.js, all of them in
 // one draw call.
+// Emotes:         keys 1 and 2 (client/input.js) start an emote on the local
+//                 figure, if the player stands still, and announce it; the
+//                 server relays it to the others, whose remote-players.js
+//                 starts it on the interpolated timeline (design.md D27).
+// The ball:       simulated by the server only; client/ball.js keeps the
+//                 newest state of it and extrapolates it to "now", and
+//                 client/movers.js draws it there.
+// The robot:      drawn by client/movers.js where a function of the server
+//                 time puts it; nobody sends anything about it.
 //
 // The level:      its collision mesh is fetched before the physics world is
 //                 created (client/load-level.js). The welcome message says
@@ -33,22 +42,23 @@ import { createNetwork } from './network.js'
 import { createClock } from './clock.js'
 import { createPredictor } from './prediction.js'
 import { createRemotePlayers } from './remote-players.js'
+import { createBallTracker } from './ball.js'
 import { createHud } from './hud.js'
 import { createFeatures } from './features.js'
 import { createProfiler, drawnTriangles } from './profiler.js'
 import { registerResolution } from './resolution.js'
-import { registerFakePlayers } from './fake-players.js'
-import { createAvatars, loadAvatar, registerAvatars } from './avatars.js'
+import { createAvatars, loadAvatar } from './avatars.js'
 import { registerWorld } from './world.js'
+import { registerMovers } from './movers.js'
 import { createGpuTimer } from './gpu-timer.js'
-import { createCameraBoom, registerCameraCollision } from './camera.js'
+import { createCameraBoom, registerCamera } from './camera.js'
 import { registerCollisionView } from './collision-view.js'
 import { parseDebugParams, createScriptedInput } from './debug.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
 import { setCharacterState, FLAT_FLOOR } from '../shared/physics.js'
 import { levelMismatch } from '../shared/level.js'
 import { isGrounded } from '../shared/movement.js'
-import { buildPingMessage } from '../shared/protocol.js'
+import { buildEmoteMessage, buildPingMessage } from '../shared/protocol.js'
 import { LEVEL_NAME } from '../shared/constants.js'
 
 // --- Bootstrap ---------------------------------------------------------------
@@ -75,14 +85,15 @@ assertValidBasis(getBasis(0), 'init yaw=0') // dev-only sanity check of the orie
 
 // Everyone on screen is drawn by `avatars`: the local player through
 // `playerFigure` (grey until the server assigns a colour), the others through
-// remotePlayers.
-const avatars = createAvatars(scene, await loadAvatar())
+// remotePlayers. It reads the level's ladders to draw climbers climbing.
+const avatars = createAvatars(scene, await loadAvatar(), level.ladders ?? [])
 const playerFigure = avatars.createFigure('#888888')
 
 const clock = createClock()
 const predictor = createPredictor({ world, character })
 const cameraBoom = createCameraBoom(world) // only asks the world questions; see client/camera.js
 const remotePlayers = createRemotePlayers(avatars, clock)
+const ball = createBallTracker(clock) // data only: the client's world never holds the ball
 
 let localPlayerId = null
 let spawn = null // from the welcome message; only read by window.debugState
@@ -95,7 +106,7 @@ network.onWelcome((msg) => {
   localPlayerId = msg.playerId
   spawn = msg.spawn
   dayStart = msg.dayStart
-  avatars.setColor(playerFigure, msg.color)
+  avatars.setColor(playerFigure, msg.color, msg.skin)
 
   // Prediction is only exact on the server's own geometry. On any other the
   // player would be corrected again and again, so say what is wrong instead.
@@ -118,11 +129,17 @@ network.onWelcome((msg) => {
   else input.setYaw(facing)
 
   remotePlayers.clear()
-  for (const p of msg.players) remotePlayers.addPlayer(p.playerId, p.color)
+  ball.clear()
+  for (const p of msg.players) {
+    remotePlayers.addPlayer(p.playerId, p.color, p.skin)
+    if (p.emote) remotePlayers.startEmote(p.playerId, p.emote.emote, p.emote.serverTime, true)
+  }
 })
 
-network.onPlayerJoined((msg) => remotePlayers.addPlayer(msg.playerId, msg.color))
+network.onPlayerJoined((msg) => remotePlayers.addPlayer(msg.playerId, msg.color, msg.skin))
 network.onPlayerLeft((msg) => remotePlayers.removePlayer(msg.playerId))
+
+network.onEmote((msg) => remotePlayers.startEmote(msg.playerId, msg.emote, msg.serverTime))
 
 network.onPong((msg) => {
   if (typeof msg.t === 'number') clock.recordPong(msg.t)
@@ -133,6 +150,7 @@ network.onState((state) => {
   if (localPlayerId === null) return
 
   remotePlayers.onState(state, localPlayerId)
+  ball.onState(state)
 
   const me = state.players[localPlayerId]
   if (me) {
@@ -160,7 +178,7 @@ const pingInterval = setInterval(() => {
 // module needs something else.
 const frameListeners = []
 const context = {
-  features, scene, camera, renderer, clock, remotePlayers, avatars, cameraBoom, level, floor,
+  features, scene, camera, renderer, clock, avatars, cameraBoom, level, floor, ball,
   onFrame: (listener) => { frameListeners.push(listener) },
   dayStart: () => dayStart,
 }
@@ -170,11 +188,10 @@ const context = {
 // function above and add its line at the end of this list.
 registerResolution(context)
 registerWireframe(context)
-registerFakePlayers(context)
-registerAvatars(context)
-registerCameraCollision(context)
+registerCamera(context)
 registerCollisionView(context)
 const drawnWorld = registerWorld({ ...context, levelName: LEVEL_NAME })
+const movers = registerMovers({ ...context, world: drawnWorld })
 
 // Every feature is registered above this line, so that the check for misspelt
 // names in `?set=` sees all of them.
@@ -194,17 +211,40 @@ const profiler = createProfiler({
   open: new URLSearchParams(location.search).has('panel'),
 })
 
+// --- Emotes ------------------------------------------------------------------
+
+// A velocity of exactly 0 is a player standing still (shared/movement.js
+// brakes to exactly 0, and "on the ground" is vy === 0). Any other velocity
+// ends an emote, the local one here and a remote one from its interpolated
+// velocity (client/remote-players.js), so both end by the same rule.
+const isMoving = () => {
+  const v = character.velocity
+  return v.x !== 0 || v.y !== 0 || v.z !== 0
+}
+
+/** Collect an emote key pressed since the last frame; start it and tell the server, unless the player moves. */
+function startLocalEmote() {
+  const emote = input.takeEmote()
+  if (emote === null || localPlayerId === null || isMoving()) return
+  avatars.startEmote(playerFigure, emote)
+  network.send(buildEmoteMessage(emote))
+}
+
 // --- Start the loop ----------------------------------------------------------
 
 const loop = startClientLoop({
   playerBody, camera, renderer, scene,
   // In the air means a vertical velocity that is not 0 (shared/movement.js).
-  drawPlayer: (position, yaw) => avatars.draw(playerFigure, position.x, position.y, position.z, yaw, !isGrounded(character)),
+  drawPlayer: (position, yaw) => avatars.draw(playerFigure, position.x, position.y, position.z, yaw, !isGrounded(character), isMoving()),
   input, network, predictor, remotePlayers, cameraBoom,
   isReady: () => localPlayerId !== null,
   fixedCamera: debug?.camera,
   gpuTimer,
   onFrame: (timings) => {
+    // An empty crowd before anyone is drawn; frameMs is how long the drawn
+    // positions had to move since the last frame (client/avatars.js).
+    avatars.beginFrame(timings.frameMs / 1000)
+    startLocalEmote()
     profiler.frame(timings)
     for (const listener of frameListeners) listener(timings)
     hud.frame()
@@ -243,16 +283,18 @@ if (debug) {
       camera: { x: camera.position.x, y: camera.position.y, z: camera.position.z }, // after camera collision
       scriptDone: script ? script.done() : null,
       remotes: remotePlayers.drawnPositions(),
+      ball: ball.current(), // null before the first state; extrapolated to the estimated server time
       corrections: predictor.stats.corrections,
       largestMismatch: predictor.stats.largestMismatch,
       pending: predictor.pending,
       hud: hudElement.textContent,
       features: Object.fromEntries(features.list().map((f) => [f.name, f.value])),
       profiler: profiler.stats(), // frameMs, simMs, sceneMs, renderMs (half-second averages), gpuMs, drawCalls, triangles
-      // figures: the baked figure is what is drawn (false: capsules); drawn:
-      // players drawn in the last frame, the local one included; clip: the
-      // local player's animation (idle, run or fall).
+      // drawn: players drawn in the last frame, the local one included (0
+      // without the baked figure); clip: the local player's animation (idle,
+      // run, fall, climb, wave or pushups).
       avatars: { ...avatars.stats(), clip: playerFigure.clip },
+      movers: movers.debugState(), // robot: its pose ({ x, y, z, yaw, speed }) or null; ballDrawn
       world: drawnWorld.debugState(), // level (null: the demo assets), triangles, dayFraction, lightIntensity; {} while loading
       drawCalls: renderer.info.render.calls,
       triangles: drawnTriangles(renderer.info), // wireframes included (client/profiler.js)

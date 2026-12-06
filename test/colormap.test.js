@@ -4,7 +4,8 @@
 // ignores light, and that the same palette always bakes to the same bytes.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildColormap, renderColormapImage, COLORMAP_ENTRIES, COLORMAP_LIGHT_LEVELS } from '../src/bake/colormap.js'
+import { buildColormap, renderColormapImage, isFoliage, COLORMAP_ENTRIES, COLORMAP_LIGHT_LEVELS, EMISSIVE_ALPHA, PLANT_ALPHA } from '../src/bake/colormap.js'
+import { PALETTE } from '../src/bake/palette.js'
 import { KEYFRAME_NAMES } from '../src/shared/daytime.js'
 import { SAMPLE_PALETTE } from './helpers/sample-palette.js'
 
@@ -184,11 +185,43 @@ test('emissive entries ignore the light level and are marked in alpha', () => {
   SAMPLE_PALETTE.forEach(({ name, emissive }, entry) => {
     for (let keyframe = 0; keyframe < colormap.keyframes; keyframe++) {
       const lit = cell(colormap, keyframe, LIT, entry)
-      assert.equal(lit[3], emissive ? 255 : 0, `${name}: alpha`)
+      assert.equal(lit[3], emissive ? 255 : isFoliage(name) ? PLANT_ALPHA : 0, `${name}: alpha`)
       if (!emissive) continue
       for (let level = 0; level < LIT; level++) assert.deepEqual(cell(colormap, keyframe, level, entry), lit, `${name}, level ${level}`)
     }
   })
+})
+
+test('skin keeps its warmth at every level and time of day: red above green above blue, as in the palette', () => {
+  // The moods' cool shade tints turned pale skin a blue-grey (design.md D26).
+  const skins = PALETTE.filter(({ name }) => name.startsWith('skin.'))
+  assert.ok(skins.length >= 3)
+  const map = buildColormap(skins.map(({ name, color }) => ({ name, rgb: [(color >> 16) & 255, (color >> 8) & 255, color & 255] })))
+  skins.forEach(({ name }, entry) => {
+    for (let keyframe = 0; keyframe < map.keyframes; keyframe++) {
+      for (let level = 0; level <= LIT; level++) {
+        const [r, g, b] = cell(map, keyframe, level, entry)
+        assert.ok(r >= g && g >= b, `${name}, ${KEYFRAME_NAMES[keyframe]} level ${level}: ${[r, g, b]}`)
+      }
+    }
+  })
+})
+
+test('foliage is marked in alpha with a value the halos\' test for exactly 255 cannot mistake for neon', () => {
+  assert.equal(EMISSIVE_ALPHA, 255)
+  assert.ok(PLANT_ALPHA > 0.25 * 255 && PLANT_ALPHA < 0.75 * 255, 'between the shader\'s thresholds')
+  // The real palette's foliage, by name: the list design.md D25 records.
+  assert.deepEqual(PALETTE.filter(({ name }) => isFoliage(name)).map(({ name }) => name), [
+    'leaf', 'leaf.light', 'leaf.dark', 'leaf.yellow', 'moss', 'moss.dark', 'vine',
+    'moss.bright', 'moss.wet', 'lichen', 'algae', 'fern', 'fern.dark',
+    'leaf.deep', 'leaf.teal', 'leaf.sun', 'leaf.lime', 'leaf.olive', 'leaf.autumn', 'leaf.dead',
+    'grass', 'grass.dry', 'vine.dark',
+  ])
+  for (const name of ['bark', 'root', 'wood', 'flower.pink', 'trunk.pale', 'neon.green']) assert.equal(isFoliage(name), false, name)
+  // A plant is shaded like anything else: its levels differ.
+  const moss = indexOf('moss')
+  assert.ok(luminance(cell(colormap, NOON, 0, moss)) < luminance(cell(colormap, NOON, LIT, moss)))
+  for (let level = 0; level <= LIT; level++) assert.equal(cell(colormap, NIGHT, level, moss)[3], PLANT_ALPHA)
 })
 
 test('emissive entries are brightest at night, where they are exactly the palette colour', () => {

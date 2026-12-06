@@ -8,7 +8,7 @@ import { applyPlayerInput, settleAfterStep } from '../src/shared/rules.js'
 import { createEmptyInput } from '../src/shared/input.js'
 import { isGrounded } from '../src/shared/movement.js'
 import { createPlayersRegistry } from '../src/server/players.js'
-import { SPAWN_HEIGHT, SPAWN_SPREAD, TICK_RATE_HZ } from '../src/shared/constants.js'
+import { SKIN_TONES, SPAWN_HEIGHT, SPAWN_SPREAD, TICK_RATE_HZ } from '../src/shared/constants.js'
 import { STANDING } from './helpers/level.js'
 import { meshLevelFromBoxes } from './helpers/mesh-level.js'
 
@@ -25,8 +25,8 @@ test('a player spawns standing on the ground at one of the level spawn points, a
     { spawns: [{ x: -5, y: 0, z: 2, yaw: 0 }, { x: 10, y: 3, z: 10, yaw: 1 }] }
   )
   const world = createPhysicsWorld(level)
-  // Per player the registry draws a color, then a spawn point.
-  const players = createPlayersRegistry(world, { log: () => {}, random: draws(0.3, 0.0, 0.3, 0.99), spawns: level.spawns })
+  // Per player the registry draws a color, then a spawn point, then a skin tone.
+  const players = createPlayersRegistry(world, { log: () => {}, random: draws(0.3, 0.0, 0.5, 0.3, 0.99, 0.5), spawns: level.spawns })
   const onFloor = players.add(fakeSocket)
   const onPlatform = players.add(fakeSocket)
   // The spawn point's yaw travels with it: the welcome message carries it.
@@ -56,5 +56,26 @@ test('without spawn points a player appears above the floor, at random near the 
   const players = createPlayersRegistry(world, { log: () => {}, random: draws(0.3, 0.0, 0.75) })
   const p = players.add(fakeSocket)
   assert.deepEqual(p.spawn, { x: -SPAWN_SPREAD, y: SPAWN_HEIGHT, z: SPAWN_SPREAD / 2, yaw: 0 })
+  world.free()
+})
+
+test('each player gets a skin tone from SKIN_TONES, drawn after the spawn point; two may share one', () => {
+  const world = createPhysicsWorld()
+  const players = createPlayersRegistry(world, { log: () => {}, random: draws(0.3, 0.0, 0.75, 0.999, 0.6, 0.0, 0.75, 0.999) })
+  const a = players.add(fakeSocket)
+  const b = players.add(fakeSocket)
+  assert.equal(a.skin, SKIN_TONES.at(-1))
+  assert.equal(b.skin, SKIN_TONES.at(-1))
+  assert.notEqual(a.color, b.color)
+  world.free()
+})
+
+test('a spawn point someone stands on is not given to the next player while another is free', () => {
+  const world = createPhysicsWorld(FLAT_FLOOR)
+  const spawns = [{ x: 0, y: 0, z: 0, yaw: 0 }, { x: 4, y: 0, z: 0, yaw: 0 }]
+  // Every draw is 0, which picks the first point of whatever is on offer.
+  const players = createPlayersRegistry(world, { log: () => {}, random: () => 0, spawns })
+  const xs = [players.add(fakeSocket), players.add(fakeSocket), players.add(fakeSocket)].map((p) => p.spawn.x)
+  assert.deepEqual(xs, [0, 4, 0], 'the second goes to the free point; with none free, any')
   world.free()
 })

@@ -56,6 +56,18 @@ test('script steps become whole ticks with keys, turn direction and reset', () =
   )
 })
 
+test('1 and 2 press an emote key once at the start of their step, and takeEmote() hands it over once', () => {
+  const input = createScriptedInput(parseDebugParams('?debug&script=-:0.1,1:0.1,w2:0.1').script) // 3 ticks each
+  input.start(0)
+  const taken = []
+  for (let seq = 0; seq < 10; seq++) {
+    input.sample(seq)
+    taken.push(input.takeEmote())
+  }
+  assert.deepEqual(taken, [null, null, null, 'wave', null, null, 'pushups', null, null, null])
+  assert.throws(() => parseDebugParams('?debug&script=3:1'), /script step/)
+})
+
 test('a script does nothing until start() and stands still after its last step', () => {
   const input = createScriptedInput(parseDebugParams('?debug&script=w:0.1').script) // 3 ticks
   assert.equal(input.sample(0).forward, false, 'not started')
@@ -73,7 +85,7 @@ test('a script starts facing the yaw it is started with (the yaw of the spawn po
 
 test('snapshots have exactly the fields of the real input, and carry the seq they were asked for', () => {
   const { snapshots } = play('w:1', 2)
-  assert.deepEqual(snapshots[1], { seq: 1, forward: true, backward: false, left: false, right: false, yaw: 0, reset: false })
+  assert.deepEqual(snapshots[1], { seq: 1, forward: true, backward: false, left: false, right: false, yaw: 0, reset: false, jump: false })
 })
 
 test('q turns left (yaw grows), e turns right (yaw wraps below zero into [0, 2*PI))', () => {
@@ -86,9 +98,12 @@ test('q turns left (yaw grows), e turns right (yaw wraps below zero into [0, 2*P
   assert.equal(right.input.getPitch(), 0)
 })
 
-test('r presses reset on the first tick of its step only', () => {
+test('r presses reset, and j jumps, on the first tick of its step only', () => {
   const { snapshots } = play('w:0.1,r:0.1', 6)
   assert.deepEqual(snapshots.map((s) => s.reset), [false, false, false, true, false, false])
+  const jumps = play('w:0.1,wj:0.1', 6).snapshots
+  assert.deepEqual(jumps.map((s) => s.jump), [false, false, false, true, false, false])
+  assert.equal(jumps[4].forward, true, 'the rest of the step still walks')
 })
 
 test('a scripted walk drives the real predictor: forward at yaw 0 moves along +Z, r returns to the spawn', async () => {

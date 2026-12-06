@@ -9,11 +9,12 @@
 //      src/bake/greybox.js writes it;
 //   2. one FRAGMENT per zone, scenes/sump/<key>.js, each owned by one author:
 //      what it `replaces` of the greybox is taken out, and its placements,
-//      points and camera views are added. A fragment that is never filled
+//      ladders (design.md D28), points and camera views are added. A fragment that is never filled
 //      leaves its zone as greybox;
-//   3. two fragments that own no zone: 'props' places every prop the
+//   3. three fragments that own no zone: 'props' places every prop the
 //      blockout lists (stubs from assets/props/ until the real ones exist),
-//      and 'foliage' lays plants over everything.
+//      'foliage' lays plants over everything, and 'extras' places the
+//      assets nothing else used (design.md, "Unused assets placed").
 //
 // The fragment keys and the blockout zones they own. A fragment may replace
 // greybox placements of its own zones only (composeScene checks it):
@@ -30,6 +31,7 @@
 //   B3    hab block and ramp R2                   B3, R2
 //   props every prop of the blockout              (none)
 //   foliage  plants over every zone               (none)
+//   extras   the otherwise unused assets          (none)
 //
 // docs/authoring.md is the guide for the authors of the fragments and their
 // assets. This file should not need editing to fill a zone.
@@ -48,6 +50,7 @@ import B12 from './sump/B12.js'
 import B3 from './sump/B3.js'
 import props from './sump/props.js'
 import foliage from './sump/foliage.js'
+import extras from './sump/extras.js'
 
 export const ZONES_OF = {
   C: ['C'],
@@ -62,8 +65,9 @@ export const ZONES_OF = {
   B3: ['B3', 'R2'],
   props: [],
   foliage: [],
+  extras: [],
 }
 
-export const FRAGMENTS = { C, M, A1P, TF, K, G, D, SO, B12, B3, props, foliage }
+export const FRAGMENTS = { C, M, A1P, TF, K, G, D, SO, B12, B3, props, foliage, extras }
 
 export default composeScene('sump', greybox(sump), FRAGMENTS, ZONES_OF)

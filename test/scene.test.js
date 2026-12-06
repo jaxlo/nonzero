@@ -5,13 +5,14 @@
 // number can be worked out by hand; the last tests run the real test yard.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readdirSync } from 'node:fs'
-import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { findAssets } from '../scripts/bake.mjs'
 import { meshBounds } from '../src/bake/asset.js'
 import {
   buildScene,
   checkBounds,
   checkBudget,
+  checkLadders,
   checkPlacements,
   checkScene,
   checkSpawns,
@@ -23,6 +24,7 @@ import {
 import { box, custom, halfSpace, intersect, sphere, translate } from '../src/bake/sdf.js'
 import { tube } from '../src/bake/thin.js'
 import testyard from '../scenes/testyard.js'
+import { CHARACTER_SKIN } from '../src/shared/constants.js'
 
 // Every asset stands on y = 0 unless it says otherwise.
 const assets = {
@@ -179,9 +181,9 @@ test('each placement gets the variant its own params and seed ask for, in both m
   assert.equal(meshBounds(both.collision).max[0], alone(2))
 })
 
-test('info is the JSON the game loads: name, bounds, spawns with a yaw, points and camera views', () => {
+test('info is the JSON the game loads: name, bounds, spawns with a yaw, ladders, points and camera views', () => {
   const { info } = bake(yard)
-  assert.deepEqual(Object.keys(info), ['name', 'bounds', 'spawns', 'points', 'cameraViews', 'triangles', 'collisionTriangles', 'chunks'])
+  assert.deepEqual(Object.keys(info), ['name', 'bounds', 'spawns', 'ladders', 'points', 'cameraViews', 'triangles', 'collisionTriangles', 'chunks'])
   assert.equal(info.name, 'yard')
   assert.deepEqual(info.spawns, [{ x: 0, y: 0, z: 0, yaw: 0 }, { x: 1, y: 0, z: 1, yaw: 2 }])
   assert.deepEqual(info.points, yard.points)
@@ -189,7 +191,10 @@ test('info is the JSON the game loads: name, bounds, spawns with a yaw, points a
   assert.equal(info.bounds.min.length, 3)
 
   const bare = bake({ name: 'bare', placements: [{ asset: 'crate', at: [0, 0, 0] }] }).info
-  assert.deepEqual([bare.spawns, bare.points, bare.cameraViews], [[], {}, []], 'what a scene leaves out is empty, not missing')
+  assert.deepEqual([bare.spawns, bare.ladders, bare.points, bare.cameraViews], [[], [], {}, []], 'what a scene leaves out is empty, not missing')
+  const ladder = { name: 'up', at: [1, 0, 2], yaw: 0.5, width: 0.8, height: 3 }
+  assert.deepEqual(bake({ ...yard, ladders: [{ ...ladder, colour: 'red' }] }).info.ladders, [ladder], 'ladders are passed on, and only their fields')
+  assert.deepEqual(bake({ ...yard, ladders: [{ ...ladder, nowhere: true }] }).info.ladders, [{ ...ladder, nowhere: true }], 'and nowhere, for the figures (client/avatars.js)')
 })
 
 test('the same scene bakes to the same bytes', () => {
@@ -319,6 +324,45 @@ test('checkSpawns: a spawn needs 2 m of room above the ground, a capsule wide', 
   assert.deepEqual(check({ x: 0, y: Math.tan(Math.PI / 6), z: 4 }), [], 'on a 30 degree slope: the ground half a metre uphill is not an obstacle')
 })
 
+test('checkLadders: a ladder stands on the ground and its top exit is a floor with room for a player', () => {
+  // The roof is a slab from y = 1.5 to 2 over x -6..-2, z -2..2. The ladder
+  // goes up its east edge, climbed facing -X (yaw -90 degrees).
+  const { collision } = bake({ placements: [{ asset: 'floor', at: [0, 0, 0] }, { asset: 'roof', at: [-4, 0, 0] }] })
+  const good = { name: 'roof', at: [-1.8, 0, 0], yaw: -Math.PI / 2, width: 0.8, height: 2 }
+  const check = (...ladders) => checkLadders({ ladders }, collision)
+  assert.deepEqual(check(good), [])
+  assert.deepEqual(checkLadders({}, collision), [], 'ladders are optional')
+  assert.match(check({ ...good, at: [-1.8, 0.5, 0] })[0], /ladder 0 \('roof'\): no ground at its foot \(ground there is at y = 0\.00\)/)
+  assert.match(check({ ...good, height: 1.5 })[0], /its top exit at \(-2\.8, 1\.5, 0\): no ground at that height/, 'the underside of the roof is not a floor')
+  assert.match(check({ ...good, yaw: Math.PI / 2 })[0], /its top exit at \(-0\.8, 2, 0\): no ground at that height/, 'facing away from the roof')
+  assert.match(check(good, good)[0], /ladder 1 \('roof'\): the name is already taken/)
+  assert.match(check({ ...good, name: '' })[0], /it needs a name/)
+  assert.match(check({ ...good, width: 0 })[0], /needs at: \[x, y, z\], yaw, and width and height above 0/)
+  assert.match(check({ ...good, at: [0, 0] })[0], /needs at: \[x, y, z\]/)
+})
+
+test('checkLadders: a ladder that says it leads nowhere needs ground at its foot and nothing at its top', () => {
+  // design.md D28 names the alley's ladder to nowhere as one to climb: up a
+  // wall to a bricked-up doorway, with no floor at the top.
+  const { collision } = bake({ placements: [{ asset: 'floor', at: [0, 0, 0] }, { asset: 'roof', at: [-4, 0, 0] }] })
+  const nowhere = { name: 'up the wall', at: [-1.8, 0, 0], yaw: -Math.PI / 2, width: 0.8, height: 1.2, nowhere: true }
+  const check = (...ladders) => checkLadders({ ladders }, collision)
+  assert.deepEqual(check(nowhere), [])
+  assert.match(check({ ...nowhere, nowhere: undefined })[0], /its top exit at .*: no ground at that height.*nowhere: true/, 'the sentence says how to mean it')
+  assert.match(check({ ...nowhere, at: [-1.8, 0.5, 0] })[0], /no ground at its foot/)
+})
+
+test('checkLadders: the foot may not stand more than CHARACTER_SKIN above the ground, where no standing player could start the climb', () => {
+  // ladderAt (src/shared/level.js) lets the feet be CHARACTER_SKIN below a
+  // ladder's foot, no more: a foot 4 cm above the floor cannot be climbed.
+  const { collision } = bake({ placements: [{ asset: 'floor', at: [0, 0, 0] }] })
+  const ladder = { name: 'up', at: [0, 0, 0], yaw: 0, width: 0.8, height: 1, nowhere: true }
+  const check = (y) => checkLadders({ ladders: [{ ...ladder, at: [0, y, 0] }] }, collision)
+  assert.deepEqual(check(CHARACTER_SKIN), [])
+  assert.deepEqual(check(-0.04), [], 'a foot a little below the floor is on the floor')
+  assert.match(check(0.04)[0], /no ground at its foot/)
+})
+
 test('checkBounds: spawns, points and camera targets lie inside the scene', () => {
   const { info } = bake(yard)
   assert.deepEqual(checkBounds(yard, info.bounds), [])
@@ -387,12 +431,12 @@ test('checkBudget warns above the stated budgets, and meshScene passes the warni
 
 // --- The real test yard ----------------------------------------------------------
 
-// The asset modules as the bake script loads them: every .js file in assets/.
+// The asset modules as the bake script finds them, groups included (the
+// test yard's ladder is alley/ladder).
 async function loadAssets() {
-  const dir = new URL('../assets/', import.meta.url)
   const loaded = {}
-  for (const file of readdirSync(dir).filter((name) => name.endsWith('.js'))) {
-    loaded[path.basename(file, '.js')] = (await import(new URL(file, dir).href)).default
+  for (const { name, file } of await findAssets(fileURLToPath(new URL('../assets/', import.meta.url)))) {
+    loaded[name] = (await import(pathToFileURL(file).href)).default
   }
   return loaded
 }
@@ -408,6 +452,8 @@ test('the test yard passes its checks and has every feature where the scene says
   const { info, collision } = baked
   assert.equal(info.name, 'testyard')
   assert.equal(info.spawns.length, 6)
+  assert.deepEqual(info.ladders, testyard.ladders)
+  assert.equal(info.ladders.length, 1)
   assert.ok(info.cameraViews.length >= 6)
   // About 40 m square; the tallest thing is a 10 m block.
   close(info.bounds.min[0], -20, 'west edge'); close(info.bounds.max[0], 20, 'east edge')
@@ -441,7 +487,7 @@ test('the test yard has what the level contract lists, at the sizes it lists', a
   for (const asset of ['ground', 'ramp', 'kerb', 'wall', 'kiosk', 'boulder', 'lamp-post', 'railing', 'cable']) {
     assert.ok(placed.includes(asset), `the yard has a ${asset}`)
   }
-  assert.equal(placed.filter((asset) => asset === 'block').length, 2, 'two blocks make the alley')
+  assert.equal(placed.filter((asset) => asset === 'block').length, 3, 'two blocks make the alley, and one the tower')
   assert.ok(placed.filter((asset) => asset === 'lamp-post').length >= 2 && placed.filter((asset) => asset === 'boulder').length >= 2)
 
   const { mesh, collision } = meshScene(buildScene(testyard, await loadAssets()))

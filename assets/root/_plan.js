@@ -43,6 +43,23 @@ export const BALCONY = { from: 6, to: 10.5, reach: 0.5 }
 // The crown starts 12 m up (world), 6 m above the balcony: local 13.
 export const CROWN_FROM = 13
 
+// The server room in the stack's hollow (design.md D29; root/stack.js cuts
+// it and its door, root/server-room.js furnishes it). Its floor is the top
+// of the pale ledge (local 13, world +12), so the door's sill is flush with
+// the ledge a climber steps onto from the ladder; its ceiling stops half a
+// metre under the white band (local 19), so the slab above the room is
+// hidden inside the stack and the top looks as it did. The hollow is a
+// 16-gon of inradius `inner` (5.5 m across).
+export const ROOM = { floor: STACK.step, ceiling: STACK.bandFrom - 0.5, inner: 2.75 }
+
+// The door on the north face (+Z) at the top of the ladder: 1.3 m wide (a
+// capsule is 1 m wide, and the upper face is 1.49 m), 2.4 m tall (a player
+// is 2 m), its corners cut 0.3 m on the diagonal so it reads as a ship's
+// bulkhead door. A chamfer is a plane turned about one axis, which the
+// mesher bakes exactly; a round corner on a 0.25 m grid would come out as
+// steps.
+export const DOOR = { width: 1.3, height: 2.4, chamfer: 0.3 }
+
 // The fig's root columns, by bearing (degrees). Chosen to keep clear of the
 // north axis (root-foot, the footbridge), the shrine on the south face, the
 // sealed door on the east face, and every spawn on the ring at radius 8.

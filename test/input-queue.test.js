@@ -69,12 +69,15 @@ test('after the hold limit the player goes idle but keeps facing the same way', 
   assert.equal(q.stats.idle, 1)
 })
 
-test('a held input never repeats a one-shot reset', () => {
+test('a held input never repeats a one-shot reset or jump', () => {
   const q = createInputQueue({ bufferTarget: 1 })
-  q.push(input(0, { reset: true, forward: true }))
-  assert.equal(q.next().reset, true, 'the real input resets once')
+  q.push(input(0, { reset: true, jump: true, forward: true }))
+  const real = q.next()
+  assert.equal(real.reset, true, 'the real input resets once')
+  assert.equal(real.jump, true, 'and jumps once')
   const held = q.next()
   assert.equal(held.reset, false, 'the held copy must not reset again')
+  assert.equal(held.jump, false, 'nor jump again')
   assert.equal(held.forward, true, 'but movement is still held')
 })
 

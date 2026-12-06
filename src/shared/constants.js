@@ -107,6 +107,70 @@ export const MOVEMENT_ACCELERATION = 50
 // kinematic body, which the physics solver does not accelerate). The world is
 // given the same vector so that any dynamic body added later falls alike.
 export const GRAVITY = Object.freeze({ x: 0, y: -9.81, z: 0 })
+// Vertical velocity a jump starts with, in units per second (design.md D23).
+// Space on the ground sets vy to this; gravity is applied the same tick, so
+// the ticks of a jump move by vy_k * FIXED_DT with vy_k = 3.6 - k * 0.327
+// (k = 1, 2, ...; 0.327 = 9.81 / 30). Three numbers follow from that:
+//   - The peak. vy_k stays positive for k = 1..11 (vy_11 = +0.003), so the
+//     feet rise sum(vy_k) * FIXED_DT = (11 * 3.6 - 66 * 0.327) / 30 = 0.6006 m:
+//     about v0^2 / 2g - v0 * FIXED_DT / 2, less than the 0.66 m of a
+//     continuous jump. Airtime on flat ground is 20 ticks, 0.67 s (measured:
+//     the landing is caught when the ground is within a skin of the capsule).
+//   - The railings. Every railing collides as a wall 1.1 m tall. The highest
+//     a jump gets a player is the peak plus CHARACTER_STEP_HEIGHT: a falling
+//     capsule that catches the top edge of a block may step up from there.
+//     So blocks up to 0.6 + 0.35 = 0.95 m can be reached (0.9 m was, from
+//     most directions; 0.95 m from none), and a railing is 0.15 m out of
+//     reach. That needs the jump rules in shared/movement.js ("Jumping"):
+//     without them Rapier's controller carried a rising capsule up to 0.5 m
+//     higher, and a 1.1 m wall was exactly at the limit.
+//   - "Grounded" is vy === 0 (isGrounded in movement.js), so no tick of a
+//     jump may have vy exactly 0, or the player would count as standing in
+//     mid-air. 3.6 / 0.327 = 11.009 is not a whole number, and the nearest
+//     vy_k to 0 is 0.003 m/s, about 10^12 times the rounding error of eleven
+//     additions in doubles. test/movement.test.js runs the sequence in the
+//     same arithmetic the game uses and checks every value.
+export const JUMP_SPEED = 3.6
+
+// --- Ladders (design.md D28; the volume test is ladderAt in shared/level.js) --
+// Climbing speed, up or down, in m/s: a 6 m ladder takes 2 s. A climber
+// who leaves a ladder (off its side, or caught by its volume after a jump)
+// can be in the air with this vertical speed, and gets no ground check
+// until it is spent, so like JUMP_SPEED it must never be a whole number of
+// gravity ticks: 3 / 0.327 = 9.17, and the tick nearest 0 is 0.057 m/s
+// (test/movement.test.js).
+export const CLIMB_SPEED = 3
+// The climb volume reaches this far above a ladder's `height`, the floor at
+// its top. A climber's feet cross `height` by at most one tick of climbing
+// (CLIMB_SPEED * FIXED_DT = 0.1 m), so they always end a tick inside this
+// band, and there W carries them forward onto the floor instead of up
+// (shared/movement.js, "Ladders"). Leaving the top still rising at
+// CLIMB_SPEED instead flew a climber 0.6 s and over 4 m past the rungs.
+export const LADDER_OVER_TOP = 0.2
+// The climb volume of a ladder reaches this far from the rungs back toward
+// the climber, and LADDER_PAST_RUNGS past them toward the wall. A capsule
+// pressed against the wall behind a ladder has its centre 0.5 m (its radius)
+// plus the controller's gap from the wall, and rungs stand about 0.2 m off
+// the wall, so its centre is about 0.3 m behind the rungs: well inside.
+export const LADDER_REACH = 0.9
+export const LADDER_PAST_RUNGS = 0.1
+// Where a climber is held, as the distance of the capsule's centre behind
+// the rungs: 0.3 m is a capsule (radius 0.5) on a ladder whose rungs stand
+// 0.2 m off the wall, almost touching it. A climber who started at the back
+// of the volume is drawn in to it within a few ticks of climbing.
+export const LADDER_HOLD = 0.3
+// The bottom of a ladder is floor. While the feet are within this of the
+// ladder's foot, a player walks as anywhere else, and only W, facing the
+// ladder (within LADDER_START_ANGLE), starts a climb. Without it, a player
+// who climbed all the way down could not walk away backwards (S would only
+// press them into the floor), and anyone walking past the foot of a ladder
+// with W held would be lifted up it. 0.25 m is two and a half ticks of
+// climbing: a climber coming down crosses it in under 0.1 s.
+export const LADDER_FOOT = 0.25
+// How far (radians) a player at the foot of a ladder may face away from it
+// and still start to climb with W: 60 degrees takes in any honest approach
+// and leaves out walking along the wall past it (90 degrees).
+export const LADDER_START_ANGLE = Math.PI / 3
 
 // Player collider: an upright capsule. Used by the physics world AND by the
 // client meshes, so what you see is exactly what collides.
@@ -124,6 +188,10 @@ export const PLAYER_CAPSULE_HALF_HEIGHT = 0.5 // half the length of the straight
 // the rounding error of 32-bit floats on a 40 m floor. The gap the controller
 // itself keeps from walls is derived from this in shared/physics.js.
 export const CHARACTER_SKIN = 0.02
+// A standing player's centre above their feet (the ground): what turns a
+// spawn point, a ladder's foot or a figure's feet into a capsule's centre
+// and back. 1.02 m.
+export const STANDING_CENTRE = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
 // Steepest slope that can be walked up, in radians (45 degrees). The level is
 // designed with ramps of at most 30 degrees, so this leaves a wide margin
 // while still stopping a player from running up a wall-like surface.
@@ -205,4 +273,15 @@ export const PLAYER_COLORS = [
   '#2fb456', '#1fb5a0', '#35d4f0', '#6aa8ff',
   '#2f55e0', '#5b3fc8', '#a64ae0', '#e03ec8',
   '#ff8fbf', '#f4f4f0', '#8c9096', '#2a2b30',
+]
+// The skin tones the server hands out, one per player, at random and
+// independently of the colour (two players may share one). They are the
+// skin.* entries of the palette, in its order, for the same reason as the
+// colours above; the wire carries '#rrggbb' and the client maps it to the
+// nearest skin entry. Nine steps of the Monk Skin Tone Scale, from very
+// light to very dark (design.md D26). test/palette.test.js checks this list
+// against the palette.
+export const SKIN_TONES = [
+  '#f6ede4', '#f7ead0', '#eadaba', '#d7bd96', '#a07e56',
+  '#825c43', '#604134', '#3a312a', '#292420',
 ]

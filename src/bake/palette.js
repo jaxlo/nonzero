@@ -33,8 +33,8 @@
 // a bake: entries across (one pixel each, so zoom in), 32 light levels down,
 // dawn, noon, dusk and night from the top.
 //
-// The sixteen player.* entries are a fixed set of figure colours, not yet
-// used: the avatar is drawn with 'player' and a free colour from the server.
+// The sixteen player.* entries are the suit colours the server hands out,
+// and the skin.* entries the skin tones (design.md D12, D26).
 
 export const PALETTE = [
   // Concrete and masonry
@@ -228,9 +228,8 @@ export const PALETTE = [
   { name: 'led.green', color: 0x2aff5a, emissive: true },
   // Sixteen player colours: bright, far apart in hue and lightness, so that
   // a crowd of figures reads against the pale and green world. Not emissive.
-  // The avatar is still drawn with 'player' and a free colour from the
-  // server (src/shared/constants.js PLAYER_COLORS); these are here so that
-  // figures can later be drawn through the colormap like the world.
+  // The server hands them out (src/shared/constants.js PLAYER_COLORS) and
+  // the avatar shader puts a player's entry where the figure says 'player'.
   { name: 'player.red', color: 0xe8352e },
   { name: 'player.orange', color: 0xf5891f },
   { name: 'player.yellow', color: 0xf6d32b },
@@ -247,6 +246,22 @@ export const PALETTE = [
   { name: 'player.white', color: 0xf4f4f0 },
   { name: 'player.grey', color: 0x8c9096 },
   { name: 'player.black', color: 0x2a2b30 },
+  // Skin (design.md D26). 'skin' works like 'player': the avatar shader
+  // replaces it with the player's own skin tone, so its colour here is only
+  // what the preview sheets show. The tones are the ten of the Monk Skin
+  // Tone Scale (Ellis Monk, 2019), a published range of real human skin from
+  // very light to very dark, minus its second step, which is next to the
+  // first. The server hands them out (src/shared/constants.js SKIN_TONES).
+  { name: 'skin', color: 0xc49a74 },
+  { name: 'skin.ivory', color: 0xf6ede4 },
+  { name: 'skin.cream', color: 0xf7ead0 },
+  { name: 'skin.beige', color: 0xeadaba },
+  { name: 'skin.honey', color: 0xd7bd96 },
+  { name: 'skin.tan', color: 0xa07e56 },
+  { name: 'skin.bronze', color: 0x825c43 },
+  { name: 'skin.umber', color: 0x604134 },
+  { name: 'skin.mahogany', color: 0x3a312a },
+  { name: 'skin.ebony', color: 0x292420 },
 ]
 
 /** The material a primitive gets when asset code does not name one. */

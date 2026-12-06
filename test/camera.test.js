@@ -9,7 +9,7 @@ import { initRapier, createPhysicsWorld, createCharacter, getCharacterState, FLA
 import { applyPlayerInput, settleAfterStep } from '../src/shared/rules.js'
 import { createEmptyInput } from '../src/shared/input.js'
 import { createFeatures } from '../src/client/features.js'
-import { createCameraBoom, registerCameraCollision, CAMERA_RADIUS } from '../src/client/camera.js'
+import { createCameraBoom, registerCamera, CAMERA_RADIUS, CAMERA_DISTANCE, CAMERA_HEIGHT } from '../src/client/camera.js'
 import { TICK_RATE_HZ, PLAYER_CAPSULE_HALF_HEIGHT } from '../src/shared/constants.js'
 import { TEST_LEVEL, STANDING, box } from './helpers/level.js'
 import { meshLevelFromBoxes } from './helpers/mesh-level.js'
@@ -137,7 +137,7 @@ test('the cameraCollision feature switches the pull-in off and on', () => {
   const world = createPhysicsWorld(WALLED)
   const cameraBoom = createCameraBoom(world)
   const features = createFeatures('')
-  registerCameraCollision({ features, cameraBoom })
+  registerCamera({ features, cameraBoom })
   assert.equal(features.get('cameraCollision'), true)
   assert.ok(cameraBoom.place(PLAYER, behind(PLAYER), FRAME).z > WALL_FACE_Z)
 
@@ -145,6 +145,21 @@ test('the cameraCollision feature switches the pull-in off and on', () => {
   assert.deepEqual(cameraBoom.place(PLAYER, behind(PLAYER), FRAME), behind(PLAYER), 'off: through the wall')
   features.set('cameraCollision', true)
   assert.ok(cameraBoom.place(PLAYER, behind(PLAYER), FRAME).z > WALL_FACE_Z, 'on again: in front of it, at once')
+  world.free()
+})
+
+test('the cameraDistance feature brings the camera closer at the same angle', () => {
+  const world = createPhysicsWorld(WALLED)
+  const cameraBoom = createCameraBoom(world)
+  const features = createFeatures('')
+  registerCamera({ features, cameraBoom })
+  assert.equal(features.get('cameraDistance'), CAMERA_DISTANCE, 'the old fixed distance is the default')
+  assert.deepEqual(cameraBoom.offset(), { back: CAMERA_DISTANCE, up: CAMERA_HEIGHT })
+
+  features.set('cameraDistance', 4)
+  const { back, up } = cameraBoom.offset()
+  assert.equal(back, 4)
+  assert.equal(up / back, CAMERA_HEIGHT / CAMERA_DISTANCE, 'same angle down at the player')
   world.free()
 })
 

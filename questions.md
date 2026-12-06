@@ -6,7 +6,7 @@ reports of the builders, the break-and-fix agents, the reviewers, the zone
 authors, the critics and the auditors, plus design.md section 10 and
 handoff.md. Each entry gives the question, one line of context, and a
 recommendation where the evidence supports one. "Rec." means
-recommendation. [overnight-report.md](overnight-report.md) has the
+recommendation. overnight-report.md (deleted; `git show 8f42f81:overnight-report.md`) has the
 narrative.
 
 **The ten most consequential questions** are marked **[TOP]**. In order:
@@ -430,7 +430,7 @@ Groups:
   - Context: nothing has run on the i5-1155G7 / Iris Xe, and section 9 is
     empty. Chromium exposes the GPU timer without a privileged pref;
     Firefox does not.
-  - Rec.: you, with the checklist in overnight-report.md, in Chromium,
+  - Rec.: you, with the checklist in overnight-report.md (`git show 8f42f81:overnight-report.md`), in Chromium,
     with the four views the auditors named.
 - **E2 [TOP]. What is the crowd target, and should the server refuse
   connections past a cap?**

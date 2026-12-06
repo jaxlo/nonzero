@@ -32,6 +32,7 @@ test('a script started through a symlinked directory runs', { skip }, () => {
     ['bake.mjs', /usage: node scripts\/bake\.mjs/, 2],
     ['shot.mjs', /shot failed: unknown argument/, 1],
     ['blockout-svg.mjs', /usage: node scripts\/blockout-svg\.mjs/, 1],
+    ['walk.mjs', /Unknown option '--no-such-option'/, 1],
   ]
   for (const [script, message, code] of cases) {
     const direct = run(path.join(scripts, script), '--no-such-option')
