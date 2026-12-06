@@ -981,7 +981,8 @@ one fragment per zone in `scenes/sump/`, plus `props.js` (the blockout's
 props) and `foliage.js` (263 plants over every zone), on the greybox
 ground slabs of `site`. The Sump bakes to 284 000 triangles to draw (the
 budget is 300 000) and 13 200 to collide with; `sump.mesh.bin` is 10.5 MB
-(2.6 MB gzipped). A scripted walk of the whole loop (court, market, trench
+(2.6 MB gzipped). After the critics' pass (the change log) it is 292 000
+and 13 000, and 10.8 MB, which `src/prod.js` now serves gzipped. A scripted walk of the whole loop (court, market, trench
 end to end, R2 to the garden, the stairs, round the catwalk, R1 down to
 the overlook, the service lane, the footbridge, the alley to the yard)
 ends where the same script ends in Node, with 0 corrections. Server cost,
@@ -990,7 +991,11 @@ quarter of them are pushing against a wall at any moment): about 26 ms of
 physics per tick against 2 ms on the flat floor and 16 ms on the greybox,
 plus about 9 ms per tick of state broadcast, so about 35 ms in all against
 the 33 ms tick. A walking player costs 0.08 ms a tick on the Sump, one
-pushing into a wall 0.27 ms. See the change log.
+pushing into a wall 0.27 ms. See the change log. After the critics' pass
+(the broadcast serialises the table once; the great roots no longer wall
+off the treads), the same kind of benchmark with 200 bots on this laptop,
+lightly loaded and without real sockets: 24 ms mean per tick, p95 29 ms,
+broadcast under 0.5 ms.
 
 ### Third-person camera rules applied
 
@@ -1283,3 +1288,18 @@ colours are palette entries, the figure is lit by the world's code; D12).
   `collisionTree` is meshed sharp (the fig's and the great roots' collision
   went from 3 456 to 572 triangles), B1's awnings no longer fill the camera
   on the terrace catwalk, the trench curtains lie no leaves on the lanes.
+- 2026-12-05: the critics' pass on `overnight/integration` (three critics
+  looked at, played and measured the assembled Sump; their findings were
+  taken in order). Spawns face their yaw (the ring faces the Root; the
+  welcome's `spawn` carries `yaw`, a wire change). The great roots collide
+  only within 7.5 m of the axis and ride low beyond, so the court floor and
+  treads are walkable round the Root on the south diagonals. The kei-truck
+  stall stops the camera; the trench pipes collide at their drawn top. The
+  skyline is separate, lit towers; the depot, the overlook and R2's side
+  have light of their own; building vines are stems and leaf quads. Chunks
+  are drawn nearest the middle first; halos skip lights beyond 110 m; the
+  server stringifies the state table once per broadcast; `src/prod.js`
+  gzips and sends ETags. Not taken: a darker night (it breaks D11's
+  "not a bright-to-dark swing" and its colormap test; left for the
+  maintainer) and frustum culling of the world (measure on the reference
+  machine first).
