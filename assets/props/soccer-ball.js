@@ -1,5 +1,6 @@
-// The soccer ball of design.md D30: a football of radius 0.11 m (a size 5
-// ball), the origin at its centre. The server simulates it as a sphere of
+// The soccer ball of design.md D30: a giant football of radius 0.5 m, 1 m
+// tall (resized from a size-5 ball's 0.11 m on 2026-12-06), the origin at
+// its centre. The server simulates it as a sphere of
 // that radius and the client draws this mesh where the server says the
 // ball is, so nothing here collides (`collision: false`).
 //
@@ -23,7 +24,7 @@ import { materialIndex } from '../../src/bake/palette.js'
 // further out and the middle of a hexagon 7% further in, so the drawn ball
 // reads as this size; resting on the ground it floats by 5 to 7 mm, which
 // nobody sees at the camera's 8 m.
-const RADIUS = 0.11
+const RADIUS = 0.5 // must equal BALL_RADIUS in src/server/ball.js
 
 const PHI = (1 + Math.sqrt(5)) / 2
 

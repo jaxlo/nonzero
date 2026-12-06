@@ -2,7 +2,9 @@
 //
 // What it is
 // ----------
-// A size-5 football: radius 0.11 m, 0.43 kg, a hollow shell. Rapier's solver
+// A giant football, 1 m tall (the maintainer's choice, 2026-12-06), with a
+// size-5 football's mass and bounce, so it moves like an inflatable:
+// radius 0.5 m, 0.43 kg, a hollow shell. Rapier's solver
 // moves it (gravity, bounces, rolling), unlike the players' characters, which
 // are kinematic and moved by our own code. It collides with the static level,
 // and the players push it: a kinematic body moving into a dynamic one shoves
@@ -58,8 +60,8 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { FALL_RESET_Y, PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT } from '../shared/constants.js'
 import { getBasis } from '../shared/orientation.js'
 
-export const BALL_RADIUS = 0.11 // m, a size-5 football (68 to 70 cm round)
-export const BALL_MASS = 0.43   // kg, the same football
+export const BALL_RADIUS = 0.5  // m: 1 m tall, as tall as a player's hip
+export const BALL_MASS = 0.43   // kg, a size-5 football's (an inflatable's weight)
 
 // 0.7: a size-5 ball dropped on hard ground comes back to about half the
 // height it fell from (e = sqrt(0.5)). Max as the combine rule makes it the
