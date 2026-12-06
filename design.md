@@ -1113,6 +1113,12 @@ To be filled in during phase 8, on the reference machine at 1080p.
 
 ## 10. Open questions
 
+The overnight run of 2026-12-05 left about 200 open questions. They are
+collected, deduplicated and grouped in `questions.md` at the repository
+root, with the ten most consequential marked. The numbered questions below
+are the ones this record already carried. The questions.md entries that
+cover them are C2 (Q6), E5 (Q7), C3 (Q8), C4 (Q9), A16 (Q10) and D18 (Q11).
+
 - **Q6.** Confirm D20: players pass through each other. This was decided
   by the assistant as a consequence of D19 and has not been confirmed.
 - **Q7.** Dynamic resolution on displays of 45 Hz or less: the scale can
@@ -1132,12 +1138,18 @@ To be filled in during phase 8, on the reference machine at 1080p.
   hands over to the moon, when the directional light is 0 (D22). The
   first minute after every restart is therefore the dimmest of the day.
   Start the day at noon instead (`dayStart` a quarter of a day in the
-  past)?
+  past)? `DEFAULT` as built (commit 68753b1): a new server opens at day
+  fraction 0.1, early morning (`OPENING_DAY_FRACTION` in
+  `src/server/game.js`). This is open for the maintainer to confirm, or to
+  change to noon.
 
-Closed on 2026-12-04: Q1 (kinematic controller, D19), Q2 (speed kept,
-D21), Q3 (layout accepted), Q4 (amendments accepted), Q5 (both lighting
-lookups built behind a toggle, D4). Closed on 2026-12-05: Q10 (player
-colours are palette entries, the figure is lit by the world's code; D12).
+Closed by the maintainer on 2026-12-04: Q1 (kinematic controller, D19), Q2
+(speed kept, D21), Q3 (layout accepted), Q4 (amendments accepted), Q5
+(both lighting lookups built behind a toggle, D4).
+
+Closed by an agent on 2026-12-05, `DEFAULT` until the maintainer confirms:
+Q10. Player colours are 16 palette entries handed out by the server, and
+the figure is lit by the world's code (D12).
 
 ---
 
@@ -1303,3 +1315,15 @@ colours are palette entries, the figure is lit by the world's code; D12).
   "not a bright-to-dark swing" and its colormap test; left for the
   maintainer) and frustum culling of the world (measure on the reference
   machine first).
+- 2026-12-05: end of the overnight run. Six read-only audits (netcode,
+  bake, client, simplicity, design conformance, verification) and a
+  briefing for the maintainer: `overnight-report.md` (state, defects,
+  agent-made decisions, refactor candidates, a manual checklist) and
+  `questions.md` (every open question, grouped). Section 10 now points at
+  questions.md and marks Q10 and Q11 as agent `DEFAULT`s. Not yet
+  reflected in this record:
+  - Every railing collides, so no fall is possible, against section 6.
+    See questions.md B1.
+  - D21's revisit trigger has fired (C1).
+  - The overlook gained a gondola, a cliff and lit towers (A5).
+  - Section 9 is still empty.
