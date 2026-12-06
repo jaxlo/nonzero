@@ -194,6 +194,7 @@ test('info is the JSON the game loads: name, bounds, spawns with a yaw, ladders,
   assert.deepEqual([bare.spawns, bare.ladders, bare.points, bare.cameraViews], [[], [], {}, []], 'what a scene leaves out is empty, not missing')
   const ladder = { name: 'up', at: [1, 0, 2], yaw: 0.5, width: 0.8, height: 3 }
   assert.deepEqual(bake({ ...yard, ladders: [{ ...ladder, colour: 'red' }] }).info.ladders, [ladder], 'ladders are passed on, and only their fields')
+  assert.deepEqual(bake({ ...yard, ladders: [{ ...ladder, nowhere: true }] }).info.ladders, [{ ...ladder, nowhere: true }], 'and nowhere, for the figures (client/avatars.js)')
 })
 
 test('the same scene bakes to the same bytes', () => {

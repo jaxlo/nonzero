@@ -124,6 +124,10 @@ test('ladders are part of the level and of its hash; a level without them keeps 
   assert.deepEqual(without.ladders, [])
   assert.equal(without.hash, createLevel({ name: 'x', mesh: mesh(SQUARE), ladders: [] }).hash)
   assert.notEqual(withLadder.hash, without.hash)
+  // `nowhere` (no floor at the top) is kept for drawing and moves nobody, so it is not hashed.
+  const nowhere = createLevel({ name: 'x', mesh: mesh(SQUARE), ladders: [{ ...LADDER, nowhere: true }] })
+  assert.equal(nowhere.ladders[0].nowhere, true)
+  assert.equal(nowhere.hash, withLadder.hash)
   const taller = createLevel({ name: 'x', mesh: mesh(SQUARE), ladders: [{ ...LADDER, height: 5.01 }] })
   assert.notEqual(taller.hash, withLadder.hash, 'any number of a ladder counts')
   const renamed = createLevel({ name: 'x', mesh: mesh(SQUARE), ladders: [{ ...LADDER, name: 'other' }] })

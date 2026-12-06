@@ -188,7 +188,7 @@ export function meshScene({ scene, variants }, { meshVariant = meshAsset } = {})
     name: scene.name,
     bounds: enclose([mesh, collision].filter((part) => part.materials.length > 0).map(meshBounds)),
     spawns: (scene.spawns ?? []).map(({ x, y, z, yaw = 0 }) => ({ x, y, z, yaw })),
-    ladders: (scene.ladders ?? []).map(({ name, at, yaw, width, height }) => ({ name, at, yaw, width, height })),
+    ladders: (scene.ladders ?? []).map(({ name, at, yaw, width, height, nowhere }) => ({ name, at, yaw, width, height, ...(nowhere === true && { nowhere }) })),
     points: scene.points ?? {},
     cameraViews: scene.cameraViews ?? [],
     triangles: mesh.materials.length,

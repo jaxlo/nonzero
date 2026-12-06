@@ -146,6 +146,10 @@ function hashLevel(vertices, indices, ladders) {
  * @property {number} yaw       the way a climber faces
  * @property {number} width     across the ladder
  * @property {number} height    from the foot to the top exit's floor
+ * @property {true} [nowhere]   there is no floor at the top (only drawing
+ *                              reads it: client/avatars.js keeps a climber
+ *                              hanging at the top in the climb clip; it is
+ *                              not in the hash, since it moves nobody)
  */
 
 /**
@@ -157,7 +161,7 @@ function readLadders(name, ladders) {
   return ladders.map((l) => {
     const good = Array.isArray(l?.at) && l.at.length === 3 && [...l.at, l.yaw].every(Number.isFinite) && l.width > 0 && l.height > 0
     if (!good) throw new Error(`level "${name}": a ladder needs at: [x, y, z], yaw, and width and height above 0`)
-    return { name: String(l.name ?? ''), at: [...l.at], yaw: l.yaw, width: l.width, height: l.height }
+    return { name: String(l.name ?? ''), at: [...l.at], yaw: l.yaw, width: l.width, height: l.height, ...(l.nowhere === true && { nowhere: true }) }
   })
 }
 
