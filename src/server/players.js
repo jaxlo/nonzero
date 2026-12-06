@@ -1,7 +1,8 @@
 // Server-side player registry: one entry per connected client.
 //
 // Each player has an authoritative character (shared/physics.js), a
-// server-assigned id, color and spawn point (the client never chooses these),
+// server-assigned id, color, skin tone and spawn point (the client never
+// chooses these),
 // the WebSocket to reach them, and an input queue (see input-queue.js)
 // feeding the simulation.
 //
@@ -11,19 +12,26 @@
 // points (the flat floor, and the box levels of the tests) keeps the old
 // rule: a random place near the origin, a little above the floor.
 //
+// Colours are unique among the players present while there are enough
+// (PLAYER_COLORS has sixteen); a skin tone is drawn at random from
+// SKIN_TONES, independently, so two players may share one, as people do
+// (design.md D26). The tone is drawn after the spawn point, so seeded tests
+// that only care about where players spawn keep their order of draws.
+//
 // A player's `spawn` is the position of its character (the centre of the
 // capsule), which is what the reset and fall rules put it back to
 // (shared/rules.js) and what the welcome message carries.
 
 import { createCharacter, removeCharacter } from '../shared/physics.js'
 import { spawnToCharacterPosition } from '../shared/level.js'
-import { PLAYER_COLORS, SPAWN_HEIGHT, SPAWN_SPREAD } from '../shared/constants.js'
+import { PLAYER_COLORS, SKIN_TONES, SPAWN_HEIGHT, SPAWN_SPREAD } from '../shared/constants.js'
 import { createInputQueue } from './input-queue.js'
 
 /**
  * @typedef {object} Player
  * @property {string} id
- * @property {string} color
+ * @property {string} color  '#rrggbb', one of PLAYER_COLORS
+ * @property {string} skin   '#rrggbb', one of SKIN_TONES
  * @property {{x:number,y:number,z:number}} spawn
  * @property {import('../shared/physics.js').Character} character
  * @property {{readyState:number, send:(data:string)=>void}} ws
@@ -34,7 +42,8 @@ import { createInputQueue } from './input-queue.js'
  * @param {import('@dimforge/rapier3d-compat').World} world
  * @param {object} [options]
  * @param {(line: string) => void} [options.log]  defaults to console.log; tests pass a no-op
- * @param {() => number} [options.random]          defaults to Math.random; tests can seed it
+ * @param {() => number} [options.random]          defaults to Math.random; tests can seed it.
+ *   Per player it is drawn for the colour, then the spawn point, then the skin tone.
  * @param {{x:number, y:number, z:number}[]} [options.spawns]  the level's spawn points (y is the ground); none by default
  */
 export function createPlayersRegistry(world, { log = console.log, random = Math.random, spawns = [] } = {}) {
@@ -66,13 +75,14 @@ export function createPlayersRegistry(world, { log = console.log, random = Math.
       const id = String(nextPlayerId++)
       const color = pickColor()
       const spawn = pickSpawn()
+      const skin = SKIN_TONES[Math.floor(random() * SKIN_TONES.length)]
       // Until the player's first inputs arrive (see input-queue.js), game.js
       // does not move the character, so it waits at the spawn point in
       // exactly the state the client will start predicting from.
       const character = createCharacter(world, spawn.x, spawn.y, spawn.z)
-      const player = { id, color, spawn, character, ws, inputs: createInputQueue() }
+      const player = { id, color, skin, spawn, character, ws, inputs: createInputQueue() }
       players.set(id, player)
-      log(`[server] Player ${id} connected (color ${color}), ${players.size} online`)
+      log(`[server] Player ${id} connected (color ${color}, skin ${skin}), ${players.size} online`)
       return player
     },
 

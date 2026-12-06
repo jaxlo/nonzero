@@ -206,3 +206,14 @@ export const PLAYER_COLORS = [
   '#2f55e0', '#5b3fc8', '#a64ae0', '#e03ec8',
   '#ff8fbf', '#f4f4f0', '#8c9096', '#2a2b30',
 ]
+// The skin tones the server hands out, one per player, at random and
+// independently of the colour (two players may share one). They are the
+// skin.* entries of the palette, in its order, for the same reason as the
+// colours above; the wire carries '#rrggbb' and the client maps it to the
+// nearest skin entry. Nine steps of the Monk Skin Tone Scale, from very
+// light to very dark (design.md D26). test/palette.test.js checks this list
+// against the palette.
+export const SKIN_TONES = [
+  '#f6ede4', '#f7ead0', '#eadaba', '#d7bd96', '#a07e56',
+  '#825c43', '#604134', '#3a312a', '#292420',
+]

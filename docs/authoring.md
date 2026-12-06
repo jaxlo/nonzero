@@ -102,6 +102,7 @@ For what the grid cannot hold (anything thinner than two cells): triangles writt
 | `panel([a, b, c, d], { material, thickness = 0, doubleSided = true })` | a flat quad (corners counter-clockwise seen from the front), or a thin box with `thickness`: signs, awnings, screens, solar panels, brackets |
 | `railing(path, { material, height = 1.1, spacing = 2, rails = 2, radius = 0.03 })` | posts and rails along a floor-level path |
 | `grating(sizeX, sizeZ, { material, spacing = 0.5, bar = 0.05 })` | bar grating centred on the origin, top at y = 0 |
+| `loft(rings, { material, endCentre })` | a closed solid through rings of corners (same count, same way round): tapered prisms, faceted limbs. Turned outward by itself |
 | `mergeMeshes([m1, m2, ...])` | one mesh from several |
 | `transformMesh(mesh, { translate, yaw, scale })` | a moved copy |
 
@@ -304,6 +305,8 @@ Light sources **(emits)**:
 | `led.green` | tiny indicator lights: green (emits) |
 
 Players: `player` is replaced by each player's own colour on the avatar; never use it in an asset. `player.red`, `player.orange`, `player.yellow`, `player.lime`, `player.green`, `player.teal`, `player.cyan`, `player.sky`, `player.blue`, `player.indigo`, `player.violet`, `player.magenta`, `player.pink`, `player.white`, `player.grey` and `player.black` are a fixed set of sixteen figure colours, reserved for the avatars: not for assets either.
+
+Skin: `skin` is replaced by each player's own skin tone on the avatar, the same way. `skin.ivory`, `skin.cream`, `skin.beige`, `skin.honey`, `skin.tan`, `skin.bronze`, `skin.umber`, `skin.mahogany` and `skin.ebony` are the tones the server hands out (the Monk Skin Tone Scale), reserved for the avatars.
 
 Need a colour that is not here? Do not approximate with a wrong name: say so in your report. Only the palette's owner edits `src/bake/palette.js`, and entries are only ever appended (indices are baked into files).
 

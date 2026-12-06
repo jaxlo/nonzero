@@ -2,13 +2,13 @@
 // per triangle and the pose texture out (design.md D12, A4).
 //
 // The avatar is not an asset like a boulder. A boulder is one SDF tree that
-// becomes one mesh. The avatar is one tree PER BONE (assets/avatar/parts.js),
+// becomes one mesh. The avatar is one mesh PER BONE (assets/avatar/parts.js),
 // because binding is rigid: every triangle follows exactly one bone, and the
-// simplest way to know which is to mesh each bone's part by itself. So this
-// module meshes the parts one at a time, through the same step every asset
-// goes through (asset.js), merges the flat areas of each (simplify-planar.js;
-// a crowd of 200 is drawn every frame, so triangles count), and concatenates
-// the results while remembering which bone each triangle came from.
+// simplest way to know which is to keep each bone's part apart. The parts
+// are written as triangles directly (lofts from thin.js, for crisp facets;
+// design.md D26), so there is nothing to mesh here: this module concatenates
+// them while remembering which bone each triangle came from, and samples
+// the clips.
 //
 // What bakeAvatar returns:
 //
@@ -31,15 +31,16 @@
 //                               the palette (src/bake/ is build-time only),
 //                               so the few colours it needs travel with it.
 //               playerMaterial  the palette index that the avatar shader
-//                               replaces with the player's own colour
+//                               replaces with the player's own colour (the suit)
 //               playerEntries   [{ index, color: '#rrggbb' }] for every
 //                               player.* entry of the palette: the colours a
 //                               player can have, and where the colormap
 //                               holds their light (client/avatars.js)
-//   warnings  thin-feature warnings from the parts, prefixed with the bone
+//               skinMaterial    the palette index replaced by the player's skin tone
+//               skinEntries     the same list for the skin.* entries
 //
 // Parts overlap at the joints on purpose (see parts.js), so the figure is
-// thirteen closed pieces that pass through each other, not one closed
+// closed pieces that pass through each other, not one closed
 // surface. Hidden triangles inside the overlaps are left in: removing them
 // would open holes as soon as a limb moves.
 //
@@ -49,23 +50,28 @@
 //
 // No file is read or written here; scripts/bake-avatar.mjs does that.
 
-import { bakeAsset } from './asset.js'
 import { PALETTE, materialIndex } from './palette.js'
 import { applyBone, sampleAnimations } from './rig.js'
-import { simplifyPlanar } from './simplify-planar.js'
 import { mergeMeshes } from './thin.js'
+
+const hex = (color) => `#${color.toString(16).padStart(6, '0')}`
+
+/** [{ index, color }] for every palette entry whose name starts with `prefix`. */
+const entriesNamed = (prefix) => PALETTE.flatMap(({ name, color }, index) => (
+  name.startsWith(prefix) ? [{ index, color: hex(color) }] : []
+))
 
 /**
  * @param {object} avatar
  * @param {ReturnType<import('./rig.js').createRig>} avatar.rig
- * @param {Record<string, object>} avatar.parts  bone name -> SDF tree in the bind pose; a bone may have none
- * @param {number} avatar.cellSize               grid cell for meshing the parts, metres
+ * @param {Record<string, { positions: Float32Array, materials: Uint8Array }>} avatar.parts
+ *   bone name -> mesh in the bind pose; a bone may have none
  * @param {object[]} avatar.clips                see sampleAnimations() in rig.js
  * @param {number} avatar.framesPerClip
- * @returns {{ mesh: { positions: Float32Array, materials: Uint8Array }, bones: Uint8Array, pose: object, info: object, warnings: string[] }}
+ * @returns {{ mesh: { positions: Float32Array, materials: Uint8Array }, bones: Uint8Array, pose: object, info: object }}
  *   see the header
  */
-export function bakeAvatar({ rig, parts, cellSize, clips, framesPerClip }) {
+export function bakeAvatar({ rig, parts, clips, framesPerClip }) {
   for (const name of Object.keys(parts)) {
     // A misspelt bone name would otherwise be a body part that is silently missing.
     if (!rig.index.has(name)) throw new Error(`avatar: there is a part for "${name}", which is not a bone of the rig`)
@@ -76,25 +82,18 @@ export function bakeAvatar({ rig, parts, cellSize, clips, framesPerClip }) {
 
   const meshes = []
   const boneOfTriangle = []
-  const warnings = []
   rig.names.forEach((name, bone) => {
-    if (!parts[name]) return
-    // Soft on purpose: the rounding of every edge by about half a cell IS the
-    // figure's bevel (assets/avatar/parts.js, "The look"). A soft mesh is not
-    // simplified by the mesher, so the flat faces are merged here. Meshed
-    // sharp, the figure is plain boxes: 180 triangles instead of 1364.
-    const baked = bakeAsset({ cellSize, soft: true, build: () => parts[name] })
-    const mesh = simplifyPlanar(baked.mesh)
+    const mesh = parts[name]
+    if (!mesh) return
     meshes.push(mesh)
     for (let i = 0; i < mesh.materials.length; i++) boneOfTriangle.push(bone)
-    warnings.push(...baked.warnings.map((warning) => `${name}: ${warning}`))
   })
 
   const mesh = mergeMeshes(meshes)
   const pose = sampleAnimations(rig, clips, framesPerClip)
   const colors = {}
   for (const index of new Set(mesh.materials)) {
-    colors[index] = `#${PALETTE[index].color.toString(16).padStart(6, '0')}`
+    colors[index] = hex(PALETTE[index].color)
   }
   const info = {
     triangles: mesh.materials.length,
@@ -103,11 +102,11 @@ export function bakeAvatar({ rig, parts, cellSize, clips, framesPerClip }) {
     clips: pose.clips,
     colors,
     playerMaterial: materialIndex('player'),
-    playerEntries: PALETTE.flatMap(({ name, color }, index) => (
-      name.startsWith('player.') ? [{ index, color: `#${color.toString(16).padStart(6, '0')}` }] : []
-    )),
+    playerEntries: entriesNamed('player.'),
+    skinMaterial: materialIndex('skin'),
+    skinEntries: entriesNamed('skin.'),
   }
-  return { mesh, bones: Uint8Array.from(boneOfTriangle), pose, info, warnings }
+  return { mesh, bones: Uint8Array.from(boneOfTriangle), pose, info }
 }
 
 /**

@@ -787,6 +787,12 @@ unless a line says `DEFAULT`. They are built on branch `overnight/2`.
   uniforms. Checked by screenshot on the Sump at dusk with grain on and
   off: both draw (glError 0, no page errors, 0 corrections). The `avatars`
   switch is left to the avatar stream.
+- **As implemented, the avatar half (2026-12-06):** the `avatars` switch,
+  the capsule mesh and `showFigures()` are gone from
+  `src/client/avatars.js`; `registerAvatars` now registers no feature and
+  only starts every frame with an empty crowd. Without the baked avatar
+  files nobody is drawn (the console says to run the bake);
+  `debugState().avatars` lost its `figures` field.
 
 ### D25. New look controls `DECIDED`
 
@@ -888,6 +894,37 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
   bevelled boxes. Still the rigid-bone rig of A4 and one instanced draw;
   about the current 1 364 triangles, at most about 2 000.
 - Replaces the "as implemented" figure of D12.
+- **As implemented (2026-12-06):** 1 072 triangles (was 1 364). Every
+  part is a `loft()` (new in `src/bake/thin.js`): a closed solid through
+  rings of eight corners (a rectangle with its corners cut by 30%), written
+  as triangles directly; no grid and no mesher, so every edge is crisp and
+  the count is what the rings say. A jacket with hem, waist, chest, padded
+  shoulders (0.58 m across) and a collar; a V of shirt, a tie and two
+  lapels laid over its front, each at least 5 mm proud; trousers;
+  shoes lofted heel to toe; hands flat across, below a shirt cuff; a
+  faceless head with chin, jaw and cheekbones; a fedora with a twelve-corner
+  brim (sides up, front dipped), a crown pinched at the front and dented on
+  top, and a band. 1.95 m to the top of the hat. The skeleton and the clips
+  are unchanged. Look decisions `DEFAULT`: shirt and shirt cuffs
+  `paint.white`; tie, hat band and shoes `paint.black` (so on a
+  `player.black` suit the tie disappears); the brim is in the suit colour.
+  **Skin:** nine entries appended to the palette, `skin.ivory` to
+  `skin.ebony`, the Monk Skin Tone Scale (ten published steps of real skin)
+  minus its second step, which is next to the first; plus a `skin`
+  placeholder that the shader replaces, like `player`. The server draws a
+  tone at random per player (two may share one), after the spawn point so
+  seeded tests keep their draws; the wire carries `skin: '#rrggbb'` in
+  `welcome`, its roster and `playerJoined`, and the client uses the nearest
+  `skin.*` entry (a figure without one gets the middle tone). Per vertex a
+  `slot` (own entry, suit, skin), per instance a suit entry and a skin
+  entry: still one instanced draw. Checked by eye on the bake's sheets and
+  in the game at noon and at night with 15 players (one browser and 14
+  idle WebSocket clients); at the 8 m follow distance the figures read as
+  men in suits and hats. Under the world's four light bands a slightly
+  downward-facing facet can fall a band lower than its neighbour, and the
+  colormap's shade rows shift hue, so a `player.lime` suit can show lime
+  jacket over khaki trousers in some light; that is the world's lighting,
+  left as it is.
 
 ### D27. Emotes: 1 waves, 2 does push-ups `DECIDED`
 
@@ -900,6 +937,35 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
   when its interpolated velocity is non-zero, so no "cancel" message is
   needed. `feat(netcode)!`.
 - Keys: the digit row and the numeric keypad `DEFAULT`.
+- **As implemented (2026-12-06):** two clips in `assets/avatar/animations.js`.
+  `wave` is one-shot, 2 s: the right arm rises to the side, the forearm
+  waves four times (25 degrees either way, 2 Hz), and it starts and ends in
+  the idle's first pose. `pushups` loops, 1.6 s each: the figure leans about
+  its hips from 71 to 85 degrees off upright, the shoe tips are put on the
+  floor and a small two-bone `reach()` puts the fingertips on it; lowest
+  point -8 mm to 0, highest 0.63 to 1.02 m in every frame (tested). The hips
+  are over the capsule's axis at the top, the head toward the way it faced.
+  Wire: client `{ type:'emote', emote }`, relay `{ type:'emote', playerId,
+  emote, serverTime }`; the server drops an id not in `EMOTES` and any emote
+  within `EMOTE_MIN_INTERVAL` = 0.25 s of the player's last `DEFAULT`; the
+  relay goes to everyone but the sender. Decisions `DEFAULT`:
+  "moving" is "velocity not exactly 0" on both sides (the local predicted
+  velocity, a remote's interpolated one: either snapshot of the bracketing
+  pair), which covers walking, falling and jumping without naming the jump
+  flag; an emote key pressed while moving is ignored (not started, not
+  sent); pressing an emote again restarts it; while an emote plays the
+  figure keeps the facing it began with, so the camera can orbit to watch
+  it. Checked in the game with headless clients playing each emote seen
+  from a browser: the remote push-ups lie on the floor, shoes and hands
+  on it; the wave raises the right hand. The local key path is covered by
+  unit tests only (a headless browser cannot press keys).
+  Fixed after review: the server stamps an emote when it arrives, but the
+  last inputs of the stop are still in its queue (2 ticks, up to 8), so a
+  player who pressed 1 just after stopping was still moving at the stamp
+  and every remote cancelled the emote at once. A remote now starts a
+  relayed emote at the first frame at or after its stamp where it stands
+  still, and drops it if that has not happened 0.5 s after the stamp
+  (`EMOTE_START_WINDOW` in `client/remote-players.js`) `DEFAULT`.
 
 ### D28. Ladders are climbable `DECIDED`
 
@@ -921,6 +987,17 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
   tank).
 - Changes the per-tick contract in `shared/`, so it is a `feat(shared)!`
   and needs prediction and acceptance tests on a ladder.
+- **As implemented, the climb clip (2026-12-06):** `climb` in
+  `assets/avatar/animations.js`, not yet selected by the client. Facing the
+  ladder (+Z), hands on rungs at z = 0.42 and feet at z = 0.25, rungs 0.3 m
+  apart; left hand with right foot, then the other pair. Each limb grips
+  for half a cycle (sliding down one rung in the figure's space as the body
+  rises) and reaches up for the other half, so one cycle is 0.6 m of
+  climbing; `duration` is 0.2 s, that at 3 m/s. The runtime should advance
+  its phase by height climbed / 0.6 m, as the run advances by distance,
+  and freeze it when the player hangs still. The feet stand 0.15 to 0.45 m
+  above the figure's origin; where the figure is drawn on the ladder is the
+  runtime's choice.
 
 ### D29. The Root's server room `DECIDED`
 

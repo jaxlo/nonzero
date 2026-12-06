@@ -99,6 +99,24 @@ test('pressing R requests a reset on exactly one sample; auto-repeat does not re
   input.destroy()
 })
 
+test('1 and 2, on the digit row or the keypad, request an emote once per press, outside the sampled input', () => {
+  const b = fakeBrowser()
+  const input = createInput(b)
+  assert.equal(input.takeEmote(), null)
+  b.key('keydown', 'Digit1', '!') // Shift held, or another layout: the code is what counts
+  assert.equal(input.takeEmote(), 'wave')
+  assert.equal(input.takeEmote(), null, 'collected once')
+  b.key('keydown', 'Numpad2')
+  b.win.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { code: 'Numpad2', repeat: true }))
+  assert.equal(input.takeEmote(), 'pushups')
+  assert.equal(input.takeEmote(), null, 'auto-repeat does not repeat it')
+  b.key('keydown', 'Numpad1')
+  b.key('keydown', 'Digit2')
+  assert.equal(input.takeEmote(), 'pushups', 'the last press wins')
+  assert.deepEqual(input.sample(0), { seq: 0, forward: false, backward: false, left: false, right: false, yaw: 0, reset: false })
+  input.destroy()
+})
+
 test('key combinations with Ctrl, Alt or Meta are left to the browser', () => {
   const b = fakeBrowser()
   const input = createInput(b)

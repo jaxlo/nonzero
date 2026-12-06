@@ -323,14 +323,14 @@ test('the avatar bind pose gives every bone the identity transform', () => {
   assertBindPoseIsIdentity(RIG)
 })
 
-test('the avatar texture holds idle, run and fall, all looping', () => {
-  assert.deepEqual(AVATAR.clips.map((clip) => clip.name), ['idle', 'run', 'fall'])
+test('the avatar texture holds idle, run, fall, the two emotes and the climb; all but the wave loop', () => {
+  assert.deepEqual(AVATAR.clips.map((clip) => clip.name), ['idle', 'run', 'fall', 'wave', 'pushups', 'climb'])
   assert.equal(AVATAR.bones, RIG.names.length)
-  assert.equal(AVATAR.frames, 3 * FRAMES_PER_CLIP)
+  assert.equal(AVATAR.frames, 6 * FRAMES_PER_CLIP)
   AVATAR.clips.forEach((clip, i) => {
     assert.equal(clip.firstFrame, i * FRAMES_PER_CLIP)
     assert.equal(clip.frameCount, FRAMES_PER_CLIP)
-    assert.equal(clip.loop, true)
+    assert.equal(clip.loop, clip.name !== 'wave')
     assert.ok(clip.duration > 0)
   })
 })
