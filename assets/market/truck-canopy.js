@@ -19,14 +19,21 @@
 // counter is a board at 1 m on two trestles along the truck's side, at z
 // 0.8 to 1.2, standing on its own whatever shape the truck turns out to be.
 //
-// All thin geometry and no collision: the truck under it already stops a
-// player, and the poles stand in the stall row where nobody walks.
+// All thin geometry, which never collides, so the asset returns a
+// `collisionTree` of its own: one plain box over the whole footprint, from
+// below the ground to just above the canopy's high edge (3.3 m), as the
+// other stalls have (props/stall). Without it only the truck (1.8 m) stopped
+// anything, and the follow camera of a player in the lane facing east swung
+// back through the canopy and the sign and ended under the awning, behind
+// the counter. The box stops the camera's boom in the lane instead, and no
+// player stands under the canopy anyway: the truck fills it.
 
+import { box, translate } from '../../src/bake/sdf.js'
 import { mergeMeshes, panel, tube } from '../../src/bake/thin.js'
 import { bulbs, cuboid, glyphs } from './_parts.js'
 
 export default {
-  collision: false,
+  collisionCellSize: 0.5,
 
   build({ stripes = ['awning.orange', 'awning.yellow'], glow = 'neon.lime', menu = 'screen.amber' } = {}, rng) {
     if (!(Array.isArray(stripes) && stripes.length >= 1)) throw new Error('market/truck-canopy: stripes must be a list of materials')
@@ -71,6 +78,7 @@ export default {
     parts.push(...glyphs({ u: [1.15, 1.75], v: [1.9, 2.2], at: 1.34 }, rng, { material: 'neon.white' }))
     for (const x of [1.15, 1.75]) parts.push(tube([[x, 2.35, 1.3], [x, front.y - 0.3, 1.3]], 0.01, { material: 'metal.dark', sides: 3 }))
 
-    return { thin: mergeMeshes(parts) }
+    // The footprint (4.5 by 3 m) up to 3.3 m, from 0.5 m below the ground.
+    return { thin: mergeMeshes(parts), collisionTree: translate([0, 1.4, 0], box([2 * half, 3.8, 3])) }
   },
 }
