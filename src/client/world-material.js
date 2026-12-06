@@ -70,7 +70,8 @@
 // - Night darkness (the uniform nightDim, which client/world.js sets to the
 //   slider times how much of the moment is night) lowers the light row a
 //   face is looked up on and then fades its colour (NIGHT_ROWS, NIGHT_FADE).
-//   It is in FACE_LIGHT_GLSL, so the figures darken with the walls.
+//   It is in FACE_LIGHT_GLSL, so the figures darken with the walls; the sky
+//   and fog colours fade by NIGHT_FADE on the CPU (client/world.js).
 // - Plant glow (PLANT_GLOW, uniform plantGlow) mixes a foliage face's two
 //   band colours toward its full-bright colour. The colormap marks foliage
 //   with an alpha of 128 (bake/colormap.js); emissive entries are 255.
@@ -212,8 +213,11 @@ const MULTIPLY_SHADE = 0.62
 // against 0.62 to 0.68 for the ground at midnight today (the two bands it
 // dithers between), so the fade does the rest.
 // Emissive entries are left alone: neon is what a dark night is for.
+// client/world.js fades the sky and the fog colour by NIGHT_FADE too, or a
+// dark night's near ground went almost black while the distance faded into
+// an unchanged purple haze, brighter than the foreground.
 const NIGHT_ROWS = 0.6
-const NIGHT_FADE = 0.5
+export const NIGHT_FADE = 0.5
 
 // Grime (D25): a pixel that the grime terms below pick takes the darker of
 // its two band colours, times GRIME_SHADE. One factor for all three terms,

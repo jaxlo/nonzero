@@ -11,7 +11,7 @@ import { createFeatures } from '../src/client/features.js'
 import { registerWireframe } from '../src/client/renderer.js'
 import { registerWorld } from '../src/client/world.js'
 import { createAvatars } from '../src/client/avatars.js'
-import { createLightUniforms } from '../src/client/world-material.js'
+import { createLightUniforms, NIGHT_FADE } from '../src/client/world-material.js'
 import { encodeColormap } from '../src/shared/colormap-format.js'
 import { DAY_LENGTH_SECONDS } from '../src/shared/constants.js'
 import { directionalLight } from '../src/shared/daytime.js'
@@ -215,10 +215,16 @@ test('night darkness reaches the shader (and the figures) in proportion to how m
     frame()
     assert.ok(near(nightDim.value, expected), `at ${fraction}: ${nightDim.value}, expected ${expected}`)
   }
-  features.set('nightDarkness', 0)
+  // The sky and the fog fade with the world's colours (NIGHT_FADE), or the
+  // distance would be brighter than the darkened foreground.
   features.set('dayFraction', 0.75)
   frame()
+  const dark = drawn[0].material.uniforms.fogColor.value.toArray()
+  features.set('nightDarkness', 0)
+  frame()
   assert.equal(nightDim.value, 0, 'at 0 the night is today\'s')
+  const plain = drawn[0].material.uniforms.fogColor.value.toArray()
+  dark.forEach((value, channel) => assert.ok(near(value, plain[channel] * (1 - NIGHT_FADE * 0.8)), `fog ${dark} against ${plain}`))
 })
 
 test('a fixed day fraction sets the light, the keyframes and the sky colours of that moment', async (t) => {

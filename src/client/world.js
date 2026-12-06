@@ -54,7 +54,7 @@ import { KEYFRAME_NAMES, colormapKeyframes, dayFraction, directionalLight } from
 import { decodeMesh } from '../shared/mesh-format.js'
 import { createHalos, findHaloSources, haloStrength } from './halos.js'
 import { buildWorldAttributes } from './world-geometry.js'
-import { createWorldMaterials, setDefine, skyFill } from './world-material.js'
+import { createWorldMaterials, setDefine, skyFill, NIGHT_FADE } from './world-material.js'
 
 // Where the bake's output is served (public/baked/ in the repository).
 const BAKED_URL = '/baked/'
@@ -201,10 +201,12 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
     uniforms.nightDim.value = nightDarkness * night
     if (skyColours) {
       // The sky's three colours, blended between the two keyframes as the
-      // shader blends the table.
+      // shader blends the table, and faded as the world's colours are by the
+      // night darkness, so the distance does not outshine the foreground.
+      const fade = 1 - NIGHT_FADE * uniforms.nightDim.value
       ;[uniforms.skyZenith, uniforms.skyHorizon, uniforms.fogColor].forEach((uniform, which) => {
         const at = (keyframe, channel) => skyColours[keyframe * 9 + which * 3 + channel] / 255
-        uniform.value.set(...[0, 1, 2].map((channel) => at(from, channel) + (at(to, channel) - at(from, channel)) * blend))
+        uniform.value.set(...[0, 1, 2].map((channel) => fade * (at(from, channel) + (at(to, channel) - at(from, channel)) * blend)))
       })
     }
 
