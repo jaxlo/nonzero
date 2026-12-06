@@ -778,6 +778,15 @@ unless a line says `DEFAULT`. They are built on branch `overnight/2`.
 - Changes D2 (one grain mode, not three), D13 (no client-side fake players;
   the crowd's rendering cost is measured with real or headless clients) and
   D15 (the panel's contents). Every other switch is untouched.
+- **As implemented (2026-12-06), the look half:** `fake-players.js`, its
+  test and its register line are gone, and so is `remotePlayers` in the
+  features context, which only it read. `grain` is a boolean (`set=grain:0`
+  or `1`, default on); the `GRAIN` define is 1 for the Bayer matrix and 0
+  for hard steps, and the `grainShift` uniform, the white-noise branch and
+  the pulse timer are deleted, so `createHalos` no longer takes the light
+  uniforms. Checked by screenshot on the Sump at dusk with grain on and
+  off: both draw (glError 0, no page errors, 0 corrections). The `avatars`
+  switch is left to the avatar stream.
 
 ### D25. New look controls `DECIDED`
 
@@ -810,6 +819,61 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
   speckle is darker and denser, so grime pools in patches. The slider sets
   the coarse layers' strength; at 0 they compile out. Each layer costs one
   hash per pixel. Changes D2's "single hash".
+- **As implemented (2026-12-06):** all five are profiler controls in
+  `src/client/world.js`; the GLSL is in `src/client/world-material.js`,
+  the crease distances in `src/client/world-geometry.js`, the plant mark in
+  `src/bake/colormap.js`.
+  - *Night darkness* (`nightDarkness`, 0..1, default 0): a light uniform
+    (`nightDim`, the slider times the weight of the night keyframe at this
+    hour), so the figures darken with the walls. **DEFAULT:** rows alone
+    could not darken much: the darkest night row is the night's ambient,
+    0.45 of a colour's lightness, against 0.62 to 0.68 for the court floor
+    today. So at full darkness the light drops to 0.4 of itself (lower rows,
+    the hue shift kept) and then the colour to half. Emissive entries are left
+    alone, so neon stands out more the darker the night.
+  - *Edge grime* (`edgeGrime`, default **on**; `edgeGrimeWidth`, default
+    0.12 m): three half floats a vertex (6 bytes, 5.3 MB on the Sump).
+    **DEFAULT:** "a crease is an edge no coplanar triangle shares" drew
+    every facet of the soft-meshed bushes, boulders and roots as a
+    wireframe (screenshots of 2026-12-06), so an edge is a crease when no
+    triangle sharing it exactly folds away by less than 30 degrees. 431 000
+    of the Sump's 877 000 triangle edges are creases. No T-junction check,
+    as decided; a few faint false lines cross the court floor. Load cost,
+    measured in Node on the Sump (292 000 triangles, machine load 5 to
+    10): `buildWorldAttributes` from about 70 ms to about 420 ms, with the
+    welding and edge matching in integer hash tables (Maps keyed by
+    strings took 2 s). Default on because the frame time did not move
+    measurably (below).
+  - *Height grime* (`heightGrime`, default **on**): grows from nothing at
+    y = 0.5 m to 40% of the speckle at y = -1 (the court floor), squared
+    so it gathers at the bottom. **DEFAULT:** the faces that point up get a
+    quarter of it; at full strength the whole court floor was one even
+    speckle that read as gravel. World height is all it knows, so a floor
+    up high is clean.
+  - *Plant glow* (`plantGlow`, 0..1, default 0): foliage is the palette
+    families leaf, moss, lichen, algae, vine, fern and grass (23 entries:
+    leaf, leaf.light, leaf.dark, leaf.yellow, moss, moss.dark, vine,
+    moss.bright, moss.wet, lichen, algae, fern, fern.dark, leaf.deep,
+    leaf.teal, leaf.sun, leaf.lime, leaf.olive, leaf.autumn, leaf.dead,
+    grass, grass.dry, vine.dark); bark, root, wood and flowers are not.
+    Colormap alpha 128 marks them (emissive stays 255; the halos test for
+    exactly 255). "Full-bright" is the noon keyframe's brightest row. At 0
+    the `PLANT_GLOW` define is off; on, it is one more colormap fetch per
+    vertex.
+  - *Layered world noise* (`worldNoiseLayers`, 0..1, default 0): cell
+    noise of 0.25 m and 1.5 m (one hash each), sampled 0.3 m off along the
+    diagonal by the speckle's own hash so their cells dither into each
+    other instead of showing as squares. Where dark they lower the speckle
+    by up to half a band and turn up to 45% of it into grime. At 0 the
+    `NOISE_LAYERS` define is off.
+  - *Grime itself:* a grimy pixel takes the lower band times 0.6; emissive
+    faces get none; all grime fades out with the surface noise between 10
+    and 22 m, the edge band settling into a solid line of half its width.
+  - *Frame cost:* headless Firefox at 1280 x 720, resolution 1, night, the
+    market lane: 16.7 ms a frame with every control off and 17.1 ms with
+    every control on, both at the 60 Hz vsync. Weak evidence: headless
+    Firefox has no GPU timer here and the frame is capped; measure on the
+    reference machine with the profiler.
 
 ### D26. Avatars: suits and fedoras, faceted rather than blocky `DECIDED`
 

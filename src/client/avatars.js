@@ -159,7 +159,7 @@ const VERTEX_SHADER = /* glsl */ `
 const FRAGMENT_SHADER = /* glsl */ `
   ${SURFACE_PIXEL_GLSL}
   void main() {
-    gl_FragColor = vec4(surfaceColour(0.0, 1.0 / gl_FragCoord.w), 1.0);
+    gl_FragColor = vec4(surfaceColour(0.0, 1.0, 1.0 / gl_FragCoord.w), 1.0);
   }
 `
 

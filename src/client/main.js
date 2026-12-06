@@ -37,7 +37,6 @@ import { createHud } from './hud.js'
 import { createFeatures } from './features.js'
 import { createProfiler, drawnTriangles } from './profiler.js'
 import { registerResolution } from './resolution.js'
-import { registerFakePlayers } from './fake-players.js'
 import { createAvatars, loadAvatar, registerAvatars } from './avatars.js'
 import { registerWorld } from './world.js'
 import { createGpuTimer } from './gpu-timer.js'
@@ -160,7 +159,7 @@ const pingInterval = setInterval(() => {
 // module needs something else.
 const frameListeners = []
 const context = {
-  features, scene, camera, renderer, clock, remotePlayers, avatars, cameraBoom, level, floor,
+  features, scene, camera, renderer, clock, avatars, cameraBoom, level, floor,
   onFrame: (listener) => { frameListeners.push(listener) },
   dayStart: () => dayStart,
 }
@@ -170,7 +169,6 @@ const context = {
 // function above and add its line at the end of this list.
 registerResolution(context)
 registerWireframe(context)
-registerFakePlayers(context)
 registerAvatars(context)
 registerCameraCollision(context)
 registerCollisionView(context)

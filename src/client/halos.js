@@ -195,10 +195,9 @@ void main() {
  * The halos of a level as one instanced mesh (one draw call).
  *
  * @param {ReturnType<typeof findHaloSources>} sources
- * @param {{ grainShift: { value: THREE.Vector2 } }} light  the world's light uniforms (createLightUniforms() in world-material.js), for its dither
  * @returns {THREE.Mesh} with `material.uniforms.strength` to set every frame
  */
-export function createHalos(sources, light) {
+export function createHalos(sources) {
   const geometry = new THREE.InstancedBufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3))
   geometry.setIndex([0, 1, 2, 0, 2, 3])
@@ -211,7 +210,7 @@ export function createHalos(sources, light) {
 
   const material = new THREE.ShaderMaterial({
     defines: { GRAIN: 1, FOG: 1 },
-    uniforms: { strength: { value: 1 }, grainShift: light.grainShift },
+    uniforms: { strength: { value: 1 } },
     vertexShader: VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,
     transparent: true, // drawn after everything opaque, the sky included

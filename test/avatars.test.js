@@ -149,7 +149,7 @@ test('any colour becomes the nearest player entry of the palette, which the colo
 test('the figures are lit by the world\'s uniforms and modes', () => {
   const { avatars, figures } = setup()
   assert.equal(avatars.litMaterial, figures.material)
-  for (const name of ['colormap', 'lightDirection', 'lightIntensity', 'skyFill', 'keyframes', 'keyframeBlend', 'fogColor', 'grainShift']) {
+  for (const name of ['colormap', 'lightDirection', 'lightIntensity', 'skyFill', 'keyframes', 'keyframeBlend', 'fogColor']) {
     assert.equal(figures.material.uniforms[name], avatars.lighting[name], name)
   }
   assert.deepEqual(figures.material.defines, { LIGHTING: 0, GRAIN: 1, FOG: 1 })

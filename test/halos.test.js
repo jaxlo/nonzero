@@ -5,7 +5,6 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { CLUSTER_SIZE, HALO_RANGE, createHalos, findHaloSources, haloStrength } from '../src/client/halos.js'
-import { createLightUniforms } from '../src/client/world-material.js'
 import { FACE, boxMesh } from './helpers/box-mesh.js'
 
 /** Several meshes as one. */
@@ -66,14 +65,12 @@ test('halos are faint in the sun and full at night', () => {
 
 test('all halos are one instanced draw: a square per halo, added to the picture, never hiding anything', () => {
   const sources = findHaloSources(merge(boxMesh([0, 2, 0], [1, 3, 0.2]), boxMesh([10, 2, 0], [11, 3, 0.2])), signOnly)
-  const light = createLightUniforms()
-  const mesh = createHalos(sources, light)
+  const mesh = createHalos(sources)
   assert.equal(mesh.geometry.instanceCount, 2)
   assert.equal(mesh.geometry.attributes.centre.count, 2)
   assert.equal(mesh.geometry.attributes.facing.count, 2)
   assert.equal(mesh.material.blending, THREE.AdditiveBlending)
   assert.equal(mesh.material.depthWrite, false)
-  assert.equal(mesh.material.uniforms.grainShift, light.grainShift, 'the world\'s dither')
   assert.doesNotMatch(mesh.material.fragmentShader, /sampler|texelFetch|texture\w*\s*\(/, 'no texture per pixel')
 })
 

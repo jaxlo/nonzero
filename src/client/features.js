@@ -12,8 +12,8 @@
 //   const features = createFeatures(location.search)   // once, in main.js
 //
 //   features.boolean('fog', true, (on) => { ... })
-//   features.choice('grain', ['off', 'bayer', 'white'], 'bayer', (mode) => { ... })
-//   features.range('fakePlayers', { min: 0, max: 1000, step: 10 }, 0, (n) => { ... })
+//   features.choice('lighting', ['colormap', 'multiply'], 'colormap', (mode) => { ... })
+//   features.range('dayFraction', { min: 0, max: 1, step: 0.005 }, 0.25, (value) => { ... })
 //
 //   features.get('fog')            // the current value
 //   features.set('fog', false)     // change it; this is what the panel calls
@@ -34,7 +34,7 @@
 //
 // Setting features from the URL
 // -----------------------------
-//   ?set=wireframe:1,fakePlayers:200,resolution:0.5
+//   ?set=wireframe:1,dayFraction:0.75,resolution:0.5
 //
 // One `set` parameter holds comma-separated `name:value` pairs. A boolean is
 // written 1/0 (or true/false), a choice as its option, a range as a number.
@@ -66,7 +66,6 @@
 //   features        this registry
 //   scene, camera, renderer   the Three.js objects (client/renderer.js)
 //   clock           the server-time estimate (client/clock.js)
-//   remotePlayers   the other players (client/remote-players.js)
 //   cameraBoom      the camera's collision with the level (client/camera.js)
 //   level           the static geometry the physics world was built from
 //                   (shared/level.js, or the flat floor of shared/physics.js)
@@ -86,7 +85,7 @@
 // the same lines. If a module needs something that is not in the context, add
 // the field in main.js and to this list. The existing ones to copy from:
 // registerResolution (client/resolution.js, uses onFrame), registerWireframe
-// (client/renderer.js), registerFakePlayers (client/fake-players.js),
+// (client/renderer.js), registerCameraCollision (client/camera.js),
 // registerWorld (client/world.js, several features of one material),
 // registerAvatars (client/avatars.js).
 
