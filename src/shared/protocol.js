@@ -17,10 +17,13 @@
 //          measure round-trip time.
 //
 // Server -> Client
-//   welcome       { type:'welcome', playerId, color, spawn:{x,y,z,yaw}, players:[{playerId,color}], dayStart,
-//                   level:{name,hash} }
+//   welcome       { type:'welcome', playerId, color, skin, spawn:{x,y,z,yaw}, players:[{playerId,color,skin}],
+//                   dayStart, level:{name,hash} }
 //                 Sent once, on connect. `players` lists everyone already here,
 //                 so the client can create their meshes before any state arrives.
+//                 `color` and `skin` are '#rrggbb': the colour of the suit and
+//                 hat and the skin tone of the figure (design.md D26), one of
+//                 PLAYER_COLORS and one of SKIN_TONES (shared/constants.js).
 //                 `spawn` is where the character starts (its centre) and
 //                 `spawn.yaw` the way it faces: the client starts its input's
 //                 yaw from it, so a player arrives looking where the level
@@ -37,7 +40,7 @@
 //                 same one; it compares and reports a difference
 //                 (levelMismatch in shared/level.js) instead of being
 //                 corrected on every step without anyone knowing why.
-//   playerJoined  { type:'playerJoined', playerId, color }
+//   playerJoined  { type:'playerJoined', playerId, color, skin }
 //   playerLeft    { type:'playerLeft', playerId }
 //   state         { type:'state', tick, serverTime, ack,
 //                   players:{ [playerId]: {x,y,z,vx,vy,vz,yaw} } }
@@ -65,11 +68,11 @@ export const buildInputMessage = ({ seq, forward, backward, left, right, yaw, re
 
 export const buildPingMessage = (t) => ({ type: MSG.PING, t })
 
-export const buildWelcomeMessage = ({ playerId, color, spawn, players, dayStart, level }) =>
-  ({ type: MSG.WELCOME, playerId, color, spawn, players, dayStart, level: { name: level.name, hash: level.hash } })
+export const buildWelcomeMessage = ({ playerId, color, skin, spawn, players, dayStart, level }) =>
+  ({ type: MSG.WELCOME, playerId, color, skin, spawn, players, dayStart, level: { name: level.name, hash: level.hash } })
 
-export const buildPlayerJoinedMessage = ({ playerId, color }) =>
-  ({ type: MSG.PLAYER_JOINED, playerId, color })
+export const buildPlayerJoinedMessage = ({ playerId, color, skin }) =>
+  ({ type: MSG.PLAYER_JOINED, playerId, color, skin })
 
 export const buildPlayerLeftMessage = ({ playerId }) =>
   ({ type: MSG.PLAYER_LEFT, playerId })

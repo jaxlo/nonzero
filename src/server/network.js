@@ -56,7 +56,7 @@ export function attachGameNetwork(wss, game, { heartbeatMs = HEARTBEAT_INTERVAL_
 
   function onConnection(ws) {
     // The roster is read BEFORE adding the newcomer, so it lists everyone else.
-    const roster = [...players.all()].map((p) => ({ playerId: p.id, color: p.color }))
+    const roster = [...players.all()].map((p) => ({ playerId: p.id, color: p.color, skin: p.skin }))
     const player = players.add(ws)
 
     // Heartbeat bookkeeping: any inbound traffic proves the peer is alive.
@@ -66,12 +66,13 @@ export function attachGameNetwork(wss, game, { heartbeatMs = HEARTBEAT_INTERVAL_
     ws.send(JSON.stringify(buildWelcomeMessage({
       playerId: player.id,
       color: player.color,
+      skin: player.skin,
       spawn: player.spawn,
       players: roster,
       dayStart: game.dayStart,
       level: game.level,
     })))
-    broadcastToOthers(player.id, buildPlayerJoinedMessage({ playerId: player.id, color: player.color }))
+    broadcastToOthers(player.id, buildPlayerJoinedMessage({ playerId: player.id, color: player.color, skin: player.skin }))
 
     ws.on('message', (data) => {
       ws.isAlive = true

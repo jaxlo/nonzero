@@ -113,8 +113,8 @@ function createSimClient(name, { time, link, serverSocket, scriptFor, level }) {
       predictor.setSpawn(msg.spawn)
       predictor.reset()
       remotes.clear()
-      for (const p of msg.players) remotes.addPlayer(p.playerId, p.color)
-    } else if (msg.type === 'playerJoined') remotes.addPlayer(msg.playerId, msg.color)
+      for (const p of msg.players) remotes.addPlayer(p.playerId, p.color, p.skin)
+    } else if (msg.type === 'playerJoined') remotes.addPlayer(msg.playerId, msg.color, msg.skin)
     else if (msg.type === 'playerLeft') remotes.removePlayer(msg.playerId)
     else if (msg.type === 'pong') clock.recordPong(msg.t)
     else if (msg.type === 'state') {
@@ -193,12 +193,12 @@ function createSimClient(name, { time, link, serverSocket, scriptFor, level }) {
  * Returns the clients, the final server-side player states and backlog stats.
  * `level` is given to the server and to both clients; it defaults to the flat floor.
  * `spawnDraws` are the random numbers the server draws per player. The default
- * is for a level without spawn points (color, x, z): A at x = -4, B at x = +4,
- * both at z = 0.
+ * is for a level without spawn points (color, x, z, skin tone): A at x = -4,
+ * B at x = +4, both at z = 0.
  */
 async function runSession({
   delay = 0, jitter = 0, seed = 1, duration = 10, scriptFor, onFrame, hitches = [], level,
-  spawnDraws = [0.1, 0.0, 0.5, 0.2, 0.999, 0.5],
+  spawnDraws = [0.1, 0.0, 0.5, 0.5, 0.2, 0.999, 0.5, 0.5],
 }) {
   const time = { t: 0 }
   const rand = seeded(seed)
@@ -440,7 +440,7 @@ test('ideal link on a triangle-mesh level with spawn points: ramp, kerb, R and a
   let lowestB = Infinity
   const { clients, serverPlayers } = await runSession({
     scriptFor: script, level, duration: 16,
-    spawnDraws: [0.1, 0.0, 0.5, 0.999], // per player: color, spawn point
+    spawnDraws: [0.1, 0.0, 0.5, 0.5, 0.999, 0.5], // per player: color, spawn point, skin tone
     onFrame: (c, t) => {
       if (t < 8) highest[c.name] = Math.max(highest[c.name], c.body.translation().y)
       if (c.name === 'B') lowestB = Math.min(lowestB, c.body.translation().y)

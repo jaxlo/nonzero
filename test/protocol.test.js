@@ -46,9 +46,10 @@ test('non-JSON, non-objects and unknown types are rejected without throwing', ()
   }
 })
 
-test('the welcome carries the player, the roster, the server time at which the day started and the level', () => {
+test('the welcome carries the player with its colour and skin tone, the roster, the server time at which the day started and the level', () => {
   const welcome = {
-    playerId: 3, color: '#00FFFF', spawn: { x: 1, y: 2, z: -3 }, players: [{ playerId: 1, color: '#FF0000' }], dayStart: 1234.5,
+    playerId: 3, color: '#00FFFF', skin: '#a07e56', spawn: { x: 1, y: 2, z: -3 },
+    players: [{ playerId: 1, color: '#FF0000', skin: '#292420' }], dayStart: 1234.5,
     level: { name: 'testyard', hash: '0badc0de' },
   }
   assert.deepEqual(JSON.parse(JSON.stringify(buildWelcomeMessage(welcome))), { type: 'welcome', ...welcome })

@@ -10,7 +10,7 @@ import { createGame } from '../src/server/game.js'
 import { dayFraction, directionalLight } from '../src/shared/daytime.js'
 import { attachGameNetwork } from '../src/server/network.js'
 import { startGameLoop } from '../src/server/loop.js'
-import { WS_PATH, MAX_CLIENT_MESSAGE_BYTES, MOVEMENT_SPEED, SPAWN_HEIGHT } from '../src/shared/constants.js'
+import { WS_PATH, MAX_CLIENT_MESSAGE_BYTES, MOVEMENT_SPEED, SKIN_TONES, SPAWN_HEIGHT } from '../src/shared/constants.js'
 import { connectTestClient } from './helpers/ws-client.js'
 
 let game, wss, stopLoop, detach, baseUrl
@@ -51,7 +51,7 @@ async function leave(...joined) {
 const inputMessage = (seq, keys = {}, yaw = 0) =>
   ({ type: 'input', seq, forward: false, backward: false, left: false, right: false, ...keys, yaw })
 
-test('each client is welcomed with a unique id, a unique color, a spawn point, the roster, the start of the day and the level', async () => {
+test('each client is welcomed with a unique id, a unique color, a skin tone, a spawn point, the roster, the start of the day and the level', async () => {
   const a = await join()
   const b = await join()
   try {
@@ -59,6 +59,7 @@ test('each client is welcomed with a unique id, a unique color, a spawn point, t
     assert.notEqual(a.welcome.color, b.welcome.color)
     for (const w of [a.welcome, b.welcome]) {
       assert.match(w.color, /^#[0-9a-f]{6}$/i)
+      assert.ok(SKIN_TONES.includes(w.skin), `skin ${w.skin}`)
       assert.equal(typeof w.spawn.x, 'number')
       assert.equal(w.spawn.y, SPAWN_HEIGHT)
       assert.equal(typeof w.spawn.z, 'number')
@@ -74,7 +75,7 @@ test('each client is welcomed with a unique id, a unique color, a spawn point, t
     assert.deepEqual(a.welcome.level, { name: 'flat-floor', hash: 'built-in' })
     assert.deepEqual(b.welcome.level, a.welcome.level)
     assert.deepEqual(a.welcome.players, [], 'A was first: nobody else present')
-    assert.deepEqual(b.welcome.players, [{ playerId: a.welcome.playerId, color: a.welcome.color }], 'B sees A in the roster')
+    assert.deepEqual(b.welcome.players, [{ playerId: a.welcome.playerId, color: a.welcome.color, skin: a.welcome.skin }], 'B sees A in the roster')
   } finally {
     await leave(a, b)
   }
@@ -92,7 +93,7 @@ test('existing players are told about a newcomer with playerJoined', async () =>
   const joined = a.client.nextOfType('playerJoined')
   const b = await join()
   try {
-    assert.deepEqual(await joined, { type: 'playerJoined', playerId: b.welcome.playerId, color: b.welcome.color })
+    assert.deepEqual(await joined, { type: 'playerJoined', playerId: b.welcome.playerId, color: b.welcome.color, skin: b.welcome.skin })
   } finally {
     await leave(a, b)
   }
