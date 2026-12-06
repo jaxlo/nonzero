@@ -767,6 +767,40 @@ unless a line says `DEFAULT`. They are built on branch `overnight/2`.
   `feat(netcode)!`.
 - **Revisit when:** a jump reaches somewhere it should not (a stall roof, a
   wall top); fix the level, not the jump, or lower v0.
+- **As implemented (2026-12-06).** `JUMP_SPEED` = 3.6 m/s in
+  `shared/constants.js`, with the arithmetic beside it: discrete peak
+  0.6006 m (11 rising ticks), 20 ticks in the air (0.67 s), and the vy tick
+  nearest 0 is +0.003 m/s, checked in doubles and 32-bit floats by
+  `test/movement.test.js`. Space is a one-shot `jump` flag in the input
+  message (`feat(netcode)!`); the server's held inputs clear it, and the
+  debug script letter `j` presses it.
+  - `DEFAULT` **The 0.146 m edge model above was wrong; three rules were
+    needed to make it true.** Jumping at 4 x 4 m blocks from 72 directions
+    (both a hop on every landing and a single press) on boxes and on a mesh
+    found: Rapier's controller lets a capsule that moves UPWARD slide up any
+    surface it meets, so a rising capsule rode the top edge of a wall up its
+    whole lower hemisphere (feet + 0.5 m: a 1.1 m wall was exactly at the
+    limit, and 1.05 m walls were cleared from 46 of 72 directions); and
+    auto-step worked in the air (another 0.35 m). Now a rising player gets
+    no ground check, auto-step is off in the air, and a rising move that
+    ends more than 1 mm higher than the jump is asked for again straight up
+    (`shared/movement.js`, "Jumping"). Measured after: the highest a player
+    reaches beside a 1.1 m or 0.95 m wall is the plain jump (centre +0.602
+    m), never over it; 0.9 m blocks are still reached from most directions,
+    by catching the top edge on the way down and auto-stepping from it. So
+    the real reach is peak + step height = 0.95 m, and the railing margin is
+    0.15 m, not 0.35. A 0.55 m ledge is hopped onto from 94% of the runs
+    (the rest are aimed past its corner).
+  - The client now also corrects when the server's VELOCITY differs at the
+    acked tick, not only the position: a held input at the top of a jump
+    changes vy by a whole tick of gravity while moving the player 0.1 mm,
+    under `RECONCILE_POSITION_EPSILON`.
+  - Not changed: a new character has vy = 0, so it counts as standing until
+    its first ground check, and a jump on that very first tick works even
+    in mid-air. Players spawn standing on the Sump, so only the flat-floor
+    fallback (spawn at 2 m) could show it. A falling player who pushes into
+    a wall's top edge can hang on it until they let go (Rapier's
+    controller; it happened before there was a jump).
 
 ### D24. Profiler pruned: fake players, the avatars switch and three grain modes removed `DECIDED`
 
