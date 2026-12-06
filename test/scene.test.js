@@ -12,6 +12,7 @@ import {
   buildScene,
   checkBounds,
   checkBudget,
+  checkLadders,
   checkPlacements,
   checkScene,
   checkSpawns,
@@ -179,9 +180,9 @@ test('each placement gets the variant its own params and seed ask for, in both m
   assert.equal(meshBounds(both.collision).max[0], alone(2))
 })
 
-test('info is the JSON the game loads: name, bounds, spawns with a yaw, points and camera views', () => {
+test('info is the JSON the game loads: name, bounds, spawns with a yaw, ladders, points and camera views', () => {
   const { info } = bake(yard)
-  assert.deepEqual(Object.keys(info), ['name', 'bounds', 'spawns', 'points', 'cameraViews', 'triangles', 'collisionTriangles', 'chunks'])
+  assert.deepEqual(Object.keys(info), ['name', 'bounds', 'spawns', 'ladders', 'points', 'cameraViews', 'triangles', 'collisionTriangles', 'chunks'])
   assert.equal(info.name, 'yard')
   assert.deepEqual(info.spawns, [{ x: 0, y: 0, z: 0, yaw: 0 }, { x: 1, y: 0, z: 1, yaw: 2 }])
   assert.deepEqual(info.points, yard.points)
@@ -189,7 +190,9 @@ test('info is the JSON the game loads: name, bounds, spawns with a yaw, points a
   assert.equal(info.bounds.min.length, 3)
 
   const bare = bake({ name: 'bare', placements: [{ asset: 'crate', at: [0, 0, 0] }] }).info
-  assert.deepEqual([bare.spawns, bare.points, bare.cameraViews], [[], {}, []], 'what a scene leaves out is empty, not missing')
+  assert.deepEqual([bare.spawns, bare.ladders, bare.points, bare.cameraViews], [[], [], {}, []], 'what a scene leaves out is empty, not missing')
+  const ladder = { name: 'up', at: [1, 0, 2], yaw: 0.5, width: 0.8, height: 3 }
+  assert.deepEqual(bake({ ...yard, ladders: [{ ...ladder, colour: 'red' }] }).info.ladders, [ladder], 'ladders are passed on, and only their fields')
 })
 
 test('the same scene bakes to the same bytes', () => {
@@ -317,6 +320,23 @@ test('checkSpawns: a spawn needs 2 m of room above the ground, a capsule wide', 
   assert.deepEqual(check({ x: 0, y: 0, z: -3.8 }), [], 'beside the pillar with room')
   // Half way up the slope: 1 m along the ground is tan(30 degrees) m up.
   assert.deepEqual(check({ x: 0, y: Math.tan(Math.PI / 6), z: 4 }), [], 'on a 30 degree slope: the ground half a metre uphill is not an obstacle')
+})
+
+test('checkLadders: a ladder stands on the ground and its top exit is a floor with room for a player', () => {
+  // The roof is a slab from y = 1.5 to 2 over x -6..-2, z -2..2. The ladder
+  // goes up its east edge, climbed facing -X (yaw -90 degrees).
+  const { collision } = bake({ placements: [{ asset: 'floor', at: [0, 0, 0] }, { asset: 'roof', at: [-4, 0, 0] }] })
+  const good = { name: 'roof', at: [-1.8, 0, 0], yaw: -Math.PI / 2, width: 0.8, height: 2 }
+  const check = (...ladders) => checkLadders({ ladders }, collision)
+  assert.deepEqual(check(good), [])
+  assert.deepEqual(checkLadders({}, collision), [], 'ladders are optional')
+  assert.match(check({ ...good, at: [-1.8, 0.5, 0] })[0], /ladder 0 \('roof'\): no ground at its foot \(ground there is at y = 0\.00\)/)
+  assert.match(check({ ...good, height: 1.5 })[0], /its top exit at \(-2\.8, 1\.5, 0\): no ground at that height/, 'the underside of the roof is not a floor')
+  assert.match(check({ ...good, yaw: Math.PI / 2 })[0], /its top exit at \(-0\.8, 2, 0\): no ground at that height/, 'facing away from the roof')
+  assert.match(check(good, good)[0], /ladder 1 \('roof'\): the name is already taken/)
+  assert.match(check({ ...good, name: '' })[0], /it needs a name/)
+  assert.match(check({ ...good, width: 0 })[0], /needs at: \[x, y, z\], yaw, and width and height above 0/)
+  assert.match(check({ ...good, at: [0, 0] })[0], /needs at: \[x, y, z\]/)
 })
 
 test('checkBounds: spawns, points and camera targets lie inside the scene', () => {

@@ -317,6 +317,7 @@ export default {
   placements: [              // world space, the shape of any scene's placements
     { asset: 'kit/shell', at: [21, 0, 38], yaw: 0, params: { width: 38, depth: 20, floors: 11 }, seed: 11 },
   ],
+  ladders: [{ name: 'housing-fire-escape', at: [3, 0, 26.78], yaw: 0, width: 0.8, height: 6 }],  // climbable volumes
   points: { 'housing-door': { x: 3, y: 0, z: 27 } },                                    // named places
   cameraViews: [{ name: 'housing-from-court', position: [10, 3, -2], target: [21, 12, 28] }],   // for screenshots
 }
@@ -325,6 +326,7 @@ export default {
 - A name in `replaces` is taken out of the greybox; your placements stand in its place. You may replace only greybox placements of **your own zones**; the list is in the header of your fragment file. A name nobody placed, a name in another zone, or a name two fragments replace stops the bake with the reason.
 - A fragment you never fill leaves its zone as greybox. Replace a volume only when what replaces it is walkable to the same rules: the greybox is what the blockout's checks were proved on.
 - `points` and `cameraViews` are added to the scene. Names must be unique across the plaza: **prefix yours with your group** (`market-...`). Every point and camera target must lie inside the scene.
+- `ladders` make a drawn ladder climbable (design.md D28): the drawn ladder is an ordinary placement, the entry here is the volume a player climbs in. `at` is the foot: the middle of the bottom rung line, at the height of the floor the climb starts from (the rungs usually stand about 0.2 m off the wall). `yaw` is the way a climber FACES, toward the rungs and the wall (0 faces +Z). `width` is across the ladder (about 0.8); `height` reaches from `at` to the floor the ladder delivers onto. The bake stops if the foot has no ground under it, or if 1 m past the rungs at the top there is no floor with 2 m of room. A ladder that goes nowhere is simply left out of `ladders`. Names are unique across the plaza, like points.
 - Spawns are the blockout's and are not yours to change.
 
 | Fragment | Zones it owns (blockout) | Asset group | Greybox it may replace |

@@ -9,7 +9,7 @@
 //      src/bake/greybox.js writes it;
 //   2. one FRAGMENT per zone, scenes/sump/<key>.js, each owned by one author:
 //      what it `replaces` of the greybox is taken out, and its placements,
-//      points and camera views are added. A fragment that is never filled
+//      ladders (design.md D28), points and camera views are added. A fragment that is never filled
 //      leaves its zone as greybox;
 //   3. two fragments that own no zone: 'props' places every prop the
 //      blockout lists (stubs from assets/props/ until the real ones exist),
