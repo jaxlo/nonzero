@@ -29,7 +29,8 @@
 //   foot: the middle of the bottom rung line, at the height of the floor the
 //   climb starts from. `yaw` is the way a climber FACES (toward the rungs
 //   and the wall). `width` is across the ladder (about 0.8), `height` from
-//   `at` up to the floor the ladder delivers onto. src/shared/level.js
+//   `at` up to the floor the ladder delivers onto (or, with `nowhere: true`,
+//   to its top rung: a ladder with no floor at the top). src/shared/level.js
 //   describes the volume; the bake passes the ladders to <name>.json as
 //   they are written.
 //
@@ -71,7 +72,8 @@
 //   checkPlacements   every placement names an asset that exists, and says where
 //   checkSpawns       every spawn stands on the collision mesh with room for a player
 //   checkLadders      every ladder's foot stands on the collision mesh, and its
-//                     top exit is a floor with room for a player
+//                     top exit is a floor with room for a player (unless it
+//                     says it leads nowhere)
 //   checkBounds       no spawn, named point or camera target lies outside the scene,
 //                     and every position in the scene's data is three numbers
 //   checkBudget       the triangle counts are within the budgets below
@@ -259,15 +261,18 @@ export function checkSpawns(scene, collision) {
  *   - the foot: ground within GROUND_TOLERANCE of `at`, right under it;
  *   - the top exit: LADDER_TOP_EXIT past the rungs, at `height` above the
  *     foot, there must be ground with room for a player, checked like a
- *     spawn. A ladder up a wall to nowhere fails this; leave it out of
- *     `ladders` (it is still drawn), or give it a floor at the top.
+ *     spawn. A ladder that goes nowhere on purpose (D28 names the alley's,
+ *     up a wall to a bricked-up doorway) says `nowhere: true` and skips
+ *     this; the climber hangs at its top, and W only bobs them about half a
+ *     metre above it. Without the flag the most likely mistake, a `yaw`
+ *     turned the wrong way, would look exactly like a ladder to nowhere.
  * The climb itself is not checked: the drawn ladder decides where a player
  * expects to climb, and the bake cannot see it.
  */
 export function checkLadders(scene, collision) {
   const problems = []
   const names = new Set()
-  ;(scene.ladders ?? []).forEach(({ name, at, yaw, width, height }, index) => {
+  ;(scene.ladders ?? []).forEach(({ name, at, yaw, width, height, nowhere }, index) => {
     const where = `ladder ${index} ('${name}')`
     if (typeof name !== 'string' || name === '') problems.push(`${where}: it needs a name`)
     else if (names.has(name)) problems.push(`${where}: the name is already taken`)
@@ -284,9 +289,10 @@ export function checkLadders(scene, collision) {
     // Straight ahead of a climber facing `yaw` is (sin yaw, 0, cos yaw), the
     // project's convention (src/shared/orientation.js, which the bake cannot
     // import: it pulls in three.js, which the bake's sandbox does not provide).
+    if (nowhere === true) return
     const top = [x + Math.sin(yaw) * LADDER_TOP_EXIT, y + height, z + Math.cos(yaw) * LADDER_TOP_EXIT]
     const problem = roomToStand(collision, ...top)
-    if (problem) problems.push(`${where}: its top exit at (${top.map(short).join(', ')}): ${problem}`)
+    if (problem) problems.push(`${where}: its top exit at (${top.map(short).join(', ')}): ${problem} (a ladder that leads nowhere on purpose says nowhere: true)`)
   })
   return problems
 }

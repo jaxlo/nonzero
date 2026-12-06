@@ -339,6 +339,17 @@ test('checkLadders: a ladder stands on the ground and its top exit is a floor wi
   assert.match(check({ ...good, at: [0, 0] })[0], /needs at: \[x, y, z\]/)
 })
 
+test('checkLadders: a ladder that says it leads nowhere needs ground at its foot and nothing at its top', () => {
+  // design.md D28 names the alley's ladder to nowhere as one to climb: up a
+  // wall to a bricked-up doorway, with no floor at the top.
+  const { collision } = bake({ placements: [{ asset: 'floor', at: [0, 0, 0] }, { asset: 'roof', at: [-4, 0, 0] }] })
+  const nowhere = { name: 'up the wall', at: [-1.8, 0, 0], yaw: -Math.PI / 2, width: 0.8, height: 1.2, nowhere: true }
+  const check = (...ladders) => checkLadders({ ladders }, collision)
+  assert.deepEqual(check(nowhere), [])
+  assert.match(check({ ...nowhere, nowhere: undefined })[0], /its top exit at .*: no ground at that height.*nowhere: true/, 'the sentence says how to mean it')
+  assert.match(check({ ...nowhere, at: [-1.8, 0.5, 0] })[0], /no ground at its foot/)
+})
+
 test('checkBounds: spawns, points and camera targets lie inside the scene', () => {
   const { info } = bake(yard)
   assert.deepEqual(checkBounds(yard, info.bounds), [])
