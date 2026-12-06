@@ -82,7 +82,7 @@
 // is slow, not wrong.
 
 import { createHash } from 'node:crypto'
-import { CHARACTER_STEP_HEIGHT, PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS } from '../shared/constants.js'
+import { CHARACTER_SKIN, CHARACTER_STEP_HEIGHT, PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS } from '../shared/constants.js'
 import { buildAsset, DEFAULT_SEED, enclose, meshAsset, meshBounds } from './asset.js'
 import { mergeMeshes, transformMesh } from './thin.js'
 
@@ -258,7 +258,8 @@ export function checkSpawns(scene, collision) {
 /**
  * Every ladder is well formed, has a name of its own, stands on the
  * collision mesh, and leads somewhere (design.md D28):
- *   - the foot: ground within GROUND_TOLERANCE of `at`, right under it;
+ *   - the foot: ground right under `at`, at most CHARACTER_SKIN below it
+ *     or GROUND_TOLERANCE above;
  *   - the top exit: LADDER_TOP_EXIT past the rungs, at `height` above the
  *     foot, there must be ground with room for a player, checked like a
  *     spawn. A ladder that goes nowhere on purpose (D28 names the alley's,
@@ -283,7 +284,11 @@ export function checkLadders(scene, collision) {
     }
     const [x, y, z] = at
     const ground = probe(collision, x, z).filter((hit) => hit.up)
-    if (!ground.some((hit) => Math.abs(hit.y - y) <= GROUND_TOLERANCE)) {
+    // Up to GROUND_TOLERANCE above the foot is the foot zone, but below it
+    // only CHARACTER_SKIN: ladderAt (src/shared/level.js) lets a standing
+    // player's feet be no lower than that under the foot, so a foot 4 cm
+    // above the floor could not be climbed from it.
+    if (!ground.some((hit) => hit.y - y >= -CHARACTER_SKIN && hit.y - y <= GROUND_TOLERANCE)) {
       problems.push(`${where}: no ground at its foot (${ground.length > 0 ? `ground there is at y = ${ground.map((hit) => hit.y.toFixed(2)).join(', ')}` : 'there is none'})`)
     }
     // Straight ahead of a climber facing `yaw` is (sin yaw, 0, cos yaw), the

@@ -24,6 +24,7 @@ import {
 import { box, custom, halfSpace, intersect, sphere, translate } from '../src/bake/sdf.js'
 import { tube } from '../src/bake/thin.js'
 import testyard from '../scenes/testyard.js'
+import { CHARACTER_SKIN } from '../src/shared/constants.js'
 
 // Every asset stands on y = 0 unless it says otherwise.
 const assets = {
@@ -348,6 +349,17 @@ test('checkLadders: a ladder that says it leads nowhere needs ground at its foot
   assert.deepEqual(check(nowhere), [])
   assert.match(check({ ...nowhere, nowhere: undefined })[0], /its top exit at .*: no ground at that height.*nowhere: true/, 'the sentence says how to mean it')
   assert.match(check({ ...nowhere, at: [-1.8, 0.5, 0] })[0], /no ground at its foot/)
+})
+
+test('checkLadders: the foot may not stand more than CHARACTER_SKIN above the ground, where no standing player could start the climb', () => {
+  // ladderAt (src/shared/level.js) lets the feet be CHARACTER_SKIN below a
+  // ladder's foot, no more: a foot 4 cm above the floor cannot be climbed.
+  const { collision } = bake({ placements: [{ asset: 'floor', at: [0, 0, 0] }] })
+  const ladder = { name: 'up', at: [0, 0, 0], yaw: 0, width: 0.8, height: 1, nowhere: true }
+  const check = (y) => checkLadders({ ladders: [{ ...ladder, at: [0, y, 0] }] }, collision)
+  assert.deepEqual(check(CHARACTER_SKIN), [])
+  assert.deepEqual(check(-0.04), [], 'a foot a little below the floor is on the floor')
+  assert.match(check(0.04)[0], /no ground at its foot/)
 })
 
 test('checkBounds: spawns, points and camera targets lie inside the scene', () => {
