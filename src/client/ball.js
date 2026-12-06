@@ -25,7 +25,7 @@
 // flying off. 0.25 s is two and a half broadcast intervals, room for the
 // usual jitter.
 //
-// Nothing here draws. A drawer calls current() once per frame.
+// Nothing here draws: client/movers.js calls current() once per frame.
 
 import { GRAVITY } from '../shared/constants.js'
 

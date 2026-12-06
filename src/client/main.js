@@ -12,8 +12,10 @@
 //                 server relays it to the others, whose remote-players.js
 //                 starts it on the interpolated timeline (design.md D27).
 // The ball:       simulated by the server only; client/ball.js keeps the
-//                 newest state of it and extrapolates it to "now". A drawer
-//                 gets it from the context (`ball.current()`, once a frame).
+//                 newest state of it and extrapolates it to "now", and
+//                 client/movers.js draws it there.
+// The robot:      drawn by client/movers.js where a function of the server
+//                 time puts it; nobody sends anything about it.
 //
 // The level:      its collision mesh is fetched before the physics world is
 //                 created (client/load-level.js). The welcome message says
@@ -47,6 +49,7 @@ import { createProfiler, drawnTriangles } from './profiler.js'
 import { registerResolution } from './resolution.js'
 import { createAvatars, loadAvatar, registerAvatars } from './avatars.js'
 import { registerWorld } from './world.js'
+import { registerMovers } from './movers.js'
 import { createGpuTimer } from './gpu-timer.js'
 import { createCameraBoom, registerCameraCollision } from './camera.js'
 import { registerCollisionView } from './collision-view.js'
@@ -186,6 +189,7 @@ registerAvatars(context)
 registerCameraCollision(context)
 registerCollisionView(context)
 const drawnWorld = registerWorld({ ...context, levelName: LEVEL_NAME })
+const movers = registerMovers({ ...context, world: drawnWorld })
 
 // Every feature is registered above this line, so that the check for misspelt
 // names in `?set=` sees all of them.
@@ -285,6 +289,7 @@ if (debug) {
       // without the baked figure); clip: the local player's animation (idle,
       // run, fall, wave or pushups).
       avatars: { ...avatars.stats(), clip: playerFigure.clip },
+      movers: movers.debugState(), // robot: its pose ({ x, y, z, yaw, speed }) or null; ballDrawn
       world: drawnWorld.debugState(), // level (null: the demo assets), triangles, dayFraction, lightIntensity; {} while loading
       drawCalls: renderer.info.render.calls,
       triangles: drawnTriangles(renderer.info), // wireframes included (client/profiler.js)
