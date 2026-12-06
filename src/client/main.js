@@ -130,7 +130,10 @@ network.onWelcome((msg) => {
 
   remotePlayers.clear()
   ball.clear()
-  for (const p of msg.players) remotePlayers.addPlayer(p.playerId, p.color, p.skin)
+  for (const p of msg.players) {
+    remotePlayers.addPlayer(p.playerId, p.color, p.skin)
+    if (p.emote) remotePlayers.startEmote(p.playerId, p.emote.emote, p.emote.serverTime, true)
+  }
 })
 
 network.onPlayerJoined((msg) => remotePlayers.addPlayer(msg.playerId, msg.color, msg.skin))

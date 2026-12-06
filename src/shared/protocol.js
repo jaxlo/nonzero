@@ -24,10 +24,16 @@
 //          after the player's last.
 //
 // Server -> Client
-//   welcome       { type:'welcome', playerId, color, skin, spawn:{x,y,z,yaw}, players:[{playerId,color,skin}],
-//                   dayStart, level:{name,hash} }
+//   welcome       { type:'welcome', playerId, color, skin, spawn:{x,y,z,yaw},
+//                   players:[{playerId,color,skin,emote}], dayStart, level:{name,hash} }
 //                 Sent once, on connect. `players` lists everyone already here,
 //                 so the client can create their meshes before any state arrives.
+//                 A roster entry's `emote` is { emote, serverTime }, the last
+//                 emote that player started, while it may still be playing
+//                 (they stood still within EMOTE_START_WINDOW of it and have
+//                 not moved since), or null. Without it someone who joined
+//                 while another did push-ups, which loop until the player
+//                 moves, saw them standing for as long as they kept at it.
 //                 `color` and `skin` are '#rrggbb': the colour of the suit and
 //                 hat and the skin tone of the figure (design.md D26), one of
 //                 PLAYER_COLORS and one of SKIN_TONES (shared/constants.js).
@@ -90,6 +96,13 @@ export const EMOTES = Object.freeze(['wave', 'pushups'])
 
 /** Seconds the server waits after relaying a player's emote before it relays another from them. */
 export const EMOTE_MIN_INTERVAL = 0.25
+
+// Seconds after its stamp that an emote may still start: the player must
+// stand still by then (client/remote-players.js), and the server reports
+// it to newcomers only if they did (server/network.js). Longer than the
+// deepest input queue (INPUT_QUEUE_MAX = 8 ticks, 267 ms), plus the last
+// few ticks of braking.
+export const EMOTE_START_WINDOW = 0.5
 
 // --- Builders (plain objects; callers JSON.stringify them) -------------------
 

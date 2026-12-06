@@ -137,7 +137,12 @@ export async function createGame({ now = () => performance.now() / 1000, log = c
       applyPlayerInput(p.character, input, p.spawn)
     }
     world.step()
-    for (const p of players.all()) settleAfterStep(p.character, p.spawn)
+    const time = now()
+    for (const p of players.all()) {
+      settleAfterStep(p.character, p.spawn)
+      const v = p.character.velocity
+      if (v.x !== 0 || v.y !== 0 || v.z !== 0) p.movedAt = time // see server/network.js, the roster
+    }
     ball.settle()
     tickCount++
     if (tickCount % BROADCAST_EVERY_TICKS === 0) broadcast()

@@ -39,13 +39,12 @@
 // so it cannot start at some later stop. An emote ends when the remote's
 // interpolated velocity is not 0, which is when either snapshot of the
 // bracketing pair has a velocity (`moving` below); no message is needed.
+// Someone who joins late learns of an emote under way from the welcome
+// roster (resumed below): it starts as far into its clip as the render
+// time is past its stamp, so a wave long over does not play again.
 
 import { INTERPOLATION_DELAY } from '../shared/constants.js'
-
-// Seconds after its stamp that a relayed emote may still start (see EMOTES).
-// Longer than the deepest input queue (INPUT_QUEUE_MAX = 8 ticks, 267 ms),
-// plus the last few ticks of braking.
-const EMOTE_START_WINDOW = 0.5
+import { EMOTE_START_WINDOW } from '../shared/protocol.js'
 
 const SNAPSHOT_MAX = 20 // ~2 s of 10 Hz snapshots; older ones can never be rendered
 
@@ -60,7 +59,7 @@ function wrapAngle(a) {
  */
 export function createRemotePlayers(avatars, clock) {
   // id -> { figure, snapshots: [{ t, x, y, z, yaw, falling, moving }], drawn: { x, y, z } | null,
-  //        emote: { name, t } | null (relayed, not started yet) }
+  //        emote: { name, t, resume } | null (relayed, not started yet) }
   const remotes = new Map()
 
   function createRemote(id, color, skin) {
@@ -72,7 +71,7 @@ export function createRemotePlayers(avatars, clock) {
   function place(remote, renderTime, x, y, z, yaw, falling, moving) {
     const pending = remote.emote
     if (pending && renderTime >= pending.t) {
-      if (!moving) avatars.startEmote(remote.figure, pending.name)
+      if (!moving) avatars.startEmote(remote.figure, pending.name, pending.resume ? renderTime - pending.t : 0)
       if (!moving || renderTime > pending.t + EMOTE_START_WINDOW) remote.emote = null
     }
     avatars.draw(remote.figure, x, y, z, yaw, falling, moving)
@@ -115,10 +114,15 @@ export function createRemotePlayers(avatars, clock) {
       }
     },
 
-    /** Another player started an emote at `serverTime` (the relayed emote message); it starts here when the render time gets there and the player stands still. */
-    startEmote(id, name, serverTime) {
+    /**
+     * Another player started an emote at `serverTime` (the relayed emote
+     * message); it starts here when the render time gets there and the
+     * player stands still. `resume` is for one from the welcome roster,
+     * already under way: it starts that far into its clip (see EMOTES).
+     */
+    startEmote(id, name, serverTime, resume = false) {
       const remote = remotes.get(id)
-      if (remote) remote.emote = { name, t: serverTime }
+      if (remote) remote.emote = { name, t: serverTime, resume }
     },
 
     /** Interpolate every remote to the delayed render time and draw it. Call once per frame. */

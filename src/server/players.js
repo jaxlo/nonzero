@@ -83,7 +83,10 @@ export function createPlayersRegistry(world, { log = console.log, random = Math.
       // exactly the state the client will start predicting from.
       const character = createCharacter(world, spawn.x, spawn.y, spawn.z)
       onCharacter(character.body)
-      const player = { id, color, skin, spawn, character, ws, inputs: createInputQueue() }
+      // emote and movedAt are for the welcome roster (server/network.js): the
+      // player's last relayed emote, and the server time of the last tick
+      // that left them moving.
+      const player = { id, color, skin, spawn, character, ws, inputs: createInputQueue(), emote: null, movedAt: -Infinity }
       players.set(id, player)
       log(`[server] Player ${id} connected (color ${color}, skin ${skin}), ${players.size} online`)
       return player

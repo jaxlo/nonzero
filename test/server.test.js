@@ -76,7 +76,7 @@ test('each client is welcomed with a unique id, a unique color, a skin tone, a s
     assert.deepEqual(a.welcome.level, { name: 'flat-floor', hash: 'built-in' })
     assert.deepEqual(b.welcome.level, a.welcome.level)
     assert.deepEqual(a.welcome.players, [], 'A was first: nobody else present')
-    assert.deepEqual(b.welcome.players, [{ playerId: a.welcome.playerId, color: a.welcome.color, skin: a.welcome.skin }], 'B sees A in the roster')
+    assert.deepEqual(b.welcome.players, [{ playerId: a.welcome.playerId, color: a.welcome.color, skin: a.welcome.skin, emote: null }], 'B sees A in the roster')
   } finally {
     await leave(a, b)
   }
@@ -206,6 +206,32 @@ test('an emote is relayed to everyone else, stamped with server time, and rate-l
     assert.equal((await second).emote, 'pushups')
   } finally {
     await leave(a, b)
+  }
+})
+
+test('someone who joins later learns of an emote under way from the roster, until its player moves', async () => {
+  const a = await join()
+  const others = []
+  try {
+    await a.client.nextOfType('state')
+    a.client.send({ type: 'emote', emote: 'pushups' })
+    await a.client.nextOfType('state')
+    others.push(await join())
+    const entry = others[0].welcome.players.find((p) => p.playerId === a.welcome.playerId)
+    assert.equal(entry.emote.emote, 'pushups')
+    assert.ok(Number.isFinite(entry.emote.serverTime), 'stamped on the server clock')
+
+    // A walks for a second, well past EMOTE_START_WINDOW: the push-ups are over.
+    for (let seq = 0; seq < 30; seq++) {
+      a.client.send(inputMessage(seq, { forward: true }))
+      await new Promise((r) => setTimeout(r, 1000 / 30))
+    }
+    await a.client.next((m) => m.type === 'state' && m.ack === 29, 'ack 29')
+    others.push(await join())
+    const later = others[1].welcome.players.find((p) => p.playerId === a.welcome.playerId)
+    assert.equal(later.emote, null)
+  } finally {
+    await leave(a, ...others)
   }
 })
 

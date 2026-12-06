@@ -498,14 +498,18 @@ export function createAvatars(scene, data, ladders = []) {
     setColor,
 
     /**
-     * Start an emote on a figure, from its first frame (see EMOTES). An
-     * unknown name, or no baked figure, changes nothing.
+     * Start an emote on a figure, from its first frame or `seconds` into it
+     * (see EMOTES). An unknown name, a one-shot emote that would be over by
+     * then, or no baked figure, changes nothing.
      * @param {string} name  one of EMOTES (shared/protocol.js)
+     * @param {number} [seconds]  how far into the clip to start
      */
-    startEmote(figure, name) {
+    startEmote(figure, name, seconds = 0) {
       if (!clips || !EMOTES.includes(name)) return
+      const phase = seconds / clips[name].duration
+      if (!clips[name].loop && phase >= 1) return
       figure.emote = name
-      figure.phase = 0
+      figure.phase = phase % 1
     },
 
     /**

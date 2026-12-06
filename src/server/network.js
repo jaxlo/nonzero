@@ -8,7 +8,10 @@
 // Responsibilities:
 //   - on connect:   register the player; send them `welcome` (their id, color,
 //                   spawn, the roster, when the day started and which level
-//                   this is); tell everyone else `playerJoined`
+//                   this is); tell everyone else `playerJoined`. The roster
+//                   carries each player's emote while it may still be
+//                   playing (rosterEmote below), so a newcomer sees push-ups
+//                   that began before they came.
 //   - on message:   validate (shared/protocol.js); queue an input, answer a
 //                   ping, or relay an emote to everyone else, stamped with
 //                   the server time (design.md D27). Emotes are rate-limited
@@ -23,7 +26,7 @@
 // than whenever a socket happens to be serviced.
 
 import {
-  MSG, EMOTE_MIN_INTERVAL, parseClientMessage,
+  MSG, EMOTE_MIN_INTERVAL, EMOTE_START_WINDOW, parseClientMessage,
   buildWelcomeMessage, buildPlayerJoinedMessage, buildPlayerLeftMessage, buildPongMessage, buildEmoteRelayMessage,
 } from '../shared/protocol.js'
 
@@ -36,6 +39,17 @@ import {
 export const HEARTBEAT_INTERVAL_MS = 5000
 
 const OPEN = 1 // WebSocket.readyState value for an open socket
+
+/**
+ * A player's last emote, { emote, serverTime }, if it may still be playing:
+ * they stood still within EMOTE_START_WINDOW of it (as a client requires
+ * before it starts one) and have not moved since. Otherwise null. Whether
+ * a wave is already over is the client's to judge, from the clip's length.
+ */
+function rosterEmote(player) {
+  const last = player.emote
+  return last && player.movedAt < last.serverTime + EMOTE_START_WINDOW ? last : null
+}
 
 /**
  * Wire a WebSocketServer to the game.
@@ -61,7 +75,7 @@ export function attachGameNetwork(wss, game, { heartbeatMs = HEARTBEAT_INTERVAL_
 
   function onConnection(ws) {
     // The roster is read BEFORE adding the newcomer, so it lists everyone else.
-    const roster = [...players.all()].map((p) => ({ playerId: p.id, color: p.color, skin: p.skin }))
+    const roster = [...players.all()].map((p) => ({ playerId: p.id, color: p.color, skin: p.skin, emote: rosterEmote(p) }))
     const player = players.add(ws)
 
     // Heartbeat bookkeeping: any inbound traffic proves the peer is alive.
@@ -92,6 +106,7 @@ export function attachGameNetwork(wss, game, { heartbeatMs = HEARTBEAT_INTERVAL_
         const serverTime = game.now()
         if (serverTime - lastEmoteAt < EMOTE_MIN_INTERVAL) return
         lastEmoteAt = serverTime
+        player.emote = { emote: msg.emote, serverTime }
         broadcastToOthers(player.id, buildEmoteRelayMessage({ playerId: player.id, emote: msg.emote, serverTime }))
       }
     })

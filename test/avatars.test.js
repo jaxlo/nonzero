@@ -252,6 +252,19 @@ test('an emote plays from its first frame: the wave once, then the idle; push-up
   assert.equal(figure.emote, null)
 })
 
+test('an emote joined late starts that far into its clip, and a wave already over does not start', () => {
+  const { avatars } = setup()
+  const figure = avatars.createFigure('#ffffff')
+  walk(avatars, figure, { frames: 2 })
+  const pushups = clipNamed('pushups')
+  avatars.startEmote(figure, 'pushups', 2.25 * pushups.duration)
+  assert.equal(figure.emote, 'pushups')
+  assert.ok(Math.abs(figure.phase - 0.25) < 1e-9, `phase ${figure.phase}`)
+  const other = avatars.createFigure('#ffffff')
+  avatars.startEmote(other, 'wave', clipNamed('wave').duration + 1)
+  assert.equal(other.emote, null)
+})
+
 test('an emote keeps the way the figure faced when it began; the camera may turn round it', () => {
   const { avatars } = setup()
   const figure = avatars.createFigure('#ffffff')

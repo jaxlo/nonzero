@@ -15,7 +15,7 @@ function setup() {
   const avatars = {
     createFigure: (color) => ({ color }),
     draw: (figure, x, y, z, yaw, falling, moving) => drawn.push({ color: figure.color, x, y, z, yaw, falling, moving }),
-    startEmote: (figure, name) => drawn.push({ color: figure.color, emote: name }),
+    startEmote: (figure, name, seconds) => drawn.push({ color: figure.color, emote: name, seconds }),
   }
   return { clock, drawn, remotePlayers: createRemotePlayers(avatars, clock) }
 }
@@ -121,4 +121,16 @@ test('a relayed emote that never finds the remote standing is dropped', () => {
   clock.t = 11.15 + INTERPOLATION_DELAY
   remotePlayers.update()
   assert.deepEqual(drawn.map((d) => d.emote ?? d.moving), [false])
+})
+
+test('an emote from the welcome roster starts as far into its clip as the render time is past its stamp', () => {
+  const { clock, drawn, remotePlayers } = setup()
+  remotePlayers.addPlayer('7', '#ff0000')
+  const still = { x: 0, y: 1.02, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0 }
+  remotePlayers.onState({ serverTime: 30, players: { 7: still } }, 'me')
+  remotePlayers.onState({ serverTime: 30.1, players: { 7: still } }, 'me')
+  remotePlayers.startEmote('7', 'pushups', 12, true) // began 18 s before this render time
+  clock.t = 30 + INTERPOLATION_DELAY
+  remotePlayers.update()
+  assert.deepEqual(drawn[0], { color: '#ff0000', emote: 'pushups', seconds: 18 })
 })
