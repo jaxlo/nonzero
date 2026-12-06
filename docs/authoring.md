@@ -330,6 +330,7 @@ export default {
 - A fragment you never fill leaves its zone as greybox. Replace a volume only when what replaces it is walkable to the same rules: the greybox is what the blockout's checks were proved on.
 - `points` and `cameraViews` are added to the scene. Names must be unique across the plaza: **prefix yours with your group** (`market-...`). Every point and camera target must lie inside the scene.
 - `ladders` make a drawn ladder climbable (design.md D28): the drawn ladder is an ordinary placement, the entry here is the volume a player climbs in. `at` is the foot: the middle of the bottom rung line, at the height of the floor the climb starts from (the rungs usually stand about 0.2 m off the wall). `yaw` is the way a climber FACES, toward the rungs and the wall (0 faces +Z). `width` is across the ladder (about 0.8); `height` reaches from `at` to the floor the ladder delivers onto. The bake stops if the foot has no ground under it, or if 1 m past the rungs at the top there is no floor with 2 m of room. A ladder that goes nowhere on purpose (the alley's) says `nowhere: true`: the bake then checks only its foot, `height` reaches its top rung, and a climber hangs there. Names are unique across the plaza, like points.
+- Two point names are read by the game, not only by screenshots: `ball-spot` is where the soccer ball rests (design.md D30; `C` has it), and `robot-route-0`, `-1`, ... are the corners the street cleaner drives round, in order (D31; `SO` has four). Do not reuse them.
 - Spawns are the blockout's and are not yours to change.
 
 | Fragment | Zones it owns (blockout) | Asset group | Greybox it may replace |
@@ -349,6 +350,8 @@ export default {
 | `extras` | none | none (the kit, the depot's truck, the demo assets) | none: places the assets no other fragment used |
 
 **What you own:** your fragment file and your asset group directory. **What you never edit:** `scenes/sump.js`, `scenes/sump.blockout.js`, `src/`, `assets/grey/`, `assets/kit/`, another group's directory or another fragment. If you need a change there, say so in your report.
+
+**Not placed by any fragment:** `props/soccer-ball` and `props/street-cleaner` are drawn by the client where the server's ball and the robot's route put them (`src/client/movers.js`), so they set `collision: false` and appear in no scene. `root/server-room` is the furniture of the room in the Root's stack (D29), placed by `C`.
 
 **Props.** The `props` fragment places, for every prop the blockout lists, the asset `props/<kind>` (`stall`, `kei-truck`, `golf-cart`, `vending-machine`, `planter`, `lamp-post`, `ac-unit`, `crate`). Each starts as a stub of the right footprint with a yellow plate on its front (`assets/props/_stub.js`); its owner replaces the stub's file with the real thing, keeping the footprint (`propKinds` in the blockout), the origin at the middle of its base and the front toward +Z, and it appears everywhere. Zone authors do not place the blockout's props again; extra dressing of your own (a sign, a pipe run, a pile of crates) goes in your own fragment.
 

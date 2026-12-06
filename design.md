@@ -858,10 +858,12 @@ unless a line says `DEFAULT`. They are built on branch `overnight/2`.
   switch is left to the avatar stream.
 - **As implemented, the avatar half (2026-12-06):** the `avatars` switch,
   the capsule mesh and `showFigures()` are gone from
-  `src/client/avatars.js`; `registerAvatars` now registers no feature and
-  only starts every frame with an empty crowd. Without the baked avatar
-  files nobody is drawn (the console says to run the bake);
-  `debugState().avatars` lost its `figures` field.
+  `src/client/avatars.js`; `registerAvatars` registered no feature after
+  that and was removed by the critics' clean-up (`main.js` begins the
+  avatars' frame itself). Without the baked avatar files nobody is drawn
+  (the console says to run the bake); `debugState().avatars` lost its
+  `figures` field. A crowd's drawing cost has not been measured since the
+  fake players went: it needs real or headless clients.
 
 ### D25. New look controls `DECIDED`
 
@@ -1305,7 +1307,7 @@ triangles) written as triangles, since the grid cannot hold a 22 cm
 polyhedron. Its edge middles lie at 0.11 m; the vertices are 2% further
 out, the face centres 4 to 7% further in. Nothing collides.
 
-**As implemented (2026-12-06), server, wire and client data; not drawn yet.**
+**As implemented (2026-12-06), server, wire and client data** (drawn since: "drawn", below).
 
 - `src/server/ball.js`: a dynamic body, radius 0.11 m, 0.43 kg, a hollow
   shell (inertia 2/3 m r^2), restitution 0.7 with the Max combine rule
@@ -1763,7 +1765,18 @@ broadcast under 0.5 ms.
 
 ### Constraints from the current movement code
 
-- There was no jump until D23 (2026-12-06), and the jump is too low to matter for the layout. Level changes are ramps and stairs, which the
+- Space jumps (D23, 2026-12-06): the feet rise 0.6 m, and with a 0.35 m
+  step off a caught edge a jump reaches anything up to about 0.95 m. That
+  is under every 1.1 m railing from the floor, but a prop 0.5 to 0.9 m
+  tall beside a railing is a step onto it (D23, "the railings of the
+  baked Sump, played"): keep such props about 2 m from railings in new
+  layout work.
+- Ladders climb (D28): a ladder is listed in the scene data, needs ground
+  at its foot and, unless it says `nowhere: true`, a floor with 2 m of
+  headroom 1 m past the rungs at its top; the bake checks both. A climber
+  rises at 3 m/s, so a 6 m ladder takes 2 s, and steps off the top level
+  (the Root's 2.4 m door is tall enough).
+- Level changes are otherwise ramps and stairs, which the
   kinematic controller (D19) climbs. Stairs are still drawn as steps and
   collide as ramps where possible, because that is smoother for the camera
   and cheaper to simulate; auto-step covers kerbs and the sunken court's
@@ -2094,6 +2107,20 @@ the figure is lit by the world's code (D12).
   magenta on double-sided panels in preview sheets. The report itself was
   then deleted; `git show 8f42f81:overnight-report.md` prints it. D2, D11,
   D12, D13 and D15 are changed by these decisions, as their entries say.
+- 2026-12-06 (night): the second overnight run built D23 to D31 and the
+  unused assets on branch `overnight/2` (not pushed), in four streams on
+  worktrees, each builder followed by an agent told to break its work:
+  `net` (jump, ladders, the ball on the server), `av` (suits, skin tones,
+  emotes, the climb clip), `look` (D24's removals, D25's controls) and
+  `world` (the server room, the ladders' data, the extras fragment, the
+  ball's and robot's meshes and route); then one integration pass drew the
+  ball and the robot and wired the climb clip, and critics played
+  and measured the merged game. Every decision above has its "as
+  implemented" notes; `overnight-report.md` is the briefing. Wire changes
+  (old clients cannot talk to new servers): `jump` in the input, `skin`
+  and a running emote in the roster, `emote` messages, `ball` in every
+  state. Not done: the CLAUDE.md map was left to the maintainer (the
+  report lists the lines that are now out of date).
 - 2026-12-06 (night): the critics' findings on the merged round, acted
   on: letting go of a ladder sideways (D28), emotes for late joiners
   (D27), night darkness on the sky and fog and lazy creases (D25), skin
