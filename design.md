@@ -805,6 +805,38 @@ unless a line says `DEFAULT`. They are built on branch `overnight/2`.
     a wall's top edge can hang on it until they let go (Rapier's
     controller; it happened before there was a jump).
 
+- **As implemented (2026-12-06), the railings of the baked Sump, played.**
+  `OPEN`, `DEFAULT` not to change the level tonight. Scratch scripts on
+  `scripts/walk.mjs` ran at every railing (catwalk K, overlook O, roof
+  garden G, footbridge F, the Root's balcony) from points along it,
+  running and jumping at full speed from many directions, hopping on
+  every landing.
+  - **From the floor, no jump clears a railing**: 0 of 8 540 runs on the
+    overlook, and none on the balcony, the K spur or F. The jump does what
+    this decision asks.
+  - **But a railing can be reached from something beside it.** Anything
+    0.5 to 0.9 m tall near a railing is a step: hop onto it, and from its
+    top the next jump lands on the railing (a 0.1 m wide top that a
+    capsule stands on) and over. Counted: K main, 33 runs that perched on
+    a railing and 183 that went over, from the top fences of ramp R1;
+    K north, 66 perches via the roof stairs' fences; G, 235 perches and
+    1 122 over (planters, the fences of ramp R2, a bench); O, 868 perches
+    and 4 203 over (the 16 bollards at z -18.25, 0.57 m tall and 3.5 m from
+    the rail, benches, boulders, planters). On R1 alone 126 of 4 680 runs
+    left the plaza. Over the overlook is a fall below `FALL_RESET_Y`, a
+    respawn; over K or G a drop to the floor below. No run was trapped: a
+    player who perches walks or falls off.
+  - **Why the jump cannot fix it**: the reach is peak + step height
+    (above), so a jump low enough to stop chaining from a 0.57 m bollard
+    to a 1.1 m railing would be about 0.2 m, which is not a jump.
+  - **Options, for the maintainer**: (1) railings collide 2.3 m tall (more
+    than 3 m along ramps), drawn as before; invisible walls, and the camera
+    would be pushed in by them along every edge. (2) Keep steps away from
+    railings: nothing 0.5 to 0.9 m tall within about 2 m of one (move the
+    bollards, boulders, planters; R1 and R2's fences become walls to 1.1 m
+    above the ramp's top). (3) Accept it: the Sump is a playground and the
+    worst case is a respawn. Until decided, (3) holds.
+
 ### D24. Profiler pruned: fake players, the avatars switch and three grain modes removed `DECIDED`
 
 - Removed entirely: `fakePlayers` (and `src/client/fake-players.js`), the
@@ -1003,6 +1035,10 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
   relayed emote at the first frame at or after its stamp where it stands
   still, and drops it if that has not happened 0.5 s after the stamp
   (`EMOTE_START_WINDOW` in `client/remote-players.js`) `DEFAULT`.
+  Later (2026-12-06): the debug script letters `1` and `2` press the emote
+  keys once at the start of their step (`client/debug.js`), so a headless
+  client can wave in a screenshot; the local path is now seen in the game
+  (a local figure waving in the server room), not only in unit tests.
 
 ### D28. Ladders are climbable `DECIDED`
 
@@ -1025,7 +1061,8 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
 - Changes the per-tick contract in `shared/`, so it is a `feat(shared)!`
   and needs prediction and acceptance tests on a ladder.
 - **As implemented, the climb clip (2026-12-06):** `climb` in
-  `assets/avatar/animations.js`, not yet selected by the client. Facing the
+  `assets/avatar/animations.js` (selected by `client/avatars.js` since the
+  note "the climb, played" below). Facing the
   ladder (+Z), hands on rungs at z = 0.42 and feet at z = 0.25, rungs 0.3 m
   apart; left hand with right foot, then the other pair. Each limb grips
   for half a cycle (sliding down one rung in the figure's space as the body
@@ -1093,7 +1130,8 @@ nowhere reachable: no entry.
     W now presses the climber into the wall at the top (they used to bob
     half a metre above it).
   - `DEFAULT` **A ladder to nowhere says `nowhere: true`** in the scene
-    data (bake-only; not in `<scene>.json` or the hash). The bake checked
+    data (not in the hash; since the note below it is also in
+    `<scene>.json` and the level, for the drawing). The bake checked
     every ladder for a floor at the top, so it would have stopped on the
     alley's ladder to nowhere, which this decision names as climbable.
     `scenes/sump/A1P.js` (world stream) must add `nowhere: true` to
@@ -1110,6 +1148,47 @@ nowhere reachable: no entry.
     recognised the same way from the interpolated position).
   - The test yard has a 3 m tower with the ladder (`scenes/testyard.js`);
     the Sump's ladders are the world stream's (fragments' `ladders`).
+
+- **As implemented (2026-12-06), the climb, played and checked on the
+  baked Sump.** `client/avatars.js` draws any figure, local or remote,
+  whose position `ladderAt` puts on a ladder with the `climb` clip: it
+  faces the ladder's yaw, an emote ends, and the phase is the feet's height
+  above the foot / 0.6 m, so it freezes while the climber hangs and runs
+  backwards going down. The figure is drawn 0.42 m behind the rungs (the
+  clip's hands) whatever the capsule's distance from them.
+  - `DEFAULT` **Within 5 cm of either end the figure is not climbing**
+    (`CLIMB_DRAW_MARGIN`): at the foot a player who stands in the volume
+    plays idle or run, and one who has stepped over the top plays idle on
+    the floor above. A ladder to nowhere has no top end, so its `nowhere`
+    flag now goes into `<scene>.json` and `level.ladders` (still not hashed).
+  - **Fixed: the climb down from the rain tank.** Its rungs stand 0.07 m in
+    front of the tank's collision box, and the pull to 0.3 m behind the
+    rungs held a climber going down on the tank's top edge (feet stuck at
+    11.92, S held). Going down, the pull now goes only to one capsule radius
+    behind the rungs (`fix(shared)!`); `test/character.test.js` has the
+    case on a ladder 0.07 m off its wall.
+  - **Checked with `scripts/walk.mjs`** (the shared physics on the baked
+    level, written for this; docs/looking.md): from the balcony W climbs
+    the Root's ladder to the door (feet 12.00 in the room), the room can be
+    walked round, and S at the sill goes back down to the balcony (feet
+    6.00). The alley ladder climbs to 9.06 and hangs; A lets go, S goes all
+    the way down. The tank ladder goes up and, after the fix, down. W held
+    at the very top of the Root's ladder, facing out of the door, steps the
+    climber onto the sill; W held facing the ladder on the sill takes them
+    back over the edge, which is "W is up", not a fault.
+  - **Checked in the game** with two headless Firefox clients on one
+    server (`scripts/shot.mjs`): one climbing, waving and kicking the ball,
+    the other watching. The watcher's corrections stayed 0 in every run;
+    the climber had 2 to 21 corrections per run, with `largestMismatch` at
+    most 0.2 m. Replaying the climber's inputs in Node on a server world
+    (with the ball and the feet) and on a lone client world gives
+    identical states every tick, and the server counted as many held
+    inputs as the client counted corrections: they are late inputs from a
+    headless browser, not a divergence. Screenshots: the local and a
+    remote figure on the alley ladder in the climb clip, a remote one on
+    the Root's ladder with the door above, the room by day and by night.
+    Not seen: the push-ups in the room at night (the picture caught the
+    figure standing).
 
 ### D29. The Root's server room `DECIDED`
 
@@ -1241,6 +1320,12 @@ night in the game: white with black pentagons, dimming with the court.
   (0, 6), is inside a shrub of the grove ring and the ball could not be
   seen. `scenes/sump/C.js` now has the point `ball-spot` at (0, -1, 7), 1 m
   in front of that spawn, on open court floor.
+- **Played (2026-12-06):** a scripted headless client ran into the ball
+  and pushed it from the spot round the court ring to about (-6.3, -1.8)
+  while a second client watched; the watcher's `debugState().ball` agreed
+  with the kicker's, and the watcher had 0 corrections. The ball is not
+  visible in the watcher's screenshots of that run (the reason was not
+  found: off screen or too small), so the drawing was not checked again.
 
 ### D31. A street-cleaner robot on the service lane `DECIDED`
 
