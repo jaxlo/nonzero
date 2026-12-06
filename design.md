@@ -778,6 +778,12 @@ unless a line says `DEFAULT`. They are built on branch `overnight/2`.
 - Changes D2 (one grain mode, not three), D13 (no client-side fake players;
   the crowd's rendering cost is measured with real or headless clients) and
   D15 (the panel's contents). Every other switch is untouched.
+- **As implemented, the avatar half (2026-12-06):** the `avatars` switch,
+  the capsule mesh and `showFigures()` are gone from
+  `src/client/avatars.js`; `registerAvatars` now registers no feature and
+  only starts every frame with an empty crowd. Without the baked avatar
+  files nobody is drawn (the console says to run the bake);
+  `debugState().avatars` lost its `figures` field.
 
 ### D25. New look controls `DECIDED`
 
@@ -824,6 +830,37 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
   bevelled boxes. Still the rigid-bone rig of A4 and one instanced draw;
   about the current 1 364 triangles, at most about 2 000.
 - Replaces the "as implemented" figure of D12.
+- **As implemented (2026-12-06):** 1 072 triangles (was 1 364). Every
+  part is a `loft()` (new in `src/bake/thin.js`): a closed solid through
+  rings of eight corners (a rectangle with its corners cut by 30%), written
+  as triangles directly; no grid and no mesher, so every edge is crisp and
+  the count is what the rings say. A jacket with hem, waist, chest, padded
+  shoulders (0.58 m across) and a collar; a V of shirt, a tie and two
+  lapels laid over its front, each at least 5 mm proud; trousers;
+  shoes lofted heel to toe; hands flat across, below a shirt cuff; a
+  faceless head with chin, jaw and cheekbones; a fedora with a twelve-corner
+  brim (sides up, front dipped), a crown pinched at the front and dented on
+  top, and a band. 1.95 m to the top of the hat. The skeleton and the clips
+  are unchanged. Look decisions `DEFAULT`: shirt and shirt cuffs
+  `paint.white`; tie, hat band and shoes `paint.black` (so on a
+  `player.black` suit the tie disappears); the brim is in the suit colour.
+  **Skin:** nine entries appended to the palette, `skin.ivory` to
+  `skin.ebony`, the Monk Skin Tone Scale (ten published steps of real skin)
+  minus its second step, which is next to the first; plus a `skin`
+  placeholder that the shader replaces, like `player`. The server draws a
+  tone at random per player (two may share one), after the spawn point so
+  seeded tests keep their draws; the wire carries `skin: '#rrggbb'` in
+  `welcome`, its roster and `playerJoined`, and the client uses the nearest
+  `skin.*` entry (a figure without one gets the middle tone). Per vertex a
+  `slot` (own entry, suit, skin), per instance a suit entry and a skin
+  entry: still one instanced draw. Checked by eye on the bake's sheets and
+  in the game at noon and at night with 15 players (one browser and 14
+  idle WebSocket clients); at the 8 m follow distance the figures read as
+  men in suits and hats. Under the world's four light bands a slightly
+  downward-facing facet can fall a band lower than its neighbour, and the
+  colormap's shade rows shift hue, so a `player.lime` suit can show lime
+  jacket over khaki trousers in some light; that is the world's lighting,
+  left as it is.
 
 ### D27. Emotes: 1 waves, 2 does push-ups `DECIDED`
 
