@@ -53,9 +53,10 @@ export const MAX_HALOS = 256
 // Lights further than this, in metres, horizontally from the scene's origin
 // (the middle of the plaza; its far corners are about 70 m out) get no halo:
 // the fog leaves a dot of them anyway. On the Sump the skyline's lit windows,
-// 130 to 160 m away and large, otherwise took most of the MAX_HALOS slots
-// (214 of 256), and the market's and the Root's lamps got none.
-export const HALO_RANGE = 80
+// 140 m away and more, and large, otherwise took most of the MAX_HALOS slots
+// (214 of 256), and the market's and the Root's lamps got none. 110 keeps
+// the gondola's billboard, 100 m out over the void.
+export const HALO_RANGE = 110
 
 // A halo's radius in metres is HALO_REACH * sqrt(lit area), within these
 // limits: a lamp (a few tenths of a square metre) glows the minimum 0.9 m around, a
