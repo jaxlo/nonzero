@@ -37,6 +37,11 @@
 //     crossed at a run.
 //   - a cyan sign over the roller door, a pink blade sign by the side door,
 //     and a cable bundle from the shed's roof to the lamp post.
+//   - the apron's own light, so the yard is not a dark slab at night: a
+//     large magenta sign on the shed's upper floor south of the door, a lit
+//     strip along the wall over the charging bays, and two more loaded
+//     pallets and two puddles out on the open floor between the beds, which
+//     was a bare 12 x 18 m stretch (the critics' "flat, empty grey apron").
 //   - the two planting beds (depot/planting-bed) replace the greybox beds at
 //     the same size, 1 m tall.
 //
@@ -92,6 +97,16 @@ export default {
     { asset: 'kit/neon-sign', at: [SHED_FRONT, 5.5, 0], yaw: WEST, seed: 7, params: { width: 3, height: 1, glow: 'neon.cyan', accent: 'neon.white', lines: 2 } },
     { asset: 'kit/neon-sign', at: [SHED_FRONT, 3.25, -11.25], yaw: WEST, seed: 8, params: { width: 0.75, height: 1, glow: 'neon.pink', blade: true, lines: 3 } },
     { asset: 'kit/cable', at: [SHED_FRONT, 6.75, 10], seed: 9, params: { to: [14.5, -1.75, 1.5], sag: 0.8, count: 3 } },
+    { asset: 'kit/neon-sign', at: [SHED_FRONT, 5.5, -6.5], yaw: WEST, seed: 10, params: { width: 4, height: 1.25, glow: 'neon.magenta', accent: 'neon.amber', lines: 2 } },
+    // The lit strip over the bays (z 2.5..11.5), above the posts' plates.
+    { asset: 'kit/neon-sign', at: [SHED_FRONT, 3.5, 7], yaw: WEST, seed: 11, params: { width: 9.5, height: 0.3, glow: 'neon.cyan', lines: 0 } },
+
+    // Clutter out on the apron, off the walk between the dashed lines
+    // (z -2.5..2.5) and at least 1.5 m from the crates and bays.
+    { asset: 'depot/pallet-stack', at: [-33.5, 0, -5], yaw: 20 * DEG, seed: 12, params: { load: 'drums' } },
+    { asset: 'depot/pallet-stack', at: [-33, 0, 4.5], yaw: -10 * DEG, seed: 13, params: { load: 'wrapped' } },
+    { asset: 'props/puddle', at: [-29, 0, 0.5], yaw: 0, seed: 14, params: { width: 2.5, depth: 1.5 } },
+    { asset: 'props/puddle', at: [-37, 0, -6], yaw: 30 * DEG, seed: 15, params: { width: 1.75, depth: 1.25 } },
   ],
 
   points: {
