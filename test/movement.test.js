@@ -152,9 +152,10 @@ test('no tick of a jump has a vertical velocity of exactly 0, and the discrete p
   assert.ok(peak < 1.1 - 0.5 * (1 - Math.SQRT1_2) - 0.3, 'at least 0.3 m under the height from which a 1.1 m railing could be ridden up')
 })
 
-// A climber who leaves the top of a ladder rises on at CLIMB_SPEED with
-// gravity (shared/movement.js, "Ladders"), so the same must hold for it.
-test('no tick after leaving the top of a ladder has a vertical velocity of exactly 0', () => {
+// A climber who steps off the side of a ladder while climbing (W with A or
+// D) rises on at CLIMB_SPEED with gravity (shared/movement.js, "Ladders"),
+// so the same must hold for it.
+test('no tick after leaving a ladder while climbing has a vertical velocity of exactly 0', () => {
   let vy = CLIMB_SPEED
   let nearestToZero = Infinity
   for (let k = 1; k <= 3 * TICK_RATE_HZ; k++) {

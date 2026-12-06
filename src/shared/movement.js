@@ -150,12 +150,19 @@
 //     past a ladder does not lift anybody, and a climber who comes down
 //     walks away with S like anyone else (the last tick of the climb leaves
 //     them falling 3 m/s for one tick, which the ground check ends).
-//   - The top: climbing on, the feet rise past `height` and the player
-//     leaves the volume still rising at CLIMB_SPEED. From there they are an
-//     ordinary airborne player: they rise another 0.46 m (CLIMB_SPEED^2 /
-//     2g) while W carries them forward over the edge onto the floor above.
-//     Going down, a player backs off the edge above a ladder, falls into its
-//     volume, and the ladder catches them.
+//   - The top: the volume reaches LADDER_OVER_TOP above `height`, and once
+//     the feet are past `height` W stops lifting the climber and carries
+//     them forward, level, over the edge (their feet clear it by up to a
+//     tick of climbing). Out of the volume they have velocity.y 0, so they
+//     are standing, and the ground sweep puts them on the floor at once.
+//     The first try let the climber leave the top still rising at
+//     CLIMB_SPEED; they then flew 0.6 s, rose 0.41 m and came down over
+//     4 m past the rungs, past a small floor like the garden's rain tank.
+//     A ladder with no floor at the top ("nowhere", src/bake/scene.js) is
+//     the same: W presses the climber into the wall, and they hang there.
+//     Going down, a player standing on the very edge above a ladder is in
+//     its volume (S climbs down), and one who backs off the edge falls
+//     into it and is caught.
 //   - Sideways: A or D carries the climber out of the volume's side, and
 //     they fall. That is the way to let go half way up.
 // Space on a ladder does nothing `DEFAULT`: a jump that pushed off would
@@ -256,7 +263,8 @@ function climbedLadder(character, from, input, basis) {
  * gravity, no ground check. While moving, the climber is also drawn toward
  * LADDER_HOLD behind the rungs, at up to CLIMB_SPEED, so someone who started
  * the climb at arm's length ends up against the ladder (and, for a ladder
- * on a wall, a hair off the wall). A climber who wants to go nowhere is not
+ * on a wall, a hair off the wall). Over the top, W moves them forward
+ * instead, level, onto the floor above. A climber who wants to go nowhere is not
  * moved at all, so hanging still is a fixed point without asking the
  * controller, which could nudge a capsule that touches the wall.
  */
@@ -270,9 +278,12 @@ function climb(character, ladder, input, from) {
   }
   const { forward, right } = getBasis(ladder.yaw)
   const ahead = (from.x - ladder.at[0]) * forward.x + (from.z - ladder.at[2]) * forward.z
-  const pull = Math.max(-CLIMB_SPEED, Math.min(CLIMB_SPEED, (-LADDER_HOLD - ahead) / FIXED_DT))
+  // Over the top (the feet above `height`, in the LADDER_OVER_TOP band), W
+  // carries the climber forward over the edge instead of further up.
+  const overTop = up > 0 && from.y - STANDING_CENTRE - ladder.at[1] > ladder.height
+  const pull = overTop ? CLIMB_SPEED : Math.max(-CLIMB_SPEED, Math.min(CLIMB_SPEED, (-LADDER_HOLD - ahead) / FIXED_DT))
   velocity.x = (right.x * side) * CLIMB_SPEED + forward.x * pull
-  velocity.y = up * CLIMB_SPEED
+  velocity.y = overTop ? 0 : up * CLIMB_SPEED
   velocity.z = (right.z * side) * CLIMB_SPEED + forward.z * pull
   const desired = { x: velocity.x * FIXED_DT, y: velocity.y * FIXED_DT, z: velocity.z * FIXED_DT }
   return controllerMove(character, desired, from, false)

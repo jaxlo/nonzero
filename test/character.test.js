@@ -20,7 +20,7 @@ import {
   TEST_LEVEL, STANDING, OBSTACLE_Z, RAMP_X, STEEP_X, KERB_X, WALL_X, TOWER_X, TOWER_HEIGHT, TOWER_DEPTH,
   PLATFORM_HEIGHT, PLATFORM_Z, PLATFORM_DEPTH, KERB_HEIGHT, WALL_HEIGHT,
 } from './helpers/level.js'
-import { createLevel } from '../src/shared/level.js'
+import { createLevel, ladderAt } from '../src/shared/level.js'
 import { meshLevelFromBoxes } from './helpers/mesh-level.js'
 
 before(async () => { await initRapier() })
@@ -543,8 +543,30 @@ for (const { on, LEVEL, FLOOR } of VARIANTS) {
     run(c, FORWARD, 0.6)
     run(c, IDLE, 0.5)
     near(position(c).y, ON_ROOF, 1e-3, 'standing on the roof')
-    assert.ok(position(c).z > OBSTACLE_Z + 0.5 && position(c).z < OBSTACLE_Z + TOWER_DEPTH, `on the roof (z = ${position(c).z})`)
+    assert.ok(position(c).z > OBSTACLE_Z && position(c).z < OBSTACLE_Z + TOWER_DEPTH, `on the roof (z = ${position(c).z})`)
     assert.ok(isGrounded(c))
+    c.world.free()
+  })
+
+  test(`${on}: W held all the way up a ladder sets the climber down at the edge of the floor above, not metres past it`, () => {
+    // The top of a ladder may be a small floor (the garden's rain tank is
+    // about 2 m deep, with a 9 m drop behind it). A climber who left the top
+    // rising at CLIMB_SPEED flew 0.6 s and over 4 m before landing, and
+    // with W held went right over this tower's 4 m roof. (A climber is
+    // "grounded", velocity.y 0, too: the loop runs until they are off it.)
+    const c = standingIn(TOWER_X)
+    let highest = 0
+    let t = 0
+    for (; t < 3 * TICK_RATE_HZ && !(highest > ON_ROOF - 1 && isGrounded(c) && !ladderAt(LEVEL.ladders, position(c))); t++) {
+      tick(c, FORWARD, t)
+      highest = Math.max(highest, position(c).y)
+    }
+    near(position(c).y, ON_ROOF, 0.05, 'standing on the roof')
+    assert.ok(position(c).z < OBSTACLE_Z + 1, `set down ${(position(c).z - OBSTACLE_Z).toFixed(2)} m past the edge`)
+    assert.ok(highest < ON_ROOF + 0.15, `rose ${(highest - ON_ROOF).toFixed(2)} m above the roof`)
+    run(c, IDLE, 0.5)
+    assert.ok(position(c).z > OBSTACLE_Z && !ladderAt(LEVEL.ladders, position(c)), `stopped on the roof (z = ${position(c).z})`)
+    assertAtRest(c, 'at the top of the ladder')
     c.world.free()
   })
 

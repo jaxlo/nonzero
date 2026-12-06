@@ -907,9 +907,8 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
   top floor. Movement (`shared/movement.js`, "Ladders"): W up and S down at
   `CLIMB_SPEED` 3 m/s, no key hangs still (a fixed point), and a moving
   climber is drawn in to 0.3 m behind the rungs. Measured on the test
-  tower (3 m): 30 ticks of climbing, then the player leaves the top rising
-  at 3 m/s, peaks 0.4 m above the roof and lands about 1.5 m past the rungs
-  with W held. Prediction against a crowded server that also climbs, and
+  tower (3 m): 30 ticks of climbing, then W carries the climber level over
+  the edge (below). Prediction against a crowded server that also climbs, and
   held inputs on the ladder, replay with `largestMismatch` 0; an acceptance
   scenario on a mesh level has zero corrections.
   - `DEFAULT` **The foot is floor.** Within 0.25 m (`LADDER_FOOT`) of the
@@ -926,8 +925,30 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
     were remembered, which is new motion state. A jump at the foot rises
     past 0.25 m and the ladder catches the player, who then hangs; that is
     the one surprise of the rule, and S takes them down in two ticks.
+  - `DEFAULT` **Over the top** (fixed by the review of 2026-12-06). The
+    volume reaches 0.2 m (`LADDER_OVER_TOP`) above `height`; once the feet
+    are past `height`, W carries the climber forward, level, at 3 m/s
+    instead of up. They leave the volume standing on the edge of the floor
+    above, about 0.2 m past the rungs, rising 0 m. As first built they
+    left the top still rising at 3 m/s, rose 0.41 m and were in the air
+    0.6 s; with W held they came down over 4 m past the rungs, right over
+    the test tower's 4 m roof, and would have gone over the garden's rain
+    tank (about 2 m deep) and dropped 9 m. On a ladder that leads nowhere,
+    W now presses the climber into the wall at the top (they used to bob
+    half a metre above it).
+  - `DEFAULT` **A ladder to nowhere says `nowhere: true`** in the scene
+    data (bake-only; not in `<scene>.json` or the hash). The bake checked
+    every ladder for a floor at the top, so it would have stopped on the
+    alley's ladder to nowhere, which this decision names as climbable.
+    `scenes/sump/A1P.js` (world stream) must add `nowhere: true` to
+    `alley-ladder` when the streams meet, or `npm run bake` stops with a
+    sentence that says so.
+  - The bake's foot check allows the ground at most 2 cm
+    (`CHARACTER_SKIN`) below `at`: a foot written 2.5 to 5 cm above the
+    floor passed the old 5 cm tolerance but could not be climbed from it.
   - **Getting on at the top:** back off the floor above the ladder; the
-    player drops into the volume and is caught. There is no "grab" key.
+    player drops into the volume and is caught. Or stand on the very edge,
+    over the rungs, and press S. There is no "grab" key.
   - A hanging climber has velocity (0, 0, 0), so `isGrounded` is true for
     them. Animation must call `ladderAt` first (a remote climber is
     recognised the same way from the interpolated position).

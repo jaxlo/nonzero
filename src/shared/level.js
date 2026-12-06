@@ -61,7 +61,7 @@
 // MISMATCH instead of being corrected on every rung.
 
 import {
-  PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SKIN, LADDER_REACH, LADDER_PAST_RUNGS,
+  PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SKIN, LADDER_REACH, LADDER_PAST_RUNGS, LADDER_OVER_TOP,
 } from './constants.js'
 import { getBasis } from './orientation.js'
 
@@ -162,13 +162,16 @@ function readLadders(name, ladders) {
 /**
  * The ladder whose climb volume holds a capsule centred at `position`, or
  * null. The volume (design.md D28) is `width` wide, from the foot up to
- * `height` above it, and reaches LADDER_REACH from the rungs back toward the
+ * `height` (and LADDER_OVER_TOP) above it, and reaches LADDER_REACH from the rungs back toward the
  * climber and LADDER_PAST_RUNGS past them toward the wall. What is measured
  * against it is the middle of the capsule across, and the FEET up and down
- * (the centre less a standing capsule's height), so a player standing on
- * the floor at the foot is on the ladder and one standing on the floor at
- * the top is not. The feet may be CHARACTER_SKIN below the foot: a standing
- * player hovers within millimetres of the floor, on either side of it.
+ * (the centre less a standing capsule's height), from the foot to
+ * LADDER_OVER_TOP above `height`, the band where a climber is carried off
+ * the top. A player standing on the floor at the foot is on the ladder, and
+ * so is one standing on the very edge of the floor at the top, centre over
+ * the rungs; one a step further onto that floor is not. The feet may be
+ * CHARACTER_SKIN below the foot: a standing player hovers within
+ * millimetres of the floor, on either side of it.
  *
  * Pure, and cheap for a ladder far away (two subtractions). Movement calls
  * it for every player every tick (shared/movement.js), and the client can
@@ -182,7 +185,7 @@ export function ladderAt(ladders, position) {
   for (const ladder of ladders) {
     const [ax, ay, az] = ladder.at
     const feet = position.y - STANDING_CENTRE - ay
-    if (feet < -CHARACTER_SKIN || feet > ladder.height) continue
+    if (feet < -CHARACTER_SKIN || feet > ladder.height + LADDER_OVER_TOP) continue
     const dx = position.x - ax
     const dz = position.z - az
     const reach = LADDER_REACH + ladder.width / 2

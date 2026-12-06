@@ -134,11 +134,19 @@ export const JUMP_SPEED = 3.6
 
 // --- Ladders (design.md D28; the volume test is ladderAt in shared/level.js) --
 // Climbing speed, up or down, in m/s: a 6 m ladder takes 2 s. A climber
-// who stops pressing W leaves the top of a ladder still rising at this speed
-// and gets no ground check until the vertical velocity is spent, so like
-// JUMP_SPEED it must never be a whole number of gravity ticks: 3 / 0.327 =
-// 9.17, and the tick nearest 0 is 0.057 m/s (test/movement.test.js).
+// who leaves a ladder (off its side, or caught by its volume after a jump)
+// can be in the air with this vertical speed, and gets no ground check
+// until it is spent, so like JUMP_SPEED it must never be a whole number of
+// gravity ticks: 3 / 0.327 = 9.17, and the tick nearest 0 is 0.057 m/s
+// (test/movement.test.js).
 export const CLIMB_SPEED = 3
+// The climb volume reaches this far above a ladder's `height`, the floor at
+// its top. A climber's feet cross `height` by at most one tick of climbing
+// (CLIMB_SPEED * FIXED_DT = 0.1 m), so they always end a tick inside this
+// band, and there W carries them forward onto the floor instead of up
+// (shared/movement.js, "Ladders"). Leaving the top still rising at
+// CLIMB_SPEED instead flew a climber 0.6 s and over 4 m past the rungs.
+export const LADDER_OVER_TOP = 0.2
 // The climb volume of a ladder reaches this far from the rungs back toward
 // the climber, and LADDER_PAST_RUNGS past them toward the wall. A capsule
 // pressed against the wall behind a ladder has its centre 0.5 m (its radius)

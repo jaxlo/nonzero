@@ -113,8 +113,9 @@ const PLAYER_HEIGHT = 2 * (PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS)
 const EDGE_TOLERANCE = 1e-9
 
 // Where checkLadders looks for the floor a ladder delivers onto: this far
-// past the rungs, toward the wall. A climber who leaves the top with W lands
-// about 1 to 2 m past the rungs (shared/movement.js, "Ladders"); 1 m puts
+// past the rungs, toward the wall. A climber who leaves the top with W is
+// set down on the floor a few tenths of a metre past the rungs, and walks
+// on from there (shared/movement.js, "Ladders"); 1 m puts
 // the player's whole footprint (one radius each way) on the far side of a
 // wall up to 0.3 m behind the rungs, and inside a doorway at the top.
 const LADDER_TOP_EXIT = 1
@@ -264,9 +265,9 @@ export function checkSpawns(scene, collision) {
  *     foot, there must be ground with room for a player, checked like a
  *     spawn. A ladder that goes nowhere on purpose (D28 names the alley's,
  *     up a wall to a bricked-up doorway) says `nowhere: true` and skips
- *     this; the climber hangs at its top, and W only bobs them about half a
- *     metre above it. Without the flag the most likely mistake, a `yaw`
- *     turned the wrong way, would look exactly like a ladder to nowhere.
+ *     this; the climber hangs at its top (W presses them into the wall).
+ *     Without the flag the most likely mistake, a `yaw` turned the wrong
+ *     way, would look exactly like a ladder to nowhere.
  * The climb itself is not checked: the drawn ladder decides where a player
  * expects to climb, and the bake cannot see it.
  */

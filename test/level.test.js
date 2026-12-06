@@ -7,7 +7,7 @@ import { weldTriangles, createLevel, spawnToCharacterPosition, levelMismatch, la
 import { FLAT_FLOOR } from '../src/shared/physics.js'
 import { encodeMesh, decodeMesh } from '../src/shared/mesh-format.js'
 import {
-  PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SKIN, LADDER_REACH, LADDER_PAST_RUNGS,
+  PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SKIN, LADDER_REACH, LADDER_PAST_RUNGS, LADDER_OVER_TOP,
 } from '../src/shared/constants.js'
 import { boxesToMesh } from './helpers/mesh-level.js'
 
@@ -142,7 +142,8 @@ test('ladderAt finds the ladder whose volume holds the feet and the middle of a 
   assert.equal(at(-0.3, -CHARACTER_SKIN / 2), LADDER, 'standing a hair low')
   assert.equal(at(-0.3, 2.5), LADDER, 'half way up')
   assert.equal(at(-0.3, 5), LADDER, 'feet at the top floor')
-  assert.equal(at(-0.3, 5.01), null, 'above the top')
+  assert.equal(at(-0.3, 5 + LADDER_OVER_TOP - 0.001), LADDER, 'over the top, where W carries the climber onto the floor')
+  assert.equal(at(-0.3, 5 + LADDER_OVER_TOP + 0.01), null, 'above the top')
   assert.equal(at(-0.3, -0.05), null, 'below the foot')
   assert.equal(at(-LADDER_REACH + 0.001, 1), LADDER)
   assert.equal(at(-LADDER_REACH - 0.01, 1), null, 'too far back')
