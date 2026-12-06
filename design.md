@@ -836,6 +836,8 @@ unless a line says `DEFAULT`. They are built on branch `overnight/2`.
     bollards, boulders, planters; R1 and R2's fences become walls to 1.1 m
     above the ramp's top). (3) Accept it: the Sump is a playground and the
     worst case is a respawn. Until decided, (3) holds.
+  - **Decided (2026-12-06):** (3). The maintainer: jumping onto things and
+    over railings is fine.
 
 ### D24. Profiler pruned: fake players, the avatars switch and three grain modes removed `DECIDED`
 
@@ -909,7 +911,7 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
     the hue shift kept) and then the colour to half. Emissive entries are left
     alone, so neon stands out more the darker the night.
   - *Edge grime* (`edgeGrime`, default **on**; `edgeGrimeWidth`, default
-    0.12 m): three half floats a vertex (6 bytes, 5.3 MB on the Sump).
+    0.12 m at first; 0.001 to 0.01 m, default 0.005 m since 2026-12-06): three half floats a vertex (6 bytes, 5.3 MB on the Sump).
     **DEFAULT:** "a crease is an edge no coplanar triangle shares" drew
     every facet of the soft-meshed bushes, boulders and roots as a
     wireframe (screenshots of 2026-12-06), so an edge is a crease when no
@@ -1379,6 +1381,12 @@ night in the game: white with black pentagons, dimming with the court.
   at 21 to 35 m/s (the netcode critic: 4 and 40 chasers), and a client
   extrapolates it for up to 0.25 s. `ball.settle()` now slows anything
   faster to 18 m/s, the top of the measured kicks.
+
+- **Changed by the maintainer (2026-12-06, after the run):** the ball is
+  1 m tall (radius 0.5 m; mass and bounce unchanged, so it moves like an
+  inflatable) and starts in the service trench, on the point `ball-spot` of
+  `scenes/sump/TF.js` (10 m east of the footbridge). The notes above that
+  give 0.11 m and the court are the first version.
 
 ### D31. A street-cleaner robot on the service lane `DECIDED`
 
@@ -1873,8 +1881,9 @@ a ladder top, or chasing the ball). Budget: 33 ms a tick.
 it); the rest is the players' movement, and pushing against walls (where
 `moveIsSound` asks the controller again) is the expensive case, as
 section 6 records. Movement got no slower in the 2026-12-06 run (100
-walkers: 50.3 ms before, 54.0 / 51.4 ms after). `DEFAULT` Plan for about
+walkers: 50.3 ms before, 54.0 / 51.4 ms after). Plan for about
 **60 players** a server until that path is profiled; nothing enforces it.
+`DECIDED` 2026-12-06: the maintainer accepted 60.
 
 | Feature | Frame time off | Frame time on | Delta | Verdict |
 |---|---|---|---|---|
@@ -2129,3 +2138,8 @@ the figure is lit by the world's code (D12).
   (`server/players.js`), the server tick by player count (section 9),
   and smaller clean-ups (one `STANDING_CENTRE`, `registerAvatars` gone,
   docs).
+- 2026-12-06, after the second run: the maintainer accepted jumping onto
+  props and over railings (D23, the question it left open is closed) and
+  about 60 players per server; made the ball 1 m tall and put it in the
+  trench (D30); lowered `worldNoiseStrength`'s default from 0.8 to 0.6; set
+  `edgeGrimeWidth` to 0.001 to 0.01 m, default 0.005 (D25).
