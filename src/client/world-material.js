@@ -10,16 +10,16 @@
 // everything that is the same across a face is computed per VERTEX and
 // handed to the pixels as a `flat` varying (not interpolated: every vertex
 // of a face carries the same values, see client/world-geometry.js), and a
-// pixel does three small things and reads no texture at all:
+// pixel does a few small things and reads no texture at all:
 //
 //   vertex stage (per face)                 fragment stage (per pixel)
 //   -----------------------                 --------------------------
 //   light = one directional light           one integer hash of the world
 //           + a little sky fill               position (surface noise)
-//   the face's colour at the two light      one dither threshold, which picks
-//   bands around that light, each             one of the two colours
-//   blended between two times of day        fog by depth
-//   (four colormap fetches)
+//   the face's colour at the two light      the grime terms, if on (below)
+//   bands around that light, each           one dither threshold, which picks
+//     blended between two times of day        one of the two colours
+//     (four colormap fetches)               fog by depth
 //   the fog colour behind it
 //
 // The colormap lookup
@@ -62,8 +62,31 @@
 // the ordinary way; shade is then only darker. Everything else is identical,
 // so switching between them compares exactly that one thing.
 //
-// GRAIN, LIGHTING, NOISE (the surface noise and the facet variation, 0 or 1)
-// and FOG (0 or 1) are compile-time #defines, not uniforms: Three.js
+// Night, plants and grime (D25)
+// ------------------------------
+// - Night darkness (the uniform nightDim, which client/world.js sets to the
+//   slider times how much of the moment is night) lowers the light row a
+//   face is looked up on and then fades its colour (NIGHT_ROWS, NIGHT_FADE).
+//   It is in FACE_LIGHT_GLSL, so the figures darken with the walls.
+// - Plant glow (PLANT_GLOW, uniform plantGlow) mixes a foliage face's two
+//   band colours toward its full-bright colour. The colormap marks foliage
+//   with an alpha of 128 (bake/colormap.js); emissive entries are 255.
+// - Grime: a pixel is "grimy" (it takes the lower band, darkened by
+//   GRIME_SHADE) when any of three terms picks it, each compared with the
+//   pixel's speckle hash so that it thins out into dots at its edge:
+//     EDGE_GRIME    its distance to the nearest crease of the mesh, which
+//                   the vertices carry (world-geometry.js) and the
+//                   rasteriser interpolates, is under edgeGrimeWidth
+//     HEIGHT_GRIME  it is low in the world (HEIGHT_GRIME_*)
+//     NOISE_LAYERS  two coarser cells of noise are dark here; they also
+//                   push the ordinary speckle down (LAYER_*)
+//   Emissive faces get none. All grime fades out with the surface noise,
+//   where the speckle gets finer than a pixel; the edge band then settles
+//   into a clean line of half its width.
+//
+// GRAIN, LIGHTING, NOISE (the surface noise and the facet variation, 0 or 1),
+// FOG, EDGE_GRIME, HEIGHT_GRIME, NOISE_LAYERS and PLANT_GLOW (each 0 or 1)
+// are compile-time #defines, not uniforms: Three.js
 // compiles one program per combination in use and keeps it, and no pixel
 // ever executes a branch for a mode that is off. That is also what makes
 // switching one off a measurement: a uniform set to 0 still costs its hash
@@ -90,6 +113,10 @@
 //   sinks into the dark depth around it instead of glowing pale against it.
 
 import * as THREE from 'three'
+import { KEYFRAME_NAMES } from '../shared/daytime.js'
+
+// The colormap keyframe whose brightest row is a plant's full-bright colour.
+const NOON = KEYFRAME_NAMES.indexOf('noon')
 
 // How many steps of light a surface can show (see "Light bands" above).
 // Fewer is more graphic and makes the dither coarser; more approaches smooth
@@ -174,6 +201,48 @@ const FACET_VARIATION = 0.2
 // noon shade's brightness relative to lit).
 const MULTIPLY_SHADE = 0.62
 
+// Night darkness (D25, the `nightDarkness` slider). At full darkness and full
+// night a face's light is scaled by 1 - NIGHT_ROWS, so it is looked up on
+// lower rows of the night keyframe (whose blue shade is kept), and then its
+// colour by 1 - NIGHT_FADE. Rows alone cannot go far: the darkest row is the
+// night's ambient (0.45 of the palette's lightness, colormap.js MOODS),
+// against 0.62 to 0.68 for the ground at midnight today (the two bands it
+// dithers between), so the fade does the rest.
+// Emissive entries are left alone: neon is what a dark night is for.
+const NIGHT_ROWS = 0.6
+const NIGHT_FADE = 0.5
+
+// Grime (D25): a pixel that the grime terms below pick takes the darker of
+// its two band colours, times GRIME_SHADE. One factor for all three terms,
+// so they read as one material: dirt.
+const GRIME_SHADE = 0.6
+
+// Height grime: dirt that builds up toward the ground. The share of pixels
+// it darkens grows (as a square, so it gathers at the bottom) from 0 at
+// HEIGHT_GRIME_TOP (world y, metres) to HEIGHT_GRIME_MOST at
+// HEIGHT_GRIME_TOP - HEIGHT_GRIME_SPAN. The Sump's court floor is at y = -1
+// and its streets at 0, so the foot of every wall in the court is dirty and
+// anything a storey up is clean. World height is all a pixel knows, so a
+// floor is as low as the foot of its walls; a face that points up gets
+// HEIGHT_GRIME_FLOOR of the grime, or the whole court floor is one even
+// speckle (tried: it read as gravel, not dirt).
+const HEIGHT_GRIME_TOP = 0.5
+const HEIGHT_GRIME_SPAN = 1.5
+const HEIGHT_GRIME_MOST = 0.4
+const HEIGHT_GRIME_FLOOR = 0.25
+
+// Layered world noise: two coarser cells, in metres, on top of the 4 cm
+// speckle. Where they are dark the speckle is shifted down by up to
+// LAYER_SHIFT light bands and up to LAYER_GRIME of its pixels become grime,
+// so dirt pools in blotches. Each layer is sampled LAYER_JITTER metres off
+// along the diagonal by the speckle's own hash, so the edges of the big
+// cells are dithered into each other instead of drawn as a grid of squares.
+const LAYER_FINE = 0.25
+const LAYER_COARSE = 1.5
+const LAYER_SHIFT = 0.5
+const LAYER_GRIME = 0.45
+const LAYER_JITTER = 0.3
+
 // Fog: how much of the fog colour a surface takes at distance d is
 // 1 - exp(-(d * FOG_DENSITY)^2). At 0.012 that is 6% at 20 m, 21% at 40 m,
 // 51% at 70 m: the far side of a plaza is clearly further away, and nothing
@@ -253,6 +322,12 @@ float grainThreshold() {
 //
 // for the colour the pixel fades into (see the sky's notes at the top).
 export const FACE_LIGHT_GLSL = /* glsl */ `
+// PLANT_GLOW is a define of the world's material; a material lit by this
+// code that has no plants (the avatars) does not set it.
+#ifndef PLANT_GLOW
+#define PLANT_GLOW 0
+#endif
+
 uniform highp sampler3D colormap;
 uniform vec3 lightDirection;  // unit vector toward the sun or the moon, world space
 uniform float lightIntensity; // 0..1
@@ -260,6 +335,8 @@ uniform float skyFill;        // the share of light from the sky, skyFill() in w
 uniform ivec2 keyframes;      // the two colormap keyframes around now
 uniform float keyframeBlend;  // 0 = the first, 1 = the second
 uniform vec3 fogColor;
+uniform float nightDim;       // the nightDarkness slider times how much of now is night (client/world.js)
+uniform float plantGlow;      // 0..1, how far foliage glows toward its full-bright colour
 
 flat varying vec3 vLow;   // the face's colour on the light band below its light
 flat varying vec3 vHigh;  // and on the band above
@@ -285,34 +362,54 @@ void lightFace(int entry, vec3 normal, float variation) {
   const float BANDS = ${glsl(LIGHT_BANDS)};
   float light = lightIntensity * max(dot(normal, lightDirection), 0.0);
   light = mix(light, 0.5 + 0.5 * normal.y, skyFill) + variation;
+  light = clamp(light, 0.0, 1.0) * (1.0 - ${glsl(NIGHT_ROWS)} * nightDim);
 
-  float band = clamp(light, 0.0, 1.0) * BANDS;
+  float band = light * BANDS;
   float low = min(floor(band), BANDS - 1.0);
   vFrac = band - low;
 
   int top = textureSize(colormap, 0).y - 1; // the brightest row
+  // The colormap's alpha: 1 for emissive entries, 0.5 for plants, 0 for
+  // the rest (bake/colormap.js); compared half way between.
 #if LIGHTING == 1
   vec4 full = colourAt(entry, top);
-  // Emissive entries (alpha 1) are not darkened.
-  vLow = full.rgb * mix(mix(${glsl(MULTIPLY_SHADE)}, 1.0, low / BANDS), 1.0, full.a);
-  vHigh = full.rgb * mix(mix(${glsl(MULTIPLY_SHADE)}, 1.0, (low + 1.0) / BANDS), 1.0, full.a);
+  float emissive = step(0.75, full.a);
+  // Emissive entries are not darkened.
+  vLow = full.rgb * mix(mix(${glsl(MULTIPLY_SHADE)}, 1.0, low / BANDS), 1.0, emissive);
+  vHigh = full.rgb * mix(mix(${glsl(MULTIPLY_SHADE)}, 1.0, (low + 1.0) / BANDS), 1.0, emissive);
 #else
-  vLow = colourAt(entry, int(low / BANDS * float(top) + 0.5)).rgb;
+  vec4 lower = colourAt(entry, int(low / BANDS * float(top) + 0.5));
+  float emissive = step(0.75, lower.a);
+  vLow = lower.rgb;
   vHigh = colourAt(entry, int((low + 1.0) / BANDS * float(top) + 0.5)).rgb;
+#endif
+  float fade = mix(1.0 - ${glsl(NIGHT_FADE)} * nightDim, 1.0, emissive);
+  vLow *= fade;
+  vHigh *= fade;
+
+#if PLANT_GLOW == 1
+  // Foliage glows toward its full-bright colour: the brightest row of the
+  // noon keyframe, the plant in full daylight. It shows mostly at night,
+  // when that is far from the face's own colour.
+  vec4 bright = texelFetch(colormap, ivec3(entry, top, ${NOON}), 0);
+  float glow = plantGlow * step(0.25, bright.a) * step(bright.a, 0.75);
+  vLow = mix(vLow, bright.rgb, glow);
+  vHigh = mix(vHigh, bright.rgb, glow);
 #endif
 }
 `
 
 // The pixel's half of the same, shared like FACE_LIGHT_GLSL: one of the two
-// band colours by the dither (shifted by the noise), then the fog.
+// band colours by the dither (shifted by the noise), darkened by `shade`
+// (the world's grime; 1.0 for none), then the fog.
 export const SURFACE_PIXEL_GLSL = /* glsl */ `
 flat varying vec3 vLow;
 flat varying vec3 vHigh;
 flat varying float vFrac;
 varying vec3 vFogColour;
 ${GRAIN_GLSL}
-vec3 surfaceColour(float noise, float depth) {
-  vec3 colour = vFrac + noise > grainThreshold() ? vHigh : vLow;
+vec3 surfaceColour(float noise, float shade, float depth) {
+  vec3 colour = (vFrac + noise > grainThreshold() ? vHigh : vLow) * shade;
 #if FOG == 1
   float d = depth * ${glsl(FOG_DENSITY)};
   colour = mix(vFogColour, colour, exp(-d * d));
@@ -321,12 +418,25 @@ vec3 surfaceColour(float noise, float depth) {
 }
 `
 
+// Any of the grime terms needs the per-pixel hash and the vertex's flag.
+const GRIME = 'EDGE_GRIME == 1 || HEIGHT_GRIME == 1 || NOISE_LAYERS == 1'
+
 const WORLD_VERTEX = /* glsl */ `
 uniform float noiseStrength;
 
 attribute vec2 face; // x: palette index 0..255, y: the facet's random byte 0..255
 
 varying vec3 vNoisePos; // world position in units of noise cells
+#if EDGE_GRIME == 1
+attribute vec3 edge;    // metres to each crease of the triangle (world-geometry.js)
+varying vec3 vEdge;
+#endif
+#if ${GRIME}
+flat varying float vGrimy; // 0 on emissive faces: neon is not dirty
+#endif
+#if HEIGHT_GRIME == 1
+flat varying float vHeightGrime; // how much height grime this face takes
+#endif
 ${FACE_LIGHT_GLSL}
 void main() {
   vec4 world = modelMatrix * vec4(position, 1.0);
@@ -341,28 +451,83 @@ void main() {
 #else
   float variation = 0.0;
 #endif
-  lightFace(int(face.x + 0.5), normal, variation);
+  int entry = int(face.x + 0.5);
+  lightFace(entry, normal, variation);
   fogBehind(world.xyz);
+#if EDGE_GRIME == 1
+  vEdge = edge;
+#endif
+#if ${GRIME}
+  vGrimy = step(texelFetch(colormap, ivec3(entry, 0, 0), 0).a, 0.75);
+#endif
+#if HEIGHT_GRIME == 1
+  vHeightGrime = ${glsl(HEIGHT_GRIME_MOST)} * mix(1.0, ${glsl(HEIGHT_GRIME_FLOOR)}, max(normal.y, 0.0));
+#endif
 }
 `
 
 const WORLD_FRAGMENT = /* glsl */ `
 uniform float noiseStrength;
+uniform float edgeGrimeWidth;
+uniform float worldNoiseLayers;
 
 varying vec3 vNoisePos;
+#if EDGE_GRIME == 1
+varying vec3 vEdge;
+#endif
+#if ${GRIME}
+flat varying float vGrimy;
+#endif
+#if HEIGHT_GRIME == 1
+flat varying float vHeightGrime;
+#endif
 ${SURFACE_PIXEL_GLSL}
 void main() {
   // The distance in front of the camera, in metres, for free.
   float depth = 1.0 / gl_FragCoord.w;
 
+#if NOISE == 1 || ${GRIME}
+  // The speckle: one hash of the 4 cm cell, shared by the noise and the grime.
+  float speckle = hash(uvec3(ivec3(floor(vNoisePos))));
+  // 1 up close, 0 from NOISE_FADE_END on, where a cell is smaller than a pixel.
+  float fade = clamp((${glsl(NOISE_FADE_END)} - depth) / ${glsl(NOISE_FADE_END - NOISE_FADE_START)}, 0.0, 1.0);
+#endif
 #if NOISE == 1
-  float noise = (hash(uvec3(ivec3(floor(vNoisePos)))) - 0.5) * noiseStrength
-    * clamp(depth * ${glsl(1 / NOISE_FULL_AT)}, ${glsl(NOISE_NEAR_GAIN)}, 1.0)
-    * clamp((${glsl(NOISE_FADE_END)} - depth) / ${glsl(NOISE_FADE_END - NOISE_FADE_START)}, 0.0, 1.0);
+  float noise = (speckle - 0.5) * noiseStrength
+    * clamp(depth * ${glsl(1 / NOISE_FULL_AT)}, ${glsl(NOISE_NEAR_GAIN)}, 1.0) * fade;
 #else
   float noise = 0.0;
 #endif
-  gl_FragColor = vec4(surfaceColour(noise, depth), 1.0);
+
+  float grime = 0.0;
+#if NOISE_LAYERS == 1
+  // How dark the two coarse layers are here, 0..1, the bigger one counting more.
+  vec3 metres = vNoisePos * ${glsl(NOISE_CELL)} + (speckle - 0.5) * ${glsl(LAYER_JITTER)};
+  float dark = 1.0
+    - 0.4 * hash(uvec3(ivec3(floor(metres * ${glsl(1 / LAYER_FINE)})) + ivec3(7919, 6151, 3571)))
+    - 0.6 * hash(uvec3(ivec3(floor(metres * ${glsl(1 / LAYER_COARSE)})) + ivec3(2909, 4271, 8467)));
+  dark *= dark * worldNoiseLayers;
+  noise -= dark * ${glsl(LAYER_SHIFT)} * fade;
+  grime = max(grime, step(speckle, dark * ${glsl(LAYER_GRIME)} * fade));
+#endif
+#if HEIGHT_GRIME == 1
+  float low = clamp((${glsl(HEIGHT_GRIME_TOP)} - vNoisePos.y * ${glsl(NOISE_CELL)}) / ${glsl(HEIGHT_GRIME_SPAN)}, 0.0, 1.0);
+  grime = max(grime, step(speckle, low * low * vHeightGrime * fade));
+#endif
+#if EDGE_GRIME == 1
+  // The distance to the nearest crease against a noisy threshold: always
+  // grime on the crease, never beyond the width, a ragged band between.
+  // Far away, where the speckle is finer than a pixel, the band settles to
+  // a clean line of half the width.
+  float crease = min(min(vEdge.x, vEdge.y), vEdge.z);
+  grime = max(grime, step(crease, edgeGrimeWidth * mix(0.5, speckle, fade)));
+#endif
+#if ${GRIME}
+  grime *= vGrimy;
+#endif
+  // A grimy pixel takes the lower band (noise far below any threshold),
+  // darkened.
+  gl_FragColor = vec4(surfaceColour(noise - 2.0 * grime, 1.0 - ${glsl(1 - GRIME_SHADE)} * grime, depth), 1.0);
 }
 `
 
@@ -430,6 +595,8 @@ export function createLightUniforms() {
     keyframes: { value: new THREE.Vector2(1, 2) },
     keyframeBlend: { value: 0 },
     fogColor: { value: new THREE.Vector3() },
+    nightDim: { value: 0 },
+    plantGlow: { value: 0 },
   }
 }
 
@@ -437,8 +604,9 @@ export function createLightUniforms() {
  * The two materials, both on the uniforms of `light`, so that the sky at the
  * horizon is exactly the colour the world fades into.
  *
- * Uniforms a caller sets: those of createLightUniforms(), noiseStrength on
- * `world`, and skyZenith and skyHorizon on `sky`. To change a mode, use
+ * Uniforms a caller sets: those of createLightUniforms(), noiseStrength,
+ * edgeGrimeWidth and worldNoiseLayers on `world`, and skyZenith and
+ * skyHorizon on `sky`. To change a mode, use
  * setDefine().
  *
  * @param {THREE.Camera} camera  the sky follows its projection and rotation
@@ -448,10 +616,12 @@ export function createLightUniforms() {
 export function createWorldMaterials(camera, light = createLightUniforms()) {
   const { fogColor } = light
   const world = new THREE.ShaderMaterial({
-    defines: { LIGHTING: 0, GRAIN: 1, NOISE: 1, FOG: 1 },
+    defines: { LIGHTING: 0, GRAIN: 1, NOISE: 1, FOG: 1, EDGE_GRIME: 0, HEIGHT_GRIME: 0, NOISE_LAYERS: 0, PLANT_GLOW: 0 },
     uniforms: {
       ...light,
       noiseStrength: { value: 0 },
+      edgeGrimeWidth: { value: 0 },
+      worldNoiseLayers: { value: 0 },
     },
     vertexShader: WORLD_VERTEX,
     fragmentShader: WORLD_FRAGMENT,

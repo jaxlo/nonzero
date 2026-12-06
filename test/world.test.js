@@ -78,6 +78,10 @@ test('the level is drawn as one mesh with a face per vertex, under a sky, and th
   assert.equal(normal.normalized, true)
   assert.equal(face.itemSize, 2)
   assert.equal(face.normalized, false, 'the palette index must arrive as 0..255')
+  const { edge } = drawn[0].geometry.attributes
+  assert.ok(edge.isFloat16BufferAttribute, 'crease distances as half floats')
+  assert.equal(edge.count, 36)
+  assert.equal(edge.itemSize, 3)
   assert.equal(floor.visible, false)
 
   assert.ok(sky, 'a sky is in the scene')
@@ -139,8 +143,11 @@ test('without the colormap nothing is drawn and the reason is logged once', asyn
 test('each feature reaches the shader: defines for the modes, uniforms for the rest', async (t) => {
   const { features, drawn, sky, avatars } = await setup(t, WITH_LEVEL)
   const world = drawn[0].material
-  assert.deepEqual(features.list().map((f) => f.name), ['lighting', 'worldNoise', 'worldNoiseStrength', 'grain', 'fog', 'halos', 'timeOfDay', 'dayFraction'])
-  assert.deepEqual(world.defines, { LIGHTING: 0, GRAIN: 1, NOISE: 1, FOG: 1 })
+  assert.deepEqual(features.list().map((f) => f.name), [
+    'lighting', 'worldNoise', 'worldNoiseStrength', 'worldNoiseLayers', 'edgeGrime', 'edgeGrimeWidth',
+    'heightGrime', 'plantGlow', 'nightDarkness', 'grain', 'fog', 'halos', 'timeOfDay', 'dayFraction',
+  ])
+  assert.deepEqual(world.defines, { LIGHTING: 0, GRAIN: 1, NOISE: 1, FOG: 1, EDGE_GRIME: 1, HEIGHT_GRIME: 1, NOISE_LAYERS: 0, PLANT_GLOW: 0 })
   assert.deepEqual(sky.material.defines, { GRAIN: 1 })
 
   features.set('lighting', 'multiply')
@@ -179,6 +186,39 @@ test('each feature reaches the shader: defines for the modes, uniforms for the r
   assert.equal(world.uniforms.fogDensity, undefined, 'no fog switch left among the uniforms')
   features.set('fog', true)
   assert.equal(world.defines.FOG, 1)
+
+  // The grime switches are #defines; the width is a number.
+  for (const [feature, define] of [['edgeGrime', 'EDGE_GRIME'], ['heightGrime', 'HEIGHT_GRIME']]) {
+    features.set(feature, false)
+    assert.equal(world.defines[define], 0, feature)
+    features.set(feature, true)
+    assert.equal(world.defines[define], 1, feature)
+  }
+  features.set('edgeGrimeWidth', 0.3)
+  assert.equal(world.uniforms.edgeGrimeWidth.value, 0.3)
+  // A slider whose 0 means "not there" compiles its code out at 0.
+  for (const [feature, define, uniform] of [['worldNoiseLayers', 'NOISE_LAYERS', 'worldNoiseLayers'], ['plantGlow', 'PLANT_GLOW', 'plantGlow']]) {
+    features.set(feature, 0.6)
+    assert.deepEqual([world.defines[define], world.uniforms[uniform].value], [1, 0.6], feature)
+    features.set(feature, 0)
+    assert.deepEqual([world.defines[define], world.uniforms[uniform].value], [0, 0], feature)
+  }
+  assert.equal(world.uniforms.plantGlow, avatars.lighting.plantGlow, 'a uniform of the shared light')
+})
+
+test('night darkness reaches the shader (and the figures) in proportion to how much of now is night', async (t) => {
+  const { features, drawn, frame, avatars } = await setup(t, WITH_LEVEL, { search: '?set=timeOfDay:fixed,nightDarkness:0.8' })
+  const { nightDim } = drawn[0].material.uniforms
+  assert.equal(nightDim, avatars.lighting.nightDim, 'the figures darken with the world')
+  for (const [fraction, expected] of [[0.25, 0], [0.5, 0], [0.625, 0.4], [0.75, 0.8], [0.875, 0.4], [0, 0]]) {
+    features.set('dayFraction', fraction)
+    frame()
+    assert.ok(near(nightDim.value, expected), `at ${fraction}: ${nightDim.value}, expected ${expected}`)
+  }
+  features.set('nightDarkness', 0)
+  features.set('dayFraction', 0.75)
+  frame()
+  assert.equal(nightDim.value, 0, 'at 0 the night is today\'s')
 })
 
 test('a fixed day fraction sets the light, the keyframes and the sky colours of that moment', async (t) => {
@@ -250,7 +290,7 @@ test('the URL can fix the time of day and the modes', async (t) => {
   const { features, drawn, frame, world } = await setup(t, WITH_LEVEL, { search: '?set=timeOfDay:fixed,dayFraction:0.5,grain:0,lighting:multiply,fog:0' })
   frame()
   assert.equal(world.debugState().dayFraction, 0.5)
-  assert.deepEqual(drawn[0].material.defines, { LIGHTING: 1, GRAIN: 0, NOISE: 1, FOG: 0 })
+  assert.deepEqual(drawn[0].material.defines, { LIGHTING: 1, GRAIN: 0, NOISE: 1, FOG: 0, EDGE_GRIME: 1, HEIGHT_GRIME: 1, NOISE_LAYERS: 0, PLANT_GLOW: 0 })
   assert.deepEqual(features.unknownOverrides(), [])
 })
 
