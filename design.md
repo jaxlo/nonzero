@@ -596,6 +596,11 @@ Design rules that follow:
   bit-identical. Not done: with the player's back against a wall the
   camera ends up inside the player's own capsule; the avatar will need to
   be hidden or faded when the camera is that close.
+- **Added (2026-12-06, the maintainer's request):** the slider
+  `cameraDistance`, 2 to 8 m, brings the camera closer. 8 m (and 3 m
+  above) stays the default and the farthest; the height scales with the
+  distance, so the camera looks down at the same 20.6 degrees at every
+  setting. The collision works on the shorter boom unchanged.
 
 ### D19. Player controller: Rapier's kinematic character controller `DECIDED`
 

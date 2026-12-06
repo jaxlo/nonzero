@@ -16,8 +16,9 @@
 // loop does not know what a player looks like: it hands the drawn position
 // and yaw to `drawPlayer`.
 //
-// The camera wants to be CAMERA_DISTANCE behind the player and CAMERA_HEIGHT
-// above, looking at them. The camera boom (client/camera.js) then pulls it
+// The camera wants to be some distance behind the player and above them,
+// looking at them; the boom says how far (cameraBoom.offset(), set by the
+// `cameraDistance` slider). The camera boom (client/camera.js) then pulls it
 // in along the line to the player's head as far as the level requires, so it
 // never ends up inside a wall. Only the position is pulled in: the direction
 // of view stays the one from the wanted place, so the picture does not swing
@@ -49,10 +50,6 @@ import { createCorrectionSmoother } from './smoothing.js'
 // per frame, and drop whatever is still left so alpha stays in [0, 1).
 const MAX_FRAME_DELTA = 0.1
 const MAX_STEPS_PER_FRAME = 5
-
-// Third-person camera placement relative to the player.
-const CAMERA_DISTANCE = 8
-const CAMERA_HEIGHT = 3
 
 export function startClientLoop({
   playerBody, camera, renderer, scene,
@@ -115,8 +112,9 @@ export function startClientLoop({
       camera.lookAt(...fixedCamera.target)
     } else {
       const { forward } = getCameraBasisFromYaw(yaw, pitch)
-      camera.position.set(pos.x, pos.y, pos.z).addScaledVector(forward, -CAMERA_DISTANCE)
-      camera.position.y += CAMERA_HEIGHT
+      const { back, up } = cameraBoom.offset()
+      camera.position.set(pos.x, pos.y, pos.z).addScaledVector(forward, -back)
+      camera.position.y += up
       camera.lookAt(pos.x, pos.y, pos.z)
       const allowed = cameraBoom.place(pos, camera.position, frameDt)
       camera.position.set(allowed.x, allowed.y, allowed.z)

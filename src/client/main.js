@@ -51,7 +51,7 @@ import { createAvatars, loadAvatar } from './avatars.js'
 import { registerWorld } from './world.js'
 import { registerMovers } from './movers.js'
 import { createGpuTimer } from './gpu-timer.js'
-import { createCameraBoom, registerCameraCollision } from './camera.js'
+import { createCameraBoom, registerCamera } from './camera.js'
 import { registerCollisionView } from './collision-view.js'
 import { parseDebugParams, createScriptedInput } from './debug.js'
 import { getBasis, assertValidBasis } from '../shared/orientation.js'
@@ -188,7 +188,7 @@ const context = {
 // function above and add its line at the end of this list.
 registerResolution(context)
 registerWireframe(context)
-registerCameraCollision(context)
+registerCamera(context)
 registerCollisionView(context)
 const drawnWorld = registerWorld({ ...context, levelName: LEVEL_NAME })
 const movers = registerMovers({ ...context, world: drawnWorld })

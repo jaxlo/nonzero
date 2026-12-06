@@ -51,6 +51,17 @@ import { PLAYER_CAPSULE_HALF_HEIGHT } from '../shared/constants.js'
 // Radius of the swept ball, in metres; see "Why a ball" above.
 export const CAMERA_RADIUS = 0.25
 
+// Where the camera wants to be: CAMERA_DISTANCE behind the player's centre
+// and CAMERA_HEIGHT above it, looking at it. The `cameraDistance` slider
+// brings it closer, down to CAMERA_MIN_DISTANCE, and scales the height with
+// the distance so the camera looks down at the same angle (about 20 degrees)
+// at every setting. 8 m is the old fixed distance and stays the farthest;
+// at 2 m the camera is 0.75 m above the centre, about at the player's
+// shoulders.
+export const CAMERA_DISTANCE = 8
+export const CAMERA_HEIGHT = 3
+export const CAMERA_MIN_DISTANCE = 2
+
 // How quickly the camera returns to its full distance once the way is clear:
 // the remaining gap shrinks by a factor e every this many seconds, so it is
 // 95 % of the way back after 0.6 s. Shorter looks like a jump, longer leaves
@@ -70,8 +81,15 @@ export function createCameraBoom(world) {
   // which it does whenever the player looks up or down.
   let fraction = 1
   let enabled = true
+  let distance = CAMERA_DISTANCE
 
   return {
+    /** Set how far behind the player the camera wants to be, in metres. */
+    setDistance(metres) { distance = metres },
+
+    /** How far behind and above the player's centre the camera wants to be, in metres. */
+    offset() { return { back: distance, up: CAMERA_HEIGHT * distance / CAMERA_DISTANCE } },
+
     /** Switch the collision off (the camera then sits at the wanted place) or back on. */
     setEnabled(on) { enabled = on },
 
@@ -110,14 +128,17 @@ export function createCameraBoom(world) {
 }
 
 /**
- * Register the `cameraCollision` feature: on by default; off puts the camera
- * at its wanted place whatever is in the way, to see what the collision does
- * and what it costs.
+ * Register the camera's features. `cameraDistance` (metres, CAMERA_DISTANCE
+ * by default and at most) brings the camera closer to the player.
+ * `cameraCollision` is on by default; off puts the camera at its wanted place
+ * whatever is in the way, to see what the collision does and what it costs.
  *
  * @param {object} context  see "Registering features" in client/features.js
  * @param {ReturnType<import('./features.js').createFeatures>} context.features
  * @param {ReturnType<typeof createCameraBoom>} context.cameraBoom
  */
-export function registerCameraCollision({ features, cameraBoom }) {
+export function registerCamera({ features, cameraBoom }) {
+  features.range('cameraDistance', { min: CAMERA_MIN_DISTANCE, max: CAMERA_DISTANCE, step: 0.5 }, CAMERA_DISTANCE,
+    (metres) => cameraBoom.setDistance(metres))
   features.boolean('cameraCollision', true, (on) => cameraBoom.setEnabled(on))
 }

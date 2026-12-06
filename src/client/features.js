@@ -87,7 +87,7 @@
 // the same lines. If a module needs something that is not in the context, add
 // the field in main.js and to this list. The existing ones to copy from:
 // registerResolution (client/resolution.js, uses onFrame), registerWireframe
-// (client/renderer.js), registerCameraCollision (client/camera.js),
+// (client/renderer.js), registerCamera (client/camera.js),
 // registerWorld (client/world.js, several features of one material).
 
 const BOOLEAN_WORDS = { 1: true, true: true, 0: false, false: false }
