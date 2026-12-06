@@ -12,6 +12,10 @@
 // Players climb it anyway: scenes/sump/A1P.js gives it a ladder volume
 // (design.md D28), which needs nothing from this module.
 //
+// The test yard borrows it as a plain ladder up a block (scenes/testyard.js):
+// with `bottom` under 0.5 m it has its full length and no cut stubs, and
+// `doorway: false` leaves out the bricked-up doorway.
+//
 // All thin geometry (src/bake/thin.js): rails, rungs and stand-off brackets
 // are tubes, the bricked-up doorway is a panel just proud of the wall. It
 // collides with nothing, so it never snags a player in the lane below.
@@ -22,7 +26,7 @@ import { thinBox } from './_parts.js'
 export default {
   collision: false,
 
-  build({ bottom = 1, top = 9 } = {}, rng) {
+  build({ bottom = 1, top = 9, doorway = true } = {}, rng) {
     if (!(top - bottom >= 1)) throw new Error('alley/ladder: top must be at least 1 m above bottom')
     const out = 0.22 // the rails' distance from the wall
     const parts = []
@@ -30,7 +34,7 @@ export default {
       // The rail, bent back into the wall at the top like a real one.
       parts.push(tube([[x, bottom, out], [x, top, out], [x, top + 0.3, 0.02]], 0.03, { material: 'rust', sides: 4 }))
       // The cut stubs of the missing bottom metre, at the wall.
-      parts.push(tube([[x, 0.2, 0.02], [x, 0.45, 0.02]], 0.035, { material: 'rust.dark', sides: 4 }))
+      if (bottom >= 0.5) parts.push(tube([[x, 0.2, 0.02], [x, 0.45, 0.02]], 0.035, { material: 'rust.dark', sides: 4 }))
       // Brackets back to the wall every 2 m.
       for (let y = bottom + 0.5; y < top; y += 2) parts.push(tube([[x, y, 0.02], [x, y, out]], 0.025, { material: 'metal.dark', sides: 4 }))
     }
@@ -41,6 +45,7 @@ export default {
     }
     // The doorway the ladder once led to, bricked up: 1.2 m by 2.2 m with a
     // concrete lintel, just proud of the wall.
+    if (!doorway) return { thin: mergeMeshes(parts) }
     parts.push(thinBox([-0.6, top + 0.1, 0], [0.6, top + 2.3, 0.04], 'brick.dark'))
     parts.push(thinBox([-0.75, top + 2.3, 0], [0.75, top + 2.55, 0.08], 'concrete.dark'))
     parts.push(thinBox([-0.75, top - 0.05, 0], [0.75, top + 0.1, 0.1], 'concrete.dark'))

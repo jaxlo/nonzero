@@ -10,6 +10,7 @@
 //       { asset: 'boulder', at: [4, 0, -3.5], params: { size: 2 }, seed: 7 },
 //     ],
 //     spawns: [{ x: 0, y: 0, z: 3, yaw: 0 }],             // where players appear
+//     ladders: [{ name: 'roof', at: [15, 0, -5.22], yaw: 0, width: 0.8, height: 3 }],
 //     points: { doorway: { x: 0, y: 0, z: 12 } },         // named places
 //     cameraViews: [{ name: 'overview', position: [0, 30, -32], target: [0, 0, 0] }],
 //   }
@@ -23,6 +24,15 @@
 //   centre of the capsule.
 // - cameraViews are places to look at the scene from: `position` is the eye,
 //   `target` the point it looks at.
+// - ladders are the climbable volumes of design.md D28 (the drawn ladder is
+//   an ordinary placement; this says where it can be climbed). `at` is the
+//   foot: the middle of the bottom rung line, at the height of the floor the
+//   climb starts from. `yaw` is the way a climber FACES (toward the rungs
+//   and the wall). `width` is across the ladder (about 0.8), `height` from
+//   `at` up to the floor the ladder delivers onto (or, with `nowhere: true`,
+//   to its top rung: a ladder with no floor at the top). src/shared/level.js
+//   describes the volume; the bake passes the ladders to <name>.json as
+//   they are written.
 //
 // This file turns that into ONE visual mesh and ONE collision mesh, both in
 // world space (design.md D10: one buffer, one draw; D9 and CLAUDE.md: the
@@ -61,6 +71,9 @@
 //
 //   checkPlacements   every placement names an asset that exists, and says where
 //   checkSpawns       every spawn stands on the collision mesh with room for a player
+//   checkLadders      every ladder's foot stands on the collision mesh, and its
+//                     top exit is a floor with room for a player (unless it
+//                     says it leads nowhere)
 //   checkBounds       no spawn, named point or camera target lies outside the scene,
 //                     and every position in the scene's data is three numbers
 //   checkBudget       the triangle counts are within the budgets below
@@ -69,7 +82,7 @@
 // is slow, not wrong.
 
 import { createHash } from 'node:crypto'
-import { CHARACTER_STEP_HEIGHT, PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS } from '../shared/constants.js'
+import { CHARACTER_SKIN, CHARACTER_STEP_HEIGHT, PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS } from '../shared/constants.js'
 import { buildAsset, DEFAULT_SEED, enclose, meshAsset, meshBounds } from './asset.js'
 import { mergeMeshes, transformMesh } from './thin.js'
 
@@ -98,6 +111,14 @@ const PLAYER_HEIGHT = 2 * (PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS)
 // hit. A probe exactly on the edge between two triangles must not slip
 // between them through rounding; hitting both is harmless.
 const EDGE_TOLERANCE = 1e-9
+
+// Where checkLadders looks for the floor a ladder delivers onto: this far
+// past the rungs, toward the wall. A climber who leaves the top with W is
+// set down on the floor a few tenths of a metre past the rungs, and walks
+// on from there (shared/movement.js, "Ladders"); 1 m puts
+// the player's whole footprint (one radius each way) on the far side of a
+// wall up to 0.3 m behind the rungs, and inside a doorway at the top.
+const LADDER_TOP_EXIT = 1
 
 /**
  * Run build() for every distinct asset a scene places, without meshing.
@@ -167,6 +188,7 @@ export function meshScene({ scene, variants }, { meshVariant = meshAsset } = {})
     name: scene.name,
     bounds: enclose([mesh, collision].filter((part) => part.materials.length > 0).map(meshBounds)),
     spawns: (scene.spawns ?? []).map(({ x, y, z, yaw = 0 }) => ({ x, y, z, yaw })),
+    ladders: (scene.ladders ?? []).map(({ name, at, yaw, width, height }) => ({ name, at, yaw, width, height })),
     points: scene.points ?? {},
     cameraViews: scene.cameraViews ?? [],
     triangles: mesh.materials.length,
@@ -177,9 +199,9 @@ export function meshScene({ scene, variants }, { meshVariant = meshAsset } = {})
   return { mesh, collision, info, warnings }
 }
 
-/** The problems that must stop a bake: checkSpawns and checkBounds on a meshed scene. */
+/** The problems that must stop a bake: checkSpawns, checkLadders and checkBounds on a meshed scene. */
 export function checkScene(scene, { collision, info }) {
-  return [...checkSpawns(scene, collision), ...checkBounds(scene, info.bounds)]
+  return [...checkSpawns(scene, collision), ...checkLadders(scene, collision), ...checkBounds(scene, info.bounds)]
 }
 
 // ---------------------------------------------------------------------------
@@ -207,20 +229,10 @@ export function checkPlacements(scene, assets) {
 }
 
 /**
- * Every spawn stands on the collision mesh, with room for a player.
- *
- * A vertical line through the spawn must meet an upward-facing triangle
- * within GROUND_TOLERANCE of the spawn's y: that is the ground. Above it the
- * line must be free up to the top of a player's head, and it must not be
- * INSIDE something taller than that either (the ground slab runs on under a
- * wall, so "there is ground here" does not mean "there is room here"). A
- * line is inside a solid when, going up, it leaves through more tops than it
- * enters through undersides.
- *
- * The same goes for four more lines, one capsule radius away on each side,
- * so a spawn with a shoulder in a wall is caught too; those allow the ground
- * to be up to one kerb step higher, which is what a ramp looks like half a
- * metre uphill.
+ * Every spawn stands on the collision mesh, with room for a player
+ * (roomToStand: five vertical lines, the middle one and one a capsule
+ * radius away on each side, so a spawn with a shoulder in a wall is caught
+ * too).
  *
  * Five lines are a sample, not the whole capsule. Something narrower than
  * the radius that stands between them goes unnoticed: a spawn 0.4 m from a
@@ -238,30 +250,90 @@ export function checkSpawns(scene, collision) {
       problems.push(`${where}: x, y, z and yaw must be numbers`)
       return
     }
-    const hits = probe(collision, x, z)
-    if (!hits.some((hit) => hit.up && Math.abs(hit.y - y) <= GROUND_TOLERANCE)) {
-      const heights = hits.filter((hit) => hit.up).map((hit) => hit.y.toFixed(2))
-      problems.push(`${where}: no ground at that height (${heights.length > 0 ? `ground there is at y = ${heights.join(', ')}` : 'there is no ground below or above it'})`)
-      return
-    }
-    const top = y + PLAYER_HEIGHT
-    const lines = [
-      [0, 0, GROUND_TOLERANCE],
-      ...[[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => [dx * PLAYER_RADIUS, dz * PLAYER_RADIUS, CHARACTER_STEP_HEIGHT]),
-    ]
-    for (const [dx, dz, clearance] of lines) {
-      const above = probe(collision, x + dx, z + dz).filter((hit) => hit.y > y + clearance)
-      const blocker = above.find((hit) => hit.y < top)
-      const inside = above.filter((hit) => hit.up).length > above.length / 2
-      if (blocker) {
-        problems.push(`${where}: something at y = ${blocker.y.toFixed(2)} is in the 2 m a player needs above the ground`)
-      } else if (inside) {
-        problems.push(`${where}: it is inside something solid, or less than a capsule radius from it`)
-      }
-      if (blocker || inside) break
-    }
+    const problem = roomToStand(collision, x, y, z)
+    if (problem) problems.push(`${where}: ${problem}`)
   })
   return problems
+}
+
+/**
+ * Every ladder is well formed, has a name of its own, stands on the
+ * collision mesh, and leads somewhere (design.md D28):
+ *   - the foot: ground right under `at`, at most CHARACTER_SKIN below it
+ *     or GROUND_TOLERANCE above;
+ *   - the top exit: LADDER_TOP_EXIT past the rungs, at `height` above the
+ *     foot, there must be ground with room for a player, checked like a
+ *     spawn. A ladder that goes nowhere on purpose (D28 names the alley's,
+ *     up a wall to a bricked-up doorway) says `nowhere: true` and skips
+ *     this; the climber hangs at its top (W presses them into the wall).
+ *     Without the flag the most likely mistake, a `yaw` turned the wrong
+ *     way, would look exactly like a ladder to nowhere.
+ * The climb itself is not checked: the drawn ladder decides where a player
+ * expects to climb, and the bake cannot see it.
+ */
+export function checkLadders(scene, collision) {
+  const problems = []
+  const names = new Set()
+  ;(scene.ladders ?? []).forEach(({ name, at, yaw, width, height, nowhere }, index) => {
+    const where = `ladder ${index} ('${name}')`
+    if (typeof name !== 'string' || name === '') problems.push(`${where}: it needs a name`)
+    else if (names.has(name)) problems.push(`${where}: the name is already taken`)
+    names.add(name)
+    if (!isPosition(at) || !Number.isFinite(yaw) || !(width > 0) || !(height > 0)) {
+      problems.push(`${where}: needs at: [x, y, z], yaw, and width and height above 0`)
+      return
+    }
+    const [x, y, z] = at
+    const ground = probe(collision, x, z).filter((hit) => hit.up)
+    // Up to GROUND_TOLERANCE above the foot is the foot zone, but below it
+    // only CHARACTER_SKIN: ladderAt (src/shared/level.js) lets a standing
+    // player's feet be no lower than that under the foot, so a foot 4 cm
+    // above the floor could not be climbed from it.
+    if (!ground.some((hit) => hit.y - y >= -CHARACTER_SKIN && hit.y - y <= GROUND_TOLERANCE)) {
+      problems.push(`${where}: no ground at its foot (${ground.length > 0 ? `ground there is at y = ${ground.map((hit) => hit.y.toFixed(2)).join(', ')}` : 'there is none'})`)
+    }
+    // Straight ahead of a climber facing `yaw` is (sin yaw, 0, cos yaw), the
+    // project's convention (src/shared/orientation.js, which the bake cannot
+    // import: it pulls in three.js, which the bake's sandbox does not provide).
+    if (nowhere === true) return
+    const top = [x + Math.sin(yaw) * LADDER_TOP_EXIT, y + height, z + Math.cos(yaw) * LADDER_TOP_EXIT]
+    const problem = roomToStand(collision, ...top)
+    if (problem) problems.push(`${where}: its top exit at (${top.map(short).join(', ')}): ${problem} (a ladder that leads nowhere on purpose says nowhere: true)`)
+  })
+  return problems
+}
+
+/**
+ * Null when a player can stand with their feet at (x, y, z), or a sentence
+ * that says why not. A vertical line through the point must meet an
+ * upward-facing triangle within GROUND_TOLERANCE of y: that is the ground.
+ * Above it the line must be free up to the top of a player's head, and it
+ * must not be INSIDE something taller than that either (the ground slab runs
+ * on under a wall, so "there is ground here" does not mean "there is room
+ * here"). A line is inside a solid when, going up, it leaves through more
+ * tops than it enters through undersides. The same goes for four more
+ * lines, one capsule radius away on each side; those allow the ground to be
+ * up to one kerb step higher, which is what a ramp looks like half a metre
+ * uphill. (checkSpawns says what five lines miss.)
+ */
+function roomToStand(collision, x, y, z) {
+  const hits = probe(collision, x, z)
+  if (!hits.some((hit) => hit.up && Math.abs(hit.y - y) <= GROUND_TOLERANCE)) {
+    const heights = hits.filter((hit) => hit.up).map((hit) => hit.y.toFixed(2))
+    return `no ground at that height (${heights.length > 0 ? `ground there is at y = ${heights.join(', ')}` : 'there is no ground below or above it'})`
+  }
+  const top = y + PLAYER_HEIGHT
+  const lines = [
+    [0, 0, GROUND_TOLERANCE],
+    ...[[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => [dx * PLAYER_RADIUS, dz * PLAYER_RADIUS, CHARACTER_STEP_HEIGHT]),
+  ]
+  for (const [dx, dz, clearance] of lines) {
+    const above = probe(collision, x + dx, z + dz).filter((hit) => hit.y > y + clearance)
+    const blocker = above.find((hit) => hit.y < top)
+    if (blocker) return `something at y = ${blocker.y.toFixed(2)} is in the 2 m a player needs above the ground`
+    if (above.filter((hit) => hit.up).length > above.length / 2) return 'it is inside something solid, or less than a capsule radius from it'
+  }
+  return null
 }
 
 /**

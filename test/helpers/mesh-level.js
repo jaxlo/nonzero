@@ -69,8 +69,8 @@ export function boxesToMesh(boxes, { topCells = 1 } = {}) {
 /**
  * A mesh level (shared/level.js) with the geometry of a box level.
  * @param {object[]} boxes
- * @param {{ topCells?: number, spawns?: object[] }} [options]
+ * @param {{ topCells?: number, spawns?: object[], ladders?: object[] }} [options]
  */
-export function meshLevelFromBoxes(boxes, { topCells, spawns } = {}) {
-  return createLevel({ name: 'test', mesh: boxesToMesh(boxes, { topCells }), spawns })
+export function meshLevelFromBoxes(boxes, { topCells, spawns, ladders } = {}) {
+  return createLevel({ name: 'test', mesh: boxesToMesh(boxes, { topCells }), spawns, ladders })
 }

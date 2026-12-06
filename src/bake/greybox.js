@@ -44,17 +44,16 @@
 // ---------
 // A fragment is a plain object, normally the default export of one file:
 //
-//   { replaces: ['b1'], placements: [...], points: {...}, cameraViews: [...] }
+//   { replaces: ['b1'], placements: [...], ladders: [...], points: {...}, cameraViews: [...] }
 //
 // - `replaces` lists greybox placements (by volume or ramp name) that the
 //   fragment builds itself; they are left out of the scene. A name nobody
 //   placed, or one that two fragments both replace, is an error: both are
 //   mistakes that would otherwise show only as a missing or doubled wall.
-// - `placements`, `points` and `cameraViews` have the shape of a scene's
-//   (src/bake/scene.js) and are added to it. A point or view name that is
+// - `placements`, `ladders`, `points` and `cameraViews` have the shape of a
+//   scene's (src/bake/scene.js) and are added to it; the greybox has no
+//   ladders, so the scene's are the fragments' in fragment order. A point or view name that is
 //   already taken is an error.
-// - `ladders` ([{ name, at, yaw, width, height }], design.md D28) are
-//   concatenated into the scene's `ladders`, like the placements.
 // - Every field may be left out, so `export default {}` is a fragment that
 //   changes nothing, and its zone stays greybox.
 
@@ -97,7 +96,7 @@ const AIR = new Set(['lane', 'prop-area'])
 // How far along a camera's line of sight its target goes, metres.
 const TARGET_DISTANCE = 20
 
-const FRAGMENT_FIELDS = new Set(['replaces', 'placements', 'points', 'cameraViews', 'ladders'])
+const FRAGMENT_FIELDS = new Set(['replaces', 'placements', 'ladders', 'points', 'cameraViews'])
 
 /**
  * The greybox of a blockout.
@@ -186,9 +185,9 @@ export function composeScene(name, grey, fragments, zonesOf) {
     name,
     placements: grey.placements.filter((p) => !replacedBy.has(p.name)).map((p) => p.placement),
     spawns: grey.spawns,
+    ladders: [],
     points: { ...grey.points },
     cameraViews: [...grey.cameraViews],
-    ladders: [],
   }
   const viewNames = new Set(scene.cameraViews.map((view) => view.name))
   for (const [key, fragment] of Object.entries(fragments)) {

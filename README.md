@@ -30,7 +30,7 @@ podman run --rm -p 8080:8080 localhost/nonzero-prod
 ```
 
 Open two browser windows to see multiplayer. Controls: click the canvas to
-capture the mouse, **WASD** to move, mouse to look, **R** to respawn at your
+capture the mouse, **WASD** to move, mouse to look, **Space** to jump, **R** to respawn at your
 spawn point, **Esc** to release the mouse. Walking off the edge of the floor
 also respawns you. The top-right HUD shows frame rate, player count, ping,
 and two netcode diagnostics: how many times the server has corrected your

@@ -82,6 +82,29 @@ test('a divergence is corrected by rewinding to the server state and replaying l
   assert.deepEqual(getCharacterState(c.character), expected, 'replay reproduces the reference exactly')
 })
 
+test('a server state at the predicted position but with another velocity is corrected too', () => {
+  // A held input at the top of a jump does this: a whole tick of gravity more
+  // on the server, a tenth of a millimetre of movement. Left alone, the
+  // difference would grow until a later comparison found it.
+  const c = makeClient()
+  const s = makeServer()
+  let at4
+  for (let seq = 0; seq < 10; seq++) {
+    c.predictor.step(input(seq, { forward: true }))
+    const state = s.apply(input(seq, { forward: true }))
+    if (seq === 4) at4 = state
+  }
+  const authority = { ...at4, vx: at4.vx + 1 }
+  const correction = c.predictor.reconcile(authority, 4)
+  assert.ok(correction, 'a correction was needed')
+  assert.equal(correction.mismatch, 0, 'the positions were the same')
+  const ref = makeServer()
+  setCharacterState(ref.character, authority)
+  let expected
+  for (let seq = 5; seq < 10; seq++) expected = ref.apply(input(seq, { forward: true }))
+  assert.deepEqual(getCharacterState(c.character), expected, 'replayed from the server velocity')
+})
+
 test('history entries older than the ack are discarded; an ack we no longer hold is ignored', () => {
   const c = makeClient()
   for (let seq = 0; seq < PREDICTION_HISTORY_MAX + 10; seq++) c.predictor.step(input(seq))

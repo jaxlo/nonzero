@@ -21,7 +21,7 @@ let root, scenes, written
 before(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'nonzero-level-'))
   scenes = path.join(root, 'baked', 'scenes')
-  written = await writeLevelFiles(scenes, LEVEL_NAME, { boxes: TEST_LEVEL.boxes, spawns: SPAWNS })
+  written = await writeLevelFiles(scenes, LEVEL_NAME, { boxes: TEST_LEVEL.boxes, spawns: SPAWNS, ladders: TEST_LEVEL.ladders })
 })
 after(async () => { await rm(root, { recursive: true, force: true }) })
 
@@ -48,7 +48,7 @@ async function collectingWarnings(fn) {
   try { return { result: await fn(), warnings } } finally { console.warn = original }
 }
 
-test('the server loads the level from disk: the mesh, the spawn points, and a log line that names it', async () => {
+test('the server loads the level from disk: the mesh, the spawn points, the ladders, and a log line that names it', async () => {
   const lines = []
   const level = await loadLevelFromDisk(scenes, { log: (line) => lines.push(line) })
   assert.equal(level.name, LEVEL_NAME)
@@ -56,6 +56,7 @@ test('the server loads the level from disk: the mesh, the spawn points, and a lo
   assert.deepEqual(level.vertices, written.vertices)
   assert.deepEqual(level.indices, written.indices)
   assert.deepEqual(level.spawns, SPAWNS)
+  assert.deepEqual(level.ladders, TEST_LEVEL.ladders)
   assert.equal(lines.length, 1)
   assert.ok(lines[0].includes(LEVEL_NAME) && lines[0].includes(level.hash), lines[0])
 })
@@ -67,6 +68,8 @@ test('the page fetches the same files and ends up on the same level as the serve
   assert.equal(levelMismatch({ name: onServer.name, hash: onServer.hash }, onPage), null)
   assert.deepEqual(onPage.vertices, onServer.vertices)
   assert.deepEqual(onPage.indices, onServer.indices)
+  assert.deepEqual(onPage.ladders, onServer.ladders)
+  assert.equal(onPage.ladders.length, 1)
 })
 
 test('without baked files the server runs on the flat floor and says so loudly', async () => {

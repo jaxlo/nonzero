@@ -2,7 +2,7 @@
 //
 // The page gets the same two files the server read from disk
 // (server/load-level.js): `/baked/scenes/<name>.json` for the spawn points
-// and `/baked/scenes/<name>.col.bin` for the collision mesh. Vite serves them
+// and the ladders, and `/baked/scenes/<name>.col.bin` for the collision mesh. Vite serves them
 // from public/ in development and copies them into dist/ for production.
 // createLevel() in shared/level.js turns them into the level, exactly as on
 // the server.
@@ -42,7 +42,7 @@ export async function fetchLevel({ fetch = globalThis.fetch } = {}) {
       get(`/baked/scenes/${name}.json`).then((response) => response.json()),
       get(`/baked/scenes/${name}.col.bin`).then((response) => response.arrayBuffer()),
     ])
-    return createLevel({ name, mesh: decodeMesh(bytes), spawns: info.spawns })
+    return createLevel({ name, mesh: decodeMesh(bytes), spawns: info.spawns, ladders: info.ladders })
   } catch (err) {
     console.warn(`[client] NO BAKED LEVEL: could not load "${name}" (${err.message}). Playing on the flat floor instead.`)
     return FLAT_FLOOR

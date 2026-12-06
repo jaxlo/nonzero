@@ -11,6 +11,9 @@
 //                 figure, if the player stands still, and announce it; the
 //                 server relays it to the others, whose remote-players.js
 //                 starts it on the interpolated timeline (design.md D27).
+// The ball:       simulated by the server only; client/ball.js keeps the
+//                 newest state of it and extrapolates it to "now". A drawer
+//                 gets it from the context (`ball.current()`, once a frame).
 //
 // The level:      its collision mesh is fetched before the physics world is
 //                 created (client/load-level.js). The welcome message says
@@ -37,6 +40,7 @@ import { createNetwork } from './network.js'
 import { createClock } from './clock.js'
 import { createPredictor } from './prediction.js'
 import { createRemotePlayers } from './remote-players.js'
+import { createBallTracker } from './ball.js'
 import { createHud } from './hud.js'
 import { createFeatures } from './features.js'
 import { createProfiler, drawnTriangles } from './profiler.js'
@@ -86,6 +90,7 @@ const clock = createClock()
 const predictor = createPredictor({ world, character })
 const cameraBoom = createCameraBoom(world) // only asks the world questions; see client/camera.js
 const remotePlayers = createRemotePlayers(avatars, clock)
+const ball = createBallTracker(clock) // data only: the client's world never holds the ball
 
 let localPlayerId = null
 let spawn = null // from the welcome message; only read by window.debugState
@@ -121,6 +126,7 @@ network.onWelcome((msg) => {
   else input.setYaw(facing)
 
   remotePlayers.clear()
+  ball.clear()
   for (const p of msg.players) remotePlayers.addPlayer(p.playerId, p.color, p.skin)
 })
 
@@ -138,6 +144,7 @@ network.onState((state) => {
   if (localPlayerId === null) return
 
   remotePlayers.onState(state, localPlayerId)
+  ball.onState(state)
 
   const me = state.players[localPlayerId]
   if (me) {
@@ -165,7 +172,7 @@ const pingInterval = setInterval(() => {
 // module needs something else.
 const frameListeners = []
 const context = {
-  features, scene, camera, renderer, clock, avatars, cameraBoom, level, floor,
+  features, scene, camera, renderer, clock, avatars, cameraBoom, level, floor, ball,
   onFrame: (listener) => { frameListeners.push(listener) },
   dayStart: () => dayStart,
 }
@@ -267,6 +274,7 @@ if (debug) {
       camera: { x: camera.position.x, y: camera.position.y, z: camera.position.z }, // after camera collision
       scriptDone: script ? script.done() : null,
       remotes: remotePlayers.drawnPositions(),
+      ball: ball.current(), // null before the first state; extrapolated to the estimated server time
       corrections: predictor.stats.corrections,
       largestMismatch: predictor.stats.largestMismatch,
       pending: predictor.pending,

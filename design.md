@@ -767,6 +767,43 @@ unless a line says `DEFAULT`. They are built on branch `overnight/2`.
   `feat(netcode)!`.
 - **Revisit when:** a jump reaches somewhere it should not (a stall roof, a
   wall top); fix the level, not the jump, or lower v0.
+- **As implemented (2026-12-06).** `JUMP_SPEED` = 3.6 m/s in
+  `shared/constants.js`, with the arithmetic beside it: discrete peak
+  0.6006 m (11 rising ticks), 20 ticks in the air (0.67 s), and the vy tick
+  nearest 0 is +0.003 m/s, checked in doubles and 32-bit floats by
+  `test/movement.test.js`. Space is a one-shot `jump` flag in the input
+  message (`feat(netcode)!`); the server's held inputs clear it, and the
+  debug script letter `j` presses it.
+  - `DEFAULT` **The 0.146 m edge model above was wrong; three rules were
+    needed to make it true.** Jumping at 4 x 4 m blocks from 72 directions
+    (both a hop on every landing and a single press) on boxes and on a mesh
+    found: Rapier's controller lets a capsule that moves UPWARD slide up any
+    surface it meets, so a rising capsule rode the top edge of a wall up its
+    whole lower hemisphere (feet + 0.5 m: a 1.1 m wall was exactly at the
+    limit, and 1.05 m walls were cleared from 46 of 72 directions); and
+    auto-step worked in the air (another 0.35 m). Now a rising player gets
+    no ground check, auto-step is off in the air, and a rising move that
+    ends more than 1 mm higher than the jump, having touched a surface
+    steeper than the 45 degree climb angle, is asked for again straight up
+    (`shared/movement.js`, "Jumping"). The steepness condition was added by
+    the review: without it a jump while walking up a 30 degree ramp stalled
+    the player in mid-air for 7 ticks (2.3 m lost over 20 ticks). Measured after: the highest a player
+    reaches beside a 1.1 m or 0.95 m wall is the plain jump (centre +0.602
+    m), never over it; 0.9 m blocks are still reached from most directions,
+    by catching the top edge on the way down and auto-stepping from it. So
+    the real reach is peak + step height = 0.95 m, and the railing margin is
+    0.15 m, not 0.35. A 0.55 m ledge is hopped onto from 94% of the runs
+    (the rest are aimed past its corner).
+  - The client now also corrects when the server's VELOCITY differs at the
+    acked tick, not only the position: a held input at the top of a jump
+    changes vy by a whole tick of gravity while moving the player 0.1 mm,
+    under `RECONCILE_POSITION_EPSILON`.
+  - Not changed: a new character has vy = 0, so it counts as standing until
+    its first ground check, and a jump on that very first tick works even
+    in mid-air. Players spawn standing on the Sump, so only the flat-floor
+    fallback (spawn at 2 m) could show it. A falling player who pushes into
+    a wall's top edge can hang on it until they let go (Rapier's
+    controller; it happened before there was a jump).
 
 ### D24. Profiler pruned: fake players, the avatars switch and three grain modes removed `DECIDED`
 
@@ -1013,6 +1050,67 @@ metre does not stop the climb), `garden-tank-ladder` (G: roof +9 to the
 tank's top at +12). The tenement's drop ladders are pulled up and lead
 nowhere reachable: no entry.
 
+- **As implemented (2026-12-06).** A scene (or a Sump fragment) lists
+  `ladders: [{ name, at, yaw, width, height }]`: `at` the foot (middle of
+  the bottom rung line, on the floor), `yaw` the way the climber faces,
+  `height` up to the floor at the top. The bake writes them into
+  `<scene>.json` and stops if the foot has no ground or if 1 m past the
+  rungs at the top there is no floor with room for a player. `level.ladders`
+  is in `level.hash` (a level without ladders keeps its old hash).
+  `ladderAt(ladders, position)` in `shared/level.js` is the one test of
+  "on a ladder": the capsule's middle within the ladder's width, 0.9 m back
+  from the rungs to 0.1 m past them, and the FEET between the foot and the
+  top floor. Movement (`shared/movement.js`, "Ladders"): W up and S down at
+  `CLIMB_SPEED` 3 m/s, no key hangs still (a fixed point), and a moving
+  climber is drawn in to 0.3 m behind the rungs. Measured on the test
+  tower (3 m): 30 ticks of climbing, then W carries the climber level over
+  the edge (below). Prediction against a crowded server that also climbs, and
+  held inputs on the ladder, replay with `largestMismatch` 0; an acceptance
+  scenario on a mesh level has zero corrections.
+  - `DEFAULT` **The foot is floor.** Within 0.25 m (`LADDER_FOOT`) of the
+    foot a player walks as anywhere else, and only W while facing the
+    ladder within 60 degrees starts a climb. Without it, a climber at the
+    bottom could not walk away backwards (S only pressed them into the
+    floor), and walking along a wall past a ladder with W held lifted the
+    player up it.
+  - `DEFAULT` **A and D move along the ladder** at 3 m/s (left and right as
+    seen facing it), and carry the climber off its side, where they fall.
+    That is the only way to let go half way up.
+  - `DEFAULT` **Space on a ladder does nothing.** A push-off would land back
+    inside the volume a tick later and be caught, unless being on a ladder
+    were remembered, which is new motion state. A jump at the foot rises
+    past 0.25 m and the ladder catches the player, who then hangs; that is
+    the one surprise of the rule, and S takes them down in two ticks.
+  - `DEFAULT` **Over the top** (fixed by the review of 2026-12-06). The
+    volume reaches 0.2 m (`LADDER_OVER_TOP`) above `height`; once the feet
+    are past `height`, W carries the climber forward, level, at 3 m/s
+    instead of up. They leave the volume standing on the edge of the floor
+    above, about 0.2 m past the rungs, rising 0 m. As first built they
+    left the top still rising at 3 m/s, rose 0.41 m and were in the air
+    0.6 s; with W held they came down over 4 m past the rungs, right over
+    the test tower's 4 m roof, and would have gone over the garden's rain
+    tank (about 2 m deep) and dropped 9 m. On a ladder that leads nowhere,
+    W now presses the climber into the wall at the top (they used to bob
+    half a metre above it).
+  - `DEFAULT` **A ladder to nowhere says `nowhere: true`** in the scene
+    data (bake-only; not in `<scene>.json` or the hash). The bake checked
+    every ladder for a floor at the top, so it would have stopped on the
+    alley's ladder to nowhere, which this decision names as climbable.
+    `scenes/sump/A1P.js` (world stream) must add `nowhere: true` to
+    `alley-ladder` when the streams meet, or `npm run bake` stops with a
+    sentence that says so.
+  - The bake's foot check allows the ground at most 2 cm
+    (`CHARACTER_SKIN`) below `at`: a foot written 2.5 to 5 cm above the
+    floor passed the old 5 cm tolerance but could not be climbed from it.
+  - **Getting on at the top:** back off the floor above the ladder; the
+    player drops into the volume and is caught. Or stand on the very edge,
+    over the rungs, and press S. There is no "grab" key.
+  - A hanging climber has velocity (0, 0, 0), so `isGrounded` is true for
+    them. Animation must call `ladderAt` first (a remote climber is
+    recognised the same way from the interpolated position).
+  - The test yard has a 3 m tower with the ladder (`scenes/testyard.js`);
+    the Sump's ladders are the world stream's (fragments' `ladders`).
+
 ### D29. The Root's server room `DECIDED`
 
 - The ladder on the stack's north face starts at the catwalk balcony
@@ -1082,6 +1180,56 @@ truncated icosahedron (12 black pentagons, 20 white hexagons, 116
 triangles) written as triangles, since the grid cannot hold a 22 cm
 polyhedron. Its edge middles lie at 0.11 m; the vertices are 2% further
 out, the face centres 4 to 7% further in. Nothing collides.
+
+**As implemented (2026-12-06), server, wire and client data; not drawn yet.**
+
+- `src/server/ball.js`: a dynamic body, radius 0.11 m, 0.43 kg, a hollow
+  shell (inertia 2/3 m r^2), restitution 0.7 with the Max combine rule
+  (about half the drop height back), friction 0.6, linear and angular
+  damping 0.5 (a ball at 13 m/s rolls about 25 m), CCD. Its spot is the
+  scene point `ball-spot` if the scene has one (none does yet), else 2 m in
+  front of the first spawn point: on the Sump it rests on the court floor at
+  (0, -0.89, 6). `createLevel` now keeps the scene's `points` (not hashed).
+- **Leaves the plaza** `DEFAULT`: only the fall rule. The way out of the
+  Sump is the overlook's drop, which ends below `FALL_RESET_Y`. A ball that
+  stops somewhere unreachable stays until the server restarts.
+- **The contact margin** `DEFAULT`: Rapier finds a contact only between
+  colliders within 2 mm at the start of a step. A capsule at 10 m/s moves
+  0.33 m a tick, so it met the ball a tick late with its rounded bottom
+  over it, pressed it into the floor and walked through it (in about half
+  the run-ups). The server world's prediction distance is 0.4 m; a run-up
+  now sends the ball off at 11 to 14 m/s.
+- **The foot** (added by the break-it review): the capsule meets a ball
+  0.22 m tall with its lower half-sphere, whose centre is 0.52 m up, so it
+  pressed the ball into the floor at about 42 degrees. A rolling ball slows
+  below 10 m/s, so a player chasing a ball they kicked caught up with it
+  and ran over it (7 of 17 straight chases on a flat floor; in one it shot
+  out backward under the player). On the server each character now carries
+  a cylinder as wide as the capsule, from its bottom to the half-sphere's
+  centre (`addFoot` in `server/ball.js`): 0 of 17 run over, and the player
+  dribbles the ball. A run-up now sends it off at 13 to 17 m/s. The 0.4 m
+  margin is still needed (without it 2 of 17 run-ups pass through the ball).
+  The feet cost about 0.015 ms a step for 20 players. They are colliders of
+  kinematic bodies, so the character's ONLY_FIXED queries never see them;
+  the bit-for-bit test in `test/ball.test.js` still passes.
+- **Wire**: `state.ball = {x,y,z,vx,vy,vz,qx,qy,qz,qw,wx,wy,wz,air}`. Beyond
+  the decision: the angular velocity (`wx wy wz`), so the client can turn
+  the ball between states instead of in 10 Hz steps, and `air` (a ray down
+  from the ball's centre finds no level within 1.5 radii), so the client adds
+  gravity only in flight; on a ramp it would otherwise sink the ball.
+- `src/client/ball.js`: the newest state's ball, extrapolated to
+  `clock.serverNow()`, at most 0.25 s. `main.js` puts it in the features
+  context as `ball`; a drawer calls `ball.current()` once a frame.
+- **Proof that it moves nobody**: `test/ball.test.js` runs a game in which
+  two players kick the ball about for 12 s, and a lone world without it on
+  the same applied inputs: identical states every tick, on boxes and on a
+  triangle mesh (with the movement filter widened to `EXCLUDE_KINEMATIC` it
+  fails at tick 10). The acceptance test has a run into the ball with no
+  corrections; the drawn ball was at most 0.66 m from the server's (0.91 m with the foot, above, until the kick takes the ball off the edge of the flat floor).
+- **Cost**, the Sump with 20 players and the ball kicked every 2 s:
+  `world.step()` 0.10 ms instead of 0.05 ms, the snapshot's ray 0.01 ms per
+  broadcast, against about 5 ms for the whole tick. A sleeping ball costs
+  nothing measurable.
 
 ### D31. A street-cleaner robot on the service lane `DECIDED`
 

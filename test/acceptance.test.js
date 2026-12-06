@@ -19,7 +19,13 @@
 //   - none of that depends on the floor being flat: a ramp, a kerb and a fall
 //     from a ramp are predicted exactly as well;
 //   - nor on the level being made of boxes: the same holds on a triangle-mesh
-//     level with spawn points, which is what a baked level is.
+//     level with spawn points, which is what a baked level is;
+//   - nor on the players staying on the ground: jumps, on the floor, up a
+//     ramp and against a railing, are predicted exactly too, and so is
+//     climbing a ladder, hanging on it, and stepping off at either end;
+//   - nor on the soccer ball, which the server alone simulates: a player who
+//     runs into it is never corrected, and the client draws the ball close to
+//     where the server has it.
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
@@ -31,8 +37,9 @@ import { createPredictor } from '../src/client/prediction.js'
 import { createCorrectionSmoother, MAX_SMOOTHED_CORRECTION } from '../src/client/smoothing.js'
 import { createClock } from '../src/client/clock.js'
 import { createRemotePlayers } from '../src/client/remote-players.js'
+import { createBallTracker } from '../src/client/ball.js'
 import {
-  FIXED_DT, SPAWN_HEIGHT, INTERPOLATION_DELAY, INPUT_QUEUE_MAX, INPUT_BUFFER_TARGET, MOVEMENT_SPEED,
+  FIXED_DT, SPAWN_HEIGHT, INTERPOLATION_DELAY, INPUT_QUEUE_MAX, INPUT_BUFFER_TARGET, MOVEMENT_SPEED, CLIMB_SPEED,
 } from '../src/shared/constants.js'
 import { ramp, box, STANDING, KERB_HEIGHT } from './helpers/level.js'
 import { meshLevelFromBoxes } from './helpers/mesh-level.js'
@@ -96,8 +103,9 @@ function createSimClient(name, { time, link, serverSocket, scriptFor, level }) {
   // figures to (client/avatars.js in the browser), and report where they
   // drew through drawnPositions().
   const remotes = createRemotePlayers({ createFigure: () => ({}), draw() {} }, clock)
+  const ball = createBallTracker(clock)
   const c = {
-    name, id: null, body, predictor, clock, remotes,
+    name, id: null, body, character, predictor, clock, remotes, ball,
     acc: 0, tick: 0, prevPos: { x: 0, y: SPAWN_HEIGHT, z: 0 }, lastFrame: null, drawn: null, newestServerTime: -Infinity, lastSpeed: 0,
     metrics: { maxDrawnJump: 0, maxPending: 0, frames: 0 },
   }
@@ -113,6 +121,7 @@ function createSimClient(name, { time, link, serverSocket, scriptFor, level }) {
       predictor.setSpawn(msg.spawn)
       predictor.reset()
       remotes.clear()
+      ball.clear()
       for (const p of msg.players) remotes.addPlayer(p.playerId, p.color, p.skin)
     } else if (msg.type === 'playerJoined') remotes.addPlayer(msg.playerId, msg.color, msg.skin)
     else if (msg.type === 'playerLeft') remotes.removePlayer(msg.playerId)
@@ -122,6 +131,7 @@ function createSimClient(name, { time, link, serverSocket, scriptFor, level }) {
       c.newestServerTime = msg.serverTime
       if (c.id === null) return
       remotes.onState(msg, c.id)
+      ball.onState(msg)
       const me = msg.players[c.id]
       if (!me) return
       const correction = predictor.reconcile(me, msg.ack)
@@ -189,7 +199,7 @@ function createSimClient(name, { time, link, serverSocket, scriptFor, level }) {
 
 /**
  * Run a complete session: both clients connect at t=0 and the world runs for
- * `duration` seconds. `onFrame(client, t)` observes every client frame.
+ * `duration` seconds. `onFrame(client, t, game)` observes every client frame.
  * Returns the clients, the final server-side player states and backlog stats.
  * `level` is given to the server and to both clients; it defaults to the flat floor.
  * `spawnDraws` are the random numbers the server draws per player. The default
@@ -250,7 +260,7 @@ async function runSession({
       for (const c of clients) {
         if (inHitch(c.name)) continue // requestAnimationFrame does not fire; the next frame sees a long delta
         c.frame()
-        if (onFrame) onFrame(c, time.t)
+        if (onFrame) onFrame(c, time.t, game)
       }
     }
   }
@@ -464,4 +474,132 @@ test('ideal link on a triangle-mesh level with spawn points: ramp, kerb, R and a
   assert.ok(lowestB < -15, `B never fell off the world (lowest y = ${lowestB})`)
   const b = B.body.translation()
   assert.ok(Math.abs(b.y - STANDING) < 1e-3 && b.z < -5 && b.z > -20, `B is back on the floor, walking away from its spawn point (${b.x}, ${b.y}, ${b.z})`)
+})
+
+test('ideal link with jumps: hops on the floor, up a ramp and against a 1.1 m wall never correct the local player', async () => {
+  // A has the ramp ahead and hops up it; B has a 1.1 m wall (a railing)
+  // straight ahead, runs into it and keeps pressing Space there; both also
+  // hop on the open floor. Space is pressed for one tick, as client/input.js
+  // samples it, every 0.4 s: some presses come while the player is still in
+  // the air and must do nothing on both sides.
+  const level = {
+    boxes: [
+      ...FLAT_FLOOR.boxes,
+      ramp({ x: -4, z: 4, degrees: 30, length: 8 }),
+      box({ x: 4, top: 1.1, z: 6, halfHeight: 0.55, halfDepth: 1 }),
+    ],
+  }
+  const script = (name, t) => ({
+    ...scriptFor(name, t),
+    forward: name === 'B' ? t >= 1 && t < 4 : scriptFor(name, t).forward,
+    jump: t >= 0.5 && t < 7 && (t % 0.4) < FIXED_DT,
+  })
+  const highest = { A: 0, B: 0 }
+  let airborneFrames = 0
+  const { clients, serverPlayers } = await runSession({
+    scriptFor: script, level,
+    onFrame: (c, t) => {
+      if (t > 1) highest[c.name] = Math.max(highest[c.name], c.body.translation().y)
+      if (t > 1 && c.body.linvel().y !== 0) airborneFrames++
+    },
+  })
+  for (const c of clients) {
+    assert.equal(c.predictor.stats.corrections, 0, `${c.name} was corrected`)
+    assert.equal(c.predictor.stats.largestMismatch, 0, `${c.name} saw a nonzero mismatch`)
+    assert.ok(c.metrics.maxDrawnJump < 0.03, `${c.name} drawn jump ${c.metrics.maxDrawnJump}`)
+    const server = serverPlayers.get(c.id).position
+    const client = c.body.translation()
+    // Both end standing still (the jumps stop at 7 s), a fixed point.
+    assert.deepEqual({ x: client.x, y: client.y, z: client.z }, { x: server.x, y: server.y, z: server.z }, `client and server agree where ${c.name} ended up`)
+  }
+  assert.ok(airborneFrames > 200, `the players were hardly in the air (${airborneFrames} frames)`)
+  assert.ok(highest.A > 2.5, `A never got up the ramp (highest y = ${highest.A})`)
+  assert.ok(highest.B > STANDING + 0.55 && highest.B < STANDING + 0.61, `B's highest point was ${highest.B}: no jump, or over the wall`)
+})
+
+test('ideal link on ladders: climbing up onto a roof, hanging, and climbing down and away never correct the local player', async () => {
+  // Two towers 3 m high, each with a ladder up its south face, on a mesh
+  // level with a spawn point in front of each (design.md D28). A climbs to
+  // the top and steps onto the roof. B climbs a metre and a half, hangs
+  // there, climbs down and walks away backwards, then goes back up and lets
+  // go to the side (A, toward +X), falling to the floor.
+  const tower = (x) => box({ x, top: 3, z: 6, halfHeight: 1.5, halfDepth: 2 })
+  const ladder = (x) => ({ name: `tower ${x}`, at: [x, 0, 3.8], yaw: 0, width: 0.8, height: 3 })
+  const level = meshLevelFromBoxes([...FLAT_FLOOR.boxes, tower(-4), tower(4)], {
+    spawns: [{ x: -4, y: 0, z: 0, yaw: 0 }, { x: 4, y: 0, z: 0, yaw: 0 }],
+    ladders: [ladder(-4), ladder(4)],
+  })
+  const script = (name, t) => {
+    const keys = { forward: false, backward: false, left: false, right: false, yaw: 0, reset: false }
+    if (name === 'A') return { ...keys, forward: t >= 1 && t < 2.6 }
+    return {
+      ...keys,
+      forward: (t >= 1 && t < 1.9) || (t >= 6 && t < 7),
+      backward: t >= 3 && t < 4.6,
+      left: t >= 7.5 && t < 8,
+    }
+  }
+  const highest = { A: 0, B: 0 }
+  let climbingFrames = 0
+  let hangingFrames = 0
+  const { clients, serverPlayers } = await runSession({
+    scriptFor: script, level, duration: 10,
+    spawnDraws: [0.1, 0.0, 0.5, 0.5, 0.999, 0.5], // per player: color, spawn point, skin tone
+    onFrame: (c, t) => {
+      const p = c.body.translation()
+      highest[c.name] = Math.max(highest[c.name], p.y)
+      const vy = c.character.velocity.y
+      if (Math.abs(vy) === CLIMB_SPEED) climbingFrames++
+      if (c.name === 'B' && t > 2 && t < 3 && vy === 0 && p.y > STANDING + 1) hangingFrames++
+    },
+  })
+  for (const c of clients) {
+    assert.equal(c.predictor.stats.corrections, 0, `${c.name} was corrected`)
+    assert.equal(c.predictor.stats.largestMismatch, 0, `${c.name} saw a nonzero mismatch`)
+    assert.ok(c.metrics.maxDrawnJump < 0.03, `${c.name} drawn jump ${c.metrics.maxDrawnJump}`)
+    const server = serverPlayers.get(c.id).position
+    const client = c.body.translation()
+    assert.deepEqual({ x: client.x, y: client.y, z: client.z }, { x: server.x, y: server.y, z: server.z }, `client and server agree where ${c.name} ended up`)
+  }
+  const [A, B] = clients
+  const a = A.body.translation()
+  const b = B.body.translation()
+  assert.ok(Math.abs(a.y - (3 + STANDING)) < 1e-3 && a.z > 4 && a.z < 8, `A ends on the roof (${a.x}, ${a.y}, ${a.z})`)
+  assert.ok(highest.B > STANDING + 1.4 && highest.B < STANDING + 3, `B's highest point was ${highest.B}`)
+  assert.ok(Math.abs(b.y - STANDING) < 1e-3 && b.x > 4.5, `B ends on the floor beside the ladder (${b.x}, ${b.y}, ${b.z})`)
+  assert.ok(hangingFrames > 40, `B hardly hung on the ladder (${hangingFrames} frames)`)
+  assert.ok(climbingFrames > 100, `hardly any climbing (${climbingFrames} frames)`)
+})
+
+test('ideal link with the ball: A runs into it and kicks it away, nobody is corrected, and both clients draw it where the server has it', async () => {
+  // The ball lies 4 m ahead of A's spawn (x = -4), so A's run at 1 s kicks it.
+  const level = { ...FLAT_FLOOR, points: { 'ball-spot': { x: -4, y: 0, z: 4 } } }
+  let worst = 0
+  let furthest = 0
+  // The kick sends the ball off the far edge of the flat floor (16 m away)
+  // and it falls until the server puts it back on its spot: a teleport the
+  // client hears of a state late, like a respawn. Compared until it falls.
+  let fell = false
+  const { clients } = await runSession({
+    scriptFor, level,
+    onFrame: (c, t, game) => {
+      const drawn = c.ball.current()
+      const truth = game.ball.body.translation()
+      fell ||= truth.y < 0
+      if (drawn === null || fell) return
+      worst = Math.max(worst, Math.hypot(drawn.x - truth.x, drawn.y - truth.y, drawn.z - truth.z))
+      furthest = Math.max(furthest, Math.hypot(truth.x + 4, truth.z - 4))
+    },
+  })
+  for (const c of clients) {
+    assert.equal(c.predictor.stats.corrections, 0, `${c.name} was corrected`)
+    assert.equal(c.predictor.stats.largestMismatch, 0, `${c.name} saw a nonzero mismatch`)
+  }
+  assert.ok(furthest > 3, `the ball was never kicked (furthest ${furthest.toFixed(2)} m from its spot)`)
+  // On an ideal link the client's "now" is the server's, give or take the
+  // clock's slew, and the newest state is at most a broadcast interval old:
+  // the drawn ball is off only by what a kick or a bounce changed since then.
+  // The worst is a kick not yet heard of: up to 0.1 s of a ball at 17 m/s
+  // that the client still draws lying still (measured: 0.91 m, for a frame).
+  assert.ok(worst < 1.5, `the drawn ball was ${worst.toFixed(2)} m from the server's`)
 })

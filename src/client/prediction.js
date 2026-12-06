@@ -17,7 +17,12 @@
 //
 //   1. Entries older than `ack` are confirmed and can be forgotten.
 //   2. The entry for `ack` is compared with the server's state. Within
-//      RECONCILE_POSITION_EPSILON: done, nothing to correct.
+//      RECONCILE_POSITION_EPSILON and with the very same velocity: done,
+//      nothing to correct. The velocity is compared too because a held
+//      input at the top of a jump (design.md D23) can change it by a whole
+//      tick of gravity while moving the player by a tenth of a millimetre;
+//      left alone, that difference would only show as a larger correction
+//      later. On a healthy link the velocities are the same bits.
 //   3. Otherwise rewind: set the character to the server's position AND
 //      velocity, then re-apply every stored input after `ack` with
 //      world.step() between them, exactly as they were first predicted. The
@@ -111,7 +116,8 @@ export function createPredictor({ world, character, spawn = { x: 0, y: SPAWN_HEI
       const predicted = history.shift().state // settled either way
       const mismatch = Math.hypot(serverState.x - predicted.x, serverState.y - predicted.y, serverState.z - predicted.z)
       stats.largestMismatch = Math.max(stats.largestMismatch, mismatch)
-      if (mismatch <= RECONCILE_POSITION_EPSILON) return null
+      const sameVelocity = serverState.vx === predicted.vx && serverState.vy === predicted.vy && serverState.vz === predicted.vz
+      if (mismatch <= RECONCILE_POSITION_EPSILON && sameVelocity) return null
 
       // 3. Rewind to the server's result, then replay every input after it.
       const before = body.translation()

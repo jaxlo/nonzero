@@ -27,18 +27,21 @@
 //       |                                                   |
 //    -8 |          +---------+                              |
 //       |          |  kerb   |               <kiosk>        |
-//   -12 |          +---------+                              |
-//       |                                                   |
-//   -16 |                    L~~~cable~L                    |
+//   -12 | +----+   +---------+                              |
+//       | |towr|                                            |
+//   -16 | +-H--+             L~~~cable~L                    |
 //       |                                                   |
 //   -20 +---------------------------------------------------+
 //
-//   o spawn   b, B boulders   L lamp post
+//   o spawn   b, B boulders   L lamp post   H the tower's ladder
 //
 // Players spawn in a ring around the origin facing north, toward the wall
 // with the doorway. From the two spawns on the centre line (x = 0) "walk
 // forward" (the scripted input `w`) goes through the doorway; from the other
 // four, 2.6 m to either side, it ends at the wall beside it.
+//
+// The tower is a 3 m block with a ladder up its south face (design.md D28):
+// walk to its foot, face north and hold W to climb onto the roof.
 
 const DEG = Math.PI / 180
 
@@ -53,6 +56,13 @@ const PLATFORM_MIDDLE = PLATFORM_START + 3
 const ALLEY_Z = 9.75
 const ALLEY_WIDTH = 3.5
 const blockZ = (side) => ALLEY_Z + side * (ALLEY_WIDTH / 2 + 3)
+
+// The tower: a block 4 m square and 3 m high, its south face at z = -16. Its
+// ladder (alley/ladder, whose rungs stand 0.22 m off the wall) has its foot
+// in front of the middle of that face, and is climbed facing north (yaw 0).
+const TOWER = { x: 16, z: -14, size: 4, height: 3 }
+const TOWER_FACE_Z = TOWER.z - TOWER.size / 2
+const RUNGS_OUT = 0.22
 
 // Six spawns on a ring of 3 m around the origin.
 const spawns = Array.from({ length: 6 }, (_, i) => ({
@@ -93,6 +103,10 @@ export default {
     { asset: 'boulder', at: [5.6, 0, -4.8], params: { size: 1 }, seed: 2 },
     { asset: 'boulder', at: [-6, 0, 4], params: { size: 2.2 }, seed: 3 },
 
+    // The tower and its ladder.
+    { asset: 'block', at: [TOWER.x, 0, TOWER.z], params: { width: TOWER.size, height: TOWER.height, depth: TOWER.size } },
+    { asset: 'alley/ladder', at: [TOWER.x, 0, TOWER_FACE_Z], yaw: Math.PI, params: { bottom: 0.2, top: TOWER.height, doorway: false } },
+
     // Thin shapes: two lamps with their arms toward each other, and a cable
     // hanging between the tops of their poles.
     { asset: 'lamp-post', at: [-4, 0, -15] },
@@ -101,6 +115,10 @@ export default {
   ],
 
   spawns,
+
+  ladders: [
+    { name: 'tower', at: [TOWER.x, 0, TOWER_FACE_Z - RUNGS_OUT], yaw: 0, width: 0.8, height: TOWER.height },
+  ],
 
   // Places a test or a screenshot can refer to by name. y is the ground there.
   points: {
@@ -111,6 +129,8 @@ export default {
     alley: { x: 12, y: 0, z: ALLEY_Z },
     'kiosk-door': { x: -8.5, y: 0, z: -7.5 },
     lamps: { x: 0, y: 0, z: -13 },
+    'tower-ladder': { x: TOWER.x, y: 0, z: TOWER_FACE_Z - 1 },
+    'tower-roof': { x: TOWER.x, y: TOWER.height, z: TOWER.z },
   },
 
   cameraViews: [
@@ -122,5 +142,6 @@ export default {
     { name: 'kiosk', position: [-3, 4, -2], target: [-11, 1.5, -10] },
     { name: 'boulders', position: [0, 3, 0], target: [4.8, 0.5, -4] },
     { name: 'lamps', position: [0, 3, -5], target: [0, 3, -15] },
+    { name: 'tower', position: [10, 4, -19], target: [TOWER.x, 1.5, TOWER_FACE_Z] },
   ],
 }

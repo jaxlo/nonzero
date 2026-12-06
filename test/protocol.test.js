@@ -7,7 +7,7 @@ import {
   EMOTES, buildEmoteMessage, buildEmoteRelayMessage,
 } from '../src/shared/protocol.js'
 
-const validInput = { type: 'input', seq: 7, forward: true, backward: false, left: false, right: true, yaw: 1.5, reset: false }
+const validInput = { type: 'input', seq: 7, forward: true, backward: false, left: false, right: true, yaw: 1.5, reset: false, jump: false }
 
 test('a well-formed input message round-trips through the builder and parser', () => {
   const parsed = parseClientMessage(JSON.stringify(buildInputMessage(validInput)))
@@ -16,13 +16,15 @@ test('a well-formed input message round-trips through the builder and parser', (
 
 test('missing booleans become false; only literal true counts as true', () => {
   const parsed = parseClientMessage(JSON.stringify({ type: 'input', seq: 1, yaw: 0, forward: 'true', right: 1 }))
-  assert.deepEqual(parsed, { type: MSG.INPUT, seq: 1, forward: false, backward: false, left: false, right: false, yaw: 0, reset: false })
+  assert.deepEqual(parsed, { type: MSG.INPUT, seq: 1, forward: false, backward: false, left: false, right: false, yaw: 0, reset: false, jump: false })
 })
 
-test('reset is accepted only when literally true', () => {
-  assert.equal(parseClientMessage(JSON.stringify({ ...validInput, reset: true })).reset, true)
-  assert.equal(parseClientMessage(JSON.stringify({ ...validInput, reset: 1 })).reset, false)
-  assert.equal(parseClientMessage(JSON.stringify({ ...validInput, reset: 'true' })).reset, false)
+test('reset and jump are accepted only when literally true', () => {
+  for (const flag of ['reset', 'jump']) {
+    assert.equal(parseClientMessage(JSON.stringify({ ...validInput, [flag]: true }))[flag], true)
+    assert.equal(parseClientMessage(JSON.stringify({ ...validInput, [flag]: 1 }))[flag], false)
+    assert.equal(parseClientMessage(JSON.stringify({ ...validInput, [flag]: 'true' }))[flag], false)
+  }
 })
 
 test('inputs with a bad seq are rejected', () => {
@@ -80,10 +82,13 @@ test('only the name and the hash of a level go on the wire, never its geometry',
 })
 
 test('the state encoder gives byte for byte the message JSON.stringify would, for every ack', () => {
-  const shared = { tick: 42, serverTime: 1234.5678, players: { 1: { x: 1.5, y: 1.02, z: -3, vx: 0, vy: -0.25, vz: 6, yaw: 3.14 }, 7: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0 } } }
+  const shared = { tick: 42, serverTime: 1234.5678, players: { 1: { x: 1.5, y: 1.02, z: -3, vx: 0, vy: -0.25, vz: 6, yaw: 3.14 }, 7: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0 } },
+    ball: { x: 0, y: 0.11, z: 2, vx: 3.5, vy: 0, vz: -1, qx: 0, qy: 0.6, qz: 0, qw: 0.8, wx: 1, wy: 0, wz: 2, air: false } }
   const encode = stateMessageEncoder(shared)
   for (const ack of [-1, 0, 17, 123456]) {
     assert.equal(encode(ack), JSON.stringify(buildStateMessage({ ...shared, ack })))
   }
-  assert.equal(stateMessageEncoder({ tick: 0, serverTime: 0, players: {} })(-1), JSON.stringify(buildStateMessage({ tick: 0, serverTime: 0, ack: -1, players: {} })))
+  const empty = { tick: 0, serverTime: 0, players: {}, ball: shared.ball }
+  assert.equal(stateMessageEncoder(empty)(-1), JSON.stringify(buildStateMessage({ ...empty, ack: -1 })))
+  assert.deepEqual(JSON.parse(encode(5)).ball, shared.ball, 'the ball goes out as it came in')
 })

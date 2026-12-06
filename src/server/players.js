@@ -45,8 +45,10 @@ import { createInputQueue } from './input-queue.js'
  * @param {() => number} [options.random]          defaults to Math.random; tests can seed it.
  *   Per player it is drawn for the colour, then the spawn point, then the skin tone.
  * @param {{x:number, y:number, z:number}[]} [options.spawns]  the level's spawn points (y is the ground); none by default
+ * @param {(body: import('@dimforge/rapier3d-compat').RigidBody) => void} [options.onCharacter]  called with each
+ *   new character's body; game.js gives it the ball's foot (server/ball.js)
  */
-export function createPlayersRegistry(world, { log = console.log, random = Math.random, spawns = [] } = {}) {
+export function createPlayersRegistry(world, { log = console.log, random = Math.random, spawns = [], onCharacter = () => {} } = {}) {
   const players = new Map() // id -> Player
   let nextPlayerId = 1
   const usedColors = new Set() // so two players present at once never share a color
@@ -80,6 +82,7 @@ export function createPlayersRegistry(world, { log = console.log, random = Math.
       // does not move the character, so it waits at the spawn point in
       // exactly the state the client will start predicting from.
       const character = createCharacter(world, spawn.x, spawn.y, spawn.z)
+      onCharacter(character.body)
       const player = { id, color, skin, spawn, character, ws, inputs: createInputQueue() }
       players.set(id, player)
       log(`[server] Player ${id} connected (color ${color}, skin ${skin}), ${players.size} online`)

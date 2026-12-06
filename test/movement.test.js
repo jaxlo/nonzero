@@ -1,13 +1,15 @@
 // Tests for the movement code (src/shared/movement.js) on the flat floor,
 // against a real Rapier world: top speed, bounded acceleration, braking,
-// gravity and determinism. Slopes, steps and ledges are in character.test.js.
+// gravity, the jump and determinism. Slopes, steps and ledges are in
+// character.test.js, and so are jumps at walls.
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { initRapier, createPhysicsWorld, createCharacter, getCharacterState } from '../src/shared/physics.js'
 import { applyMovementInput, isGrounded } from '../src/shared/movement.js'
 import { createEmptyInput } from '../src/shared/input.js'
+import { createInputQueue } from '../src/server/input-queue.js'
 import {
-  MOVEMENT_SPEED, MOVEMENT_ACCELERATION, FIXED_DT, TICK_RATE_HZ, GRAVITY,
+  MOVEMENT_SPEED, MOVEMENT_ACCELERATION, FIXED_DT, TICK_RATE_HZ, GRAVITY, JUMP_SPEED, CLIMB_SPEED,
   PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT, CHARACTER_SKIN,
 } from '../src/shared/constants.js'
 
@@ -124,4 +126,105 @@ test('two worlds given the same inputs end bit-for-bit in the same place', () =>
   assert.deepEqual(getCharacterState(a.character), getCharacterState(b.character))
   assert.notEqual(getCharacterState(a.character).x, 0, 'and they did move')
   a.world.free(); b.world.free()
+})
+
+// The jump (design.md D23, JUMP_SPEED in shared/constants.js). "Grounded" is
+// vy === 0, so no tick of a jump may have a vertical velocity of exactly 0.
+// The velocity is a plain JS number (a double) and changes by exactly the
+// operation movement.js performs, so this runs the same sums; the move
+// vy * FIXED_DT goes to Rapier, which keeps positions as 32-bit floats, and
+// that is what Math.fround reproduces for the discrete peak.
+test('no tick of a jump has a vertical velocity of exactly 0, and the discrete peak is 0.6 m', () => {
+  let vy = JUMP_SPEED
+  let feet = 0
+  let peak = 0
+  let nearestToZero = Infinity
+  for (let k = 1; k <= 3 * TICK_RATE_HZ; k++) {
+    vy += GRAVITY.y * FIXED_DT // movement.js, step 4
+    assert.notEqual(vy, 0, `vy is exactly 0 on tick ${k}`)
+    assert.notEqual(Math.fround(vy), 0, `vy rounds to 0 in 32 bits on tick ${k}`)
+    nearestToZero = Math.min(nearestToZero, Math.abs(vy))
+    feet = Math.fround(feet + Math.fround(vy * FIXED_DT))
+    peak = Math.max(peak, feet)
+  }
+  assert.ok(nearestToZero > 0.001, `the nearest tick to vy = 0 is ${nearestToZero} m/s`)
+  assert.ok(Math.abs(peak - 0.6) < 0.002, `discrete peak ${peak}`)
+  assert.ok(peak < 1.1 - 0.5 * (1 - Math.SQRT1_2) - 0.3, 'at least 0.3 m under the height from which a 1.1 m railing could be ridden up')
+})
+
+// A climber who steps off the side of a ladder while climbing (W with A or
+// D) rises on at CLIMB_SPEED with gravity (shared/movement.js, "Ladders"),
+// so the same must hold for it.
+test('no tick after leaving a ladder while climbing has a vertical velocity of exactly 0', () => {
+  let vy = CLIMB_SPEED
+  let nearestToZero = Infinity
+  for (let k = 1; k <= 3 * TICK_RATE_HZ; k++) {
+    vy += GRAVITY.y * FIXED_DT
+    assert.notEqual(Math.fround(vy), 0, `vy rounds to 0 in 32 bits on tick ${k}`)
+    nearestToZero = Math.min(nearestToZero, Math.abs(vy))
+  }
+  assert.ok(nearestToZero > 0.01, `the nearest tick to vy = 0 is ${nearestToZero} m/s`)
+})
+
+test('a jump on the flat floor rises 0.6 m, lands after 20 ticks and stands still again', () => {
+  const { world, character } = standingPlayer()
+  const ground = character.body.translation().y
+  let peak = ground
+  let airborne = 0
+  for (let t = 0; t < 2 * TICK_RATE_HZ; t++) {
+    applyMovementInput(character, { ...createEmptyInput(t), jump: t === 0 })
+    world.step()
+    peak = Math.max(peak, character.body.translation().y)
+    if (!isGrounded(character)) {
+      airborne++
+      assert.notEqual(character.velocity.y, 0)
+    }
+  }
+  assert.ok(Math.abs(peak - ground - 0.6) < 0.002, `rose ${peak - ground} m`)
+  // 20, not the 22 of the sums above: a falling player lands as soon as the
+  // ground is within one skin below the capsule, a little before the feet
+  // would have reached it.
+  assert.equal(airborne, 20, 'ticks in the air')
+  assert.equal(isGrounded(character), true)
+  // To the sweep's precision (CHARACTER_SNAP_TOLERANCE): measured 0.01 mm.
+  assert.ok(Math.abs(character.body.translation().y - ground) < 1e-3, 'landed at the height it took off from')
+  // And standing still again is a fixed point.
+  const rest = getCharacterState(character)
+  run(world, character, 30, {})
+  assert.deepEqual(getCharacterState(character), rest)
+  world.free()
+})
+
+test('a jump in the air does nothing, and a held input cannot jump again on landing', () => {
+  // The player drops from half a metre up. Space is pressed on the tick of
+  // the landing, which is too early: the player is still in the air when the
+  // tick starts. Then the packets stop and the server holds that input
+  // (server/input-queue.js) for the next ticks, when the player stands.
+  // Were the held copy to keep its jump, it would jump on the server and on
+  // no client.
+  const world = createPhysicsWorld()
+  const dropFrom = restingY + 0.5
+  // A dry run finds the tick that ends on the ground.
+  const twin = createCharacter(world, 0, dropFrom, 0)
+  let landing = 0
+  while (true) {
+    run(world, twin, 1, {})
+    if (isGrounded(twin) && landing > 0) break
+    landing++
+  }
+  const character = createCharacter(world, 3, dropFrom, 0)
+  const queue = createInputQueue({ bufferTarget: 1 })
+  let highest = -Infinity
+  for (let t = 0; t < TICK_RATE_HZ; t++) {
+    if (t <= landing) queue.push({ ...createEmptyInput(t), jump: t === landing })
+    const input = queue.next()
+    applyMovementInput(character, input)
+    world.step()
+    if (t === landing) assert.equal(isGrounded(character), true, 'the jump input was the landing tick')
+    if (t > landing) highest = Math.max(highest, character.body.translation().y)
+  }
+  assert.ok(queue.stats.held > 0, 'the server held the jump input')
+  assert.ok(highest < restingY + 0.01, `the player rose to ${highest}`)
+  assert.equal(isGrounded(character), true)
+  world.free()
 })

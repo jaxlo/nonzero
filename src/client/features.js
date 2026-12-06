@@ -74,6 +74,8 @@
 //   dayStart()      server time at which a day began, from the welcome
 //                   message; null until it has arrived (shared/daytime.js)
 //   avatars         what draws every player (client/avatars.js)
+//   ball            the soccer ball as the server last sent it; ball.current()
+//                   gives it extrapolated to now, or null (client/ball.js)
 //   onFrame(fn)     have fn({ frameMs, simMs, sceneMs, renderMs }) called at
 //                   the start of every frame, before anything is drawn, with
 //                   the timings of the frame that just ended. For work that

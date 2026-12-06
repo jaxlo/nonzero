@@ -1,12 +1,14 @@
-// shared/level.js: welding a triangle soup, the level's fingerprint, and the
-// conversion of a spawn point to a character position. How a character moves
+// shared/level.js: welding a triangle soup, the level's fingerprint, the
+// conversion of a spawn point to a character position, and the ladders. How a character moves
 // on a mesh level is covered by test/character.test.js.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { weldTriangles, createLevel, spawnToCharacterPosition, levelMismatch } from '../src/shared/level.js'
+import { weldTriangles, createLevel, spawnToCharacterPosition, levelMismatch, ladderAt } from '../src/shared/level.js'
 import { FLAT_FLOOR } from '../src/shared/physics.js'
 import { encodeMesh, decodeMesh } from '../src/shared/mesh-format.js'
-import { PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SKIN } from '../src/shared/constants.js'
+import {
+  PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SKIN, LADDER_REACH, LADDER_PAST_RUNGS, LADDER_OVER_TOP,
+} from '../src/shared/constants.js'
 import { boxesToMesh } from './helpers/mesh-level.js'
 
 // A unit square in the ground plane as two triangles that share the diagonal
@@ -108,4 +110,46 @@ test('a client is told when its level is not the one the server announced', () =
   assert.match(levelMismatch({ name: yard.name, hash: yard.hash }, FLAT_FLOOR), /"testyard".*"flat-floor"/)
   // A server from before the welcome named its level.
   assert.match(levelMismatch(undefined, yard), /LEVEL MISMATCH/)
+})
+
+// A ladder facing +X (yaw 90 degrees): its foot at (10, 2, -4), the wall
+// beyond it at larger x, its right toward -Z (orientation.js: right is
+// forward x up).
+const LADDER = { name: 'test', at: [10, 2, -4], yaw: Math.PI / 2, width: 0.8, height: 5 }
+
+test('ladders are part of the level and of its hash; a level without them keeps the hash it had', () => {
+  const withLadder = createLevel({ name: 'x', mesh: mesh(SQUARE), ladders: [LADDER] })
+  const without = createLevel({ name: 'x', mesh: mesh(SQUARE) })
+  assert.deepEqual(withLadder.ladders, [LADDER])
+  assert.deepEqual(without.ladders, [])
+  assert.equal(without.hash, createLevel({ name: 'x', mesh: mesh(SQUARE), ladders: [] }).hash)
+  assert.notEqual(withLadder.hash, without.hash)
+  const taller = createLevel({ name: 'x', mesh: mesh(SQUARE), ladders: [{ ...LADDER, height: 5.01 }] })
+  assert.notEqual(taller.hash, withLadder.hash, 'any number of a ladder counts')
+  const renamed = createLevel({ name: 'x', mesh: mesh(SQUARE), ladders: [{ ...LADDER, name: 'other' }] })
+  assert.equal(renamed.hash, withLadder.hash, 'its name does not')
+  assert.throws(() => createLevel({ name: 'x', mesh: mesh(SQUARE), ladders: [{ ...LADDER, at: [1, 2] }] }), /a ladder needs/)
+  assert.throws(() => createLevel({ name: 'x', mesh: mesh(SQUARE), ladders: [{ ...LADDER, width: 0 }] }), /a ladder needs/)
+  assert.throws(() => createLevel({ name: 'x', mesh: mesh(SQUARE), ladders: {} }), /ladders must be a list/)
+})
+
+test('ladderAt finds the ladder whose volume holds the feet and the middle of a capsule, and nothing outside it', () => {
+  const standing = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
+  // A capsule whose feet are `up` above the foot, `ahead` toward the wall
+  // from the rungs and `across` to the ladder's right.
+  const at = (ahead, up, across = 0) => ladderAt([LADDER], { x: 10 + ahead, y: 2 + up + standing, z: -4 - across })
+  assert.equal(at(-0.3, 0), LADDER, 'standing at the foot')
+  assert.equal(at(-0.3, -CHARACTER_SKIN / 2), LADDER, 'standing a hair low')
+  assert.equal(at(-0.3, 2.5), LADDER, 'half way up')
+  assert.equal(at(-0.3, 5), LADDER, 'feet at the top floor')
+  assert.equal(at(-0.3, 5 + LADDER_OVER_TOP - 0.001), LADDER, 'over the top, where W carries the climber onto the floor')
+  assert.equal(at(-0.3, 5 + LADDER_OVER_TOP + 0.01), null, 'above the top')
+  assert.equal(at(-0.3, -0.05), null, 'below the foot')
+  assert.equal(at(-LADDER_REACH + 0.001, 1), LADDER)
+  assert.equal(at(-LADDER_REACH - 0.01, 1), null, 'too far back')
+  assert.equal(at(LADDER_PAST_RUNGS - 0.001, 1), LADDER)
+  assert.equal(at(LADDER_PAST_RUNGS + 0.01, 1), null, 'past the rungs')
+  assert.equal(at(-0.3, 1, 0.399), LADDER)
+  assert.equal(at(-0.3, 1, -0.41), null, 'beside it')
+  assert.equal(ladderAt([], { x: 10, y: 3, z: -4 }), null)
 })

@@ -45,8 +45,27 @@
 // A level that is not a mesh (the flat floor, a box level in a test; see
 // shared/physics.js) is identified the same way, by a name and a fixed word
 // in place of the hash, so the comparison needs no special case.
+//
+// Ladders
+// -------
+// A level also carries its ladders (design.md D28), from the `ladders` of
+// `<name>.json`: { name, at: [x, y, z], yaw, width, height } in world metres.
+// `at` is the foot, the middle of the bottom rung line at the height of the
+// floor the climb starts from; `yaw` is the way a climber FACES (toward the
+// rungs and the wall); `height` reaches from `at` to the floor the ladder
+// delivers onto. Being on a ladder is not something a player remembers: it is
+// ladderAt(ladders, position), a function of where the capsule is, as
+// "standing" is a function of the vertical velocity. So the ladders change
+// how a position moves, exactly like the triangles do, and they are part of
+// the hash: a client with other ladders than the server is told LEVEL
+// MISMATCH instead of being corrected on every rung.
 
-import { PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SKIN } from './constants.js'
+import {
+  PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SKIN, LADDER_REACH, LADDER_PAST_RUNGS, LADDER_OVER_TOP,
+} from './constants.js'
+import { getBasis } from './orientation.js'
+
+const STANDING_CENTRE = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
 
 /**
  * @typedef {object} MeshLevel
@@ -55,7 +74,10 @@ import { PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SKIN } fro
  * @property {Float32Array} vertices   x, y, z per vertex
  * @property {Uint32Array} indices     three vertex numbers per triangle
  * @property {{x:number, y:number, z:number, yaw:number}[]} spawns  where players appear; y is the height of the ground (the feet)
+ * @property {Ladder[]} ladders  the climbable ladders (see "Ladders")
  * @property {{ min:number[], max:number[] }} bounds  the box around all vertices
+ * @property {{ [name:string]: {x:number, y:number, z:number} }} points  the scene's named places; only the
+ *   server reads one ('ball-spot', server/ball.js), and since none moves a player they are not in the hash
  */
 
 /**
@@ -106,11 +128,76 @@ function fnv1a(hash, words) {
   return hash >>> 0
 }
 
-function hashGeometry(vertices, indices) {
+function hashLevel(vertices, indices, ladders) {
   // The vertices are hashed by their bit patterns: the same buffer seen as
-  // unsigned integers. 0x811c9dc5 is FNV's standard starting value.
+  // unsigned integers. 0x811c9dc5 is FNV's standard starting value. The
+  // ladders' numbers follow as 64-bit floats, the same way; with no ladders
+  // nothing is added, so a level without them keeps the hash it had before
+  // there were ladders. Their names do not move anybody and are left out.
   const bits = new Uint32Array(vertices.buffer, vertices.byteOffset, vertices.length)
-  return fnv1a(fnv1a(0x811c9dc5, bits), indices).toString(16).padStart(8, '0')
+  const numbers = new Float64Array(ladders.flatMap(({ at, yaw, width, height }) => [...at, yaw, width, height]))
+  return fnv1a(fnv1a(fnv1a(0x811c9dc5, bits), indices), new Uint32Array(numbers.buffer)).toString(16).padStart(8, '0')
+}
+
+/**
+ * @typedef {object} Ladder
+ * @property {string} name
+ * @property {number[]} at      [x, y, z] of the foot
+ * @property {number} yaw       the way a climber faces
+ * @property {number} width     across the ladder
+ * @property {number} height    from the foot to the top exit's floor
+ */
+
+/**
+ * The ladders of a scene's JSON, checked: each needs a numeric foot, yaw,
+ * and a width and height above 0. Throws a sentence otherwise.
+ */
+function readLadders(name, ladders) {
+  if (!Array.isArray(ladders)) throw new Error(`level "${name}": ladders must be a list`)
+  return ladders.map((l) => {
+    const good = Array.isArray(l?.at) && l.at.length === 3 && [...l.at, l.yaw].every(Number.isFinite) && l.width > 0 && l.height > 0
+    if (!good) throw new Error(`level "${name}": a ladder needs at: [x, y, z], yaw, and width and height above 0`)
+    return { name: String(l.name ?? ''), at: [...l.at], yaw: l.yaw, width: l.width, height: l.height }
+  })
+}
+
+/**
+ * The ladder whose climb volume holds a capsule centred at `position`, or
+ * null. The volume (design.md D28) is `width` wide, from the foot up to
+ * `height` (and LADDER_OVER_TOP) above it, and reaches LADDER_REACH from the rungs back toward the
+ * climber and LADDER_PAST_RUNGS past them toward the wall. What is measured
+ * against it is the middle of the capsule across, and the FEET up and down
+ * (the centre less a standing capsule's height), from the foot to
+ * LADDER_OVER_TOP above `height`, the band where a climber is carried off
+ * the top. A player standing on the floor at the foot is on the ladder, and
+ * so is one standing on the very edge of the floor at the top, centre over
+ * the rungs; one a step further onto that floor is not. The feet may be
+ * CHARACTER_SKIN below the foot: a standing player hovers within
+ * millimetres of the floor, on either side of it.
+ *
+ * Pure, and cheap for a ladder far away (two subtractions). Movement calls
+ * it for every player every tick (shared/movement.js), and the client can
+ * call it to draw a remote player climbing, since it has the same level.
+ *
+ * @param {Ladder[]} ladders
+ * @param {{x:number, y:number, z:number}} position  the capsule's centre
+ * @returns {Ladder | null}
+ */
+export function ladderAt(ladders, position) {
+  for (const ladder of ladders) {
+    const [ax, ay, az] = ladder.at
+    const feet = position.y - STANDING_CENTRE - ay
+    if (feet < -CHARACTER_SKIN || feet > ladder.height + LADDER_OVER_TOP) continue
+    const dx = position.x - ax
+    const dz = position.z - az
+    const reach = LADDER_REACH + ladder.width / 2
+    if (Math.abs(dx) > reach || Math.abs(dz) > reach) continue
+    const { forward, right } = getBasis(ladder.yaw)
+    const ahead = dx * forward.x + dz * forward.z // toward the wall; the rungs are at 0
+    const across = dx * right.x + dz * right.z
+    if (ahead >= -LADDER_REACH && ahead <= LADDER_PAST_RUNGS && Math.abs(across) <= ladder.width / 2) return ladder
+  }
+  return null
 }
 
 /**
@@ -120,9 +207,11 @@ function hashGeometry(vertices, indices) {
  * @param {string} scene.name
  * @param {{ positions: Float32Array }} scene.mesh  the decoded `<name>.col.bin` (shared/mesh-format.js)
  * @param {{x:number, y:number, z:number, yaw?:number}[]} [scene.spawns]  the `spawns` of `<name>.json`
+ * @param {Ladder[]} [scene.ladders]  the `ladders` of `<name>.json`
+ * @param {object} [scene.points]  the `points` of `<name>.json`
  * @returns {MeshLevel}
  */
-export function createLevel({ name, mesh, spawns = [] }) {
+export function createLevel({ name, mesh, spawns = [], ladders = [], points = {} }) {
   const { vertices, indices } = weldTriangles(mesh.positions)
   if (indices.length === 0) throw new Error(`level "${name}": the collision mesh has no triangles`)
 
@@ -139,12 +228,16 @@ export function createLevel({ name, mesh, spawns = [] }) {
     if (![s?.x, s?.y, s?.z].every(Number.isFinite)) throw new Error(`level "${name}": a spawn point needs numeric x, y and z`)
   }
 
+  const checkedLadders = readLadders(name, ladders)
+
   return {
     name,
-    hash: hashGeometry(vertices, indices),
+    hash: hashLevel(vertices, indices, checkedLadders),
     vertices,
     indices,
     spawns: spawns.map((s) => ({ x: s.x, y: s.y, z: s.z, yaw: Number.isFinite(s.yaw) ? s.yaw : 0 })),
+    ladders: checkedLadders,
+    points,
     bounds: { min, max },
   }
 }
@@ -163,7 +256,7 @@ export function createLevel({ name, mesh, spawns = [] }) {
  * @returns {{x:number, y:number, z:number, yaw:number}}
  */
 export function spawnToCharacterPosition(spawn) {
-  return { x: spawn.x, y: spawn.y + PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN, z: spawn.z, yaw: spawn.yaw ?? 0 }
+  return { x: spawn.x, y: spawn.y + STANDING_CENTRE, z: spawn.z, yaw: spawn.yaw ?? 0 }
 }
 
 /**
