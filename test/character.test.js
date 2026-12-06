@@ -17,7 +17,7 @@ import { createEmptyInput } from '../src/shared/input.js'
 import { createPredictor } from '../src/client/prediction.js'
 import { TICK_RATE_HZ, FIXED_DT, GRAVITY, CHARACTER_STEP_HEIGHT, MOVEMENT_SPEED, CLIMB_SPEED } from '../src/shared/constants.js'
 import {
-  TEST_LEVEL, STANDING, OBSTACLE_Z, RAMP_X, STEEP_X, KERB_X, WALL_X, TOWER_X, TOWER_HEIGHT, TOWER_DEPTH,
+  TEST_LEVEL, STANDING, OBSTACLE_Z, RAMP_X, STEEP_X, KERB_X, WALL_X, TOWER_X, TOWER_HEIGHT, TOWER_DEPTH, TOWER_LADDER,
   PLATFORM_HEIGHT, PLATFORM_Z, PLATFORM_DEPTH, KERB_HEIGHT, WALL_HEIGHT,
 } from './helpers/level.js'
 import { createLevel, ladderAt } from '../src/shared/level.js'
@@ -72,13 +72,17 @@ const near = (actual, expected, tolerance, what) =>
 // 8 x 8 pieces (the ramps become 0.5 m by 1 m rectangles, the floor 5 m
 // squares), because a baked mesh is not two triangles per face. Nothing is
 // relaxed for the meshes: the assertions are the same lines of code.
+// TIGHT is the same level with the tower's ladder 0.07 m in front of its
+// face instead of 0.2 m: the rungs of the Sump's rain tank stand that close
+// to its collision box.
+const TIGHT_LADDERS = [{ ...TOWER_LADDER, at: [TOWER_X, 0, OBSTACLE_Z - 0.07] }]
 const VARIANTS = [
-  { on: 'boxes', LEVEL: TEST_LEVEL, FLOOR: FLAT_FLOOR },
-  { on: 'mesh', LEVEL: meshLevelFromBoxes(TEST_LEVEL.boxes, { ladders: TEST_LEVEL.ladders }), FLOOR: meshLevelFromBoxes(FLAT_FLOOR.boxes) },
-  { on: 'fine mesh', LEVEL: meshLevelFromBoxes(TEST_LEVEL.boxes, { topCells: 8, ladders: TEST_LEVEL.ladders }), FLOOR: meshLevelFromBoxes(FLAT_FLOOR.boxes, { topCells: 8 }) },
+  { on: 'boxes', LEVEL: TEST_LEVEL, FLOOR: FLAT_FLOOR, TIGHT: { ...TEST_LEVEL, ladders: TIGHT_LADDERS } },
+  { on: 'mesh', LEVEL: meshLevelFromBoxes(TEST_LEVEL.boxes, { ladders: TEST_LEVEL.ladders }), FLOOR: meshLevelFromBoxes(FLAT_FLOOR.boxes), TIGHT: meshLevelFromBoxes(TEST_LEVEL.boxes, { ladders: TIGHT_LADDERS }) },
+  { on: 'fine mesh', LEVEL: meshLevelFromBoxes(TEST_LEVEL.boxes, { topCells: 8, ladders: TEST_LEVEL.ladders }), FLOOR: meshLevelFromBoxes(FLAT_FLOOR.boxes, { topCells: 8 }), TIGHT: meshLevelFromBoxes(TEST_LEVEL.boxes, { topCells: 8, ladders: TIGHT_LADDERS }) },
 ]
 
-for (const { on, LEVEL, FLOOR } of VARIANTS) {
+for (const { on, LEVEL, FLOOR, TIGHT } of VARIANTS) {
   /** A character standing on the floor at z = 0 in the lane at `x`. */
   function standingIn(x) {
     const world = createPhysicsWorld(LEVEL)
@@ -582,6 +586,22 @@ for (const { on, LEVEL, FLOOR } of VARIANTS) {
     near(position(c).y, STANDING, 1e-3, 'down on the floor')
     assert.ok(position(c).z < OBSTACLE_Z - 3, `walked away from the foot (z = ${position(c).z})`)
     assert.ok(isGrounded(c))
+    world.free()
+  })
+
+  test(`${on}: S from the edge above a ladder whose rungs stand close to the wall climbs all the way down`, () => {
+    // Held LADDER_HOLD (0.3 m) behind these rungs, the capsule (radius 0.5)
+    // reaches 0.13 m into the tower, so on the way down its lower half
+    // rested on the roof's edge and the climber hung there, S held, forever
+    // (the Sump's rain tank). Going down, a climber is drawn back until the
+    // capsule's front is at the rungs instead, and slides off the edge.
+    const world = createPhysicsWorld(TIGHT)
+    const c = createCharacter(world, TOWER_X, ON_ROOF, OBSTACLE_Z - 0.02) // on the edge, over the rungs
+    run(c, IDLE, 0.2)
+    run(c, BACKWARD, 0.4)
+    assert.ok(position(c).y < ON_ROOF - 0.9, `stuck at the top: y = ${position(c).y}`)
+    run(c, BACKWARD, 1.5)
+    near(position(c).y, STANDING, 1e-3, 'down on the floor')
     world.free()
   })
 

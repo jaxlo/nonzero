@@ -135,7 +135,8 @@
 // them up and S down at CLIMB_SPEED, A and D along the ladder's width at the
 // same speed (left and right as seen by someone facing it, wherever the
 // camera looks), and with no key they hang still. While moving they are
-// drawn in to the ladder (LADDER_HOLD). There is no gravity on a ladder and
+// drawn in to the ladder (LADDER_HOLD); going down, only until the capsule's
+// front is at the rungs (see "The ends"). There is no gravity on a ladder and
 // no ground check, and the controller still keeps the capsule out of the
 // wall. W means up whichever way the player looks (design.md D28).
 // Nothing new is stored: whether a player climbs is decided afresh every
@@ -162,7 +163,13 @@
 //     the same: W presses the climber into the wall, and they hang there.
 //     Going down, a player standing on the very edge above a ladder is in
 //     its volume (S climbs down), and one who backs off the edge falls
-//     into it and is caught.
+//     into it and is caught. A climber going down is drawn back until the
+//     capsule's front is at the rungs (PLAYER_CAPSULE_RADIUS behind them),
+//     not to LADDER_HOLD: the rain tank's rungs stand 0.07 m in front of its
+//     collision box, and a capsule held at LADDER_HOLD reached 0.13 m into
+//     it, so its lower half rested on the tank's top edge and a climber
+//     holding S hung there for good (found walking the baked Sump in Node,
+//     scripts/walk.mjs). Drawn back, they slide off the edge.
 //   - Sideways: A or D carries the climber out of the volume's side, and
 //     they fall. That is the way to let go half way up.
 // Space on a ladder does nothing `DEFAULT`: a jump that pushed off would
@@ -263,7 +270,8 @@ function climbedLadder(character, from, input, basis) {
  * gravity, no ground check. While moving, the climber is also drawn toward
  * LADDER_HOLD behind the rungs, at up to CLIMB_SPEED, so someone who started
  * the climb at arm's length ends up against the ladder (and, for a ladder
- * on a wall, a hair off the wall). Over the top, W moves them forward
+ * on a wall, a hair off the wall); going down, only until the capsule's
+ * front is at the rungs. Over the top, W moves them forward
  * instead, level, onto the floor above. A climber who wants to go nowhere is not
  * moved at all, so hanging still is a fixed point without asking the
  * controller, which could nudge a capsule that touches the wall.
@@ -281,7 +289,10 @@ function climb(character, ladder, input, from) {
   // Over the top (the feet above `height`, in the LADDER_OVER_TOP band), W
   // carries the climber forward over the edge instead of further up.
   const overTop = up > 0 && from.y - STANDING_CENTRE - ladder.at[1] > ladder.height
-  const pull = overTop ? CLIMB_SPEED : Math.max(-CLIMB_SPEED, Math.min(CLIMB_SPEED, (-LADDER_HOLD - ahead) / FIXED_DT))
+  // Going down, drawn only as far in as the capsule's front at the rungs, so
+  // the edge of the floor above cannot hold the capsule (see "The ends").
+  const hold = up < 0 ? PLAYER_CAPSULE_RADIUS : LADDER_HOLD
+  const pull = overTop ? CLIMB_SPEED : Math.max(-CLIMB_SPEED, Math.min(CLIMB_SPEED, (-hold - ahead) / FIXED_DT))
   velocity.x = (right.x * side) * CLIMB_SPEED + forward.x * pull
   velocity.y = overTop ? 0 : up * CLIMB_SPEED
   velocity.z = (right.z * side) * CLIMB_SPEED + forward.z * pull
