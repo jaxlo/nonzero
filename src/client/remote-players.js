@@ -82,8 +82,7 @@ export function createRemotePlayers(avatars, clock) {
           console.warn(`[client] state mentions unknown player ${id}; using a placeholder color`)
           remote = createRemote(id, '#888888')
         }
-        // In the air means a vertical velocity that is not 0. Fake players
-        // (client/fake-players.js) send none and are always on the ground.
+        // In the air means a vertical velocity that is not 0.
         remote.snapshots.push({ t: state.serverTime, x: p.x, y: p.y, z: p.z, yaw: p.yaw, falling: Boolean(p.vy) })
         if (remote.snapshots.length > SNAPSHOT_MAX) remote.snapshots.shift()
       }

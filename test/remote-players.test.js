@@ -1,7 +1,7 @@
 // Remote players (src/client/remote-players.js) hand each player to the
 // avatars once per frame: where it is, which way it faces, and whether it is
-// in the air. The interpolation itself is covered by acceptance.test.js and
-// fake-players.test.js; this file checks what reaches the drawing side, with
+// in the air. The interpolation itself is covered by acceptance.test.js;
+// this file checks what reaches the drawing side, with
 // a stand-in for client/avatars.js that records the calls.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

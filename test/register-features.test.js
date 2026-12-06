@@ -6,10 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { createAvatars } from '../src/client/avatars.js'
 import { createFeatures } from '../src/client/features.js'
-import { registerFakePlayers } from '../src/client/fake-players.js'
-import { createRemotePlayers } from '../src/client/remote-players.js'
 import { registerWireframe } from '../src/client/renderer.js'
 import { registerResolution } from '../src/client/resolution.js'
 import { registerCollisionView } from '../src/client/collision-view.js'
@@ -84,23 +81,6 @@ test('wireframe: the feature switches the scene\'s override material on and off'
   assert.equal(scene.overrideMaterial.wireframe, true)
   context.features.set('wireframe', false)
   assert.equal(scene.overrideMaterial, null)
-})
-
-test('fakePlayers: the feature sets how many fakes the remote players hold', (t) => {
-  const clock = { serverNow: () => 100, isSynced: () => true }
-  const remotePlayers = createRemotePlayers(createAvatars(new THREE.Scene(), null), clock)
-  const { context } = contextWith({ remotePlayers, clock })
-  registerFakePlayers(context)
-  t.after(() => context.features.set('fakePlayers', 0)) // stops the timer, or the test run would never end
-  assert.equal(remotePlayers.count(), 0)
-
-  // Fakes are added by a timer, ten times a second; mock it so the test does not wait.
-  t.mock.timers.enable({ apis: ['setInterval'] })
-  context.features.set('fakePlayers', 30)
-  t.mock.timers.tick(100)
-  assert.equal(remotePlayers.count(), 30)
-  context.features.set('fakePlayers', 10)
-  assert.equal(remotePlayers.count(), 10, 'the surplus is removed at once')
 })
 
 test('collisionMesh: the feature draws the triangles the physics world was given, and hides them again', () => {
