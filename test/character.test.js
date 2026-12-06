@@ -619,7 +619,18 @@ for (const { on, LEVEL, FLOOR, TIGHT } of VARIANTS) {
     run(c, FORWARD, 0.5)
     const high = position(c).y
     assert.ok(high > STANDING + 1, `climbed only to ${high}`)
-    run(c, { right: true }, 1.5)
+    // A alone (no W), with Space for the first ten ticks: whoever lets go is
+    // falling from the first tick off the ladder, so Space does not lift
+    // them above `high`.
+    let highest = 0
+    for (let t = 0; t < 1.5 * TICK_RATE_HZ; t++) {
+      tick(c, { right: true, jump: t < 10 }, t)
+      if (!ladderAt(LEVEL.ladders, position(c)) && position(c).y > STANDING + 0.1) {
+        assert.notEqual(c.velocity.y, 0, `standing in mid-air on tick ${t}`)
+      }
+      if (t < 10) highest = Math.max(highest, position(c).y)
+    }
+    assert.ok(highest <= high + 1e-6, `rose to ${highest} after letting go at ${high}`)
     near(position(c).y, STANDING, 1e-3, 'fell to the floor')
     assert.ok(position(c).x < TOWER_X - 1, `stepped off the side (x = ${position(c).x})`)
     world.free()

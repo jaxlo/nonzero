@@ -171,7 +171,10 @@
 //     holding S hung there for good (found walking the baked Sump in Node,
 //     scripts/walk.mjs). Drawn back, they slide off the edge.
 //   - Sideways: A or D carries the climber out of the volume's side, and
-//     they fall. That is the way to let go half way up.
+//     they fall. That is the way to let go half way up. With A or D alone
+//     the climb leaves velocity.y at one tick of gravity, not 0, so the
+//     player who lets go is falling, not standing in mid-air (where Space
+//     would have jumped them 0.6 m up; found with scripts/walk.mjs).
 // Space on a ladder does nothing `DEFAULT`: a jump that pushed off would
 // land back in the volume a tick later and be caught, unless being on a
 // ladder were remembered, and that would be new motion state. A jump at the
@@ -297,6 +300,11 @@ function climb(character, ladder, input, from) {
   velocity.y = overTop ? 0 : up * CLIMB_SPEED
   velocity.z = (right.z * side) * CLIMB_SPEED + forward.z * pull
   const desired = { x: velocity.x * FIXED_DT, y: velocity.y * FIXED_DT, z: velocity.z * FIXED_DT }
+  // Moving only sideways, the climber leaves the volume with the velocity of
+  // the first tick of a fall, never exactly 0: vy === 0 is standing, and a
+  // player who let go in mid-air must not count as standing (or jump) on the
+  // next tick. Inside the volume the next tick overwrites it unread.
+  if (up === 0) velocity.y = GRAVITY.y * FIXED_DT
   return controllerMove(character, desired, from, false)
 }
 
