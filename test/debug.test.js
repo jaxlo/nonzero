@@ -56,6 +56,18 @@ test('script steps become whole ticks with keys, turn direction and reset', () =
   )
 })
 
+test('1 and 2 press an emote key once at the start of their step, and takeEmote() hands it over once', () => {
+  const input = createScriptedInput(parseDebugParams('?debug&script=-:0.1,1:0.1,w2:0.1').script) // 3 ticks each
+  input.start(0)
+  const taken = []
+  for (let seq = 0; seq < 10; seq++) {
+    input.sample(seq)
+    taken.push(input.takeEmote())
+  }
+  assert.deepEqual(taken, [null, null, null, 'wave', null, null, 'pushups', null, null, null])
+  assert.throws(() => parseDebugParams('?debug&script=3:1'), /script step/)
+})
+
 test('a script does nothing until start() and stands still after its last step', () => {
   const input = createScriptedInput(parseDebugParams('?debug&script=w:0.1').script) // 3 ticks
   assert.equal(input.sample(0).forward, false, 'not started')

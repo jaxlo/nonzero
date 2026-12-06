@@ -19,6 +19,9 @@
 //   w a s d   the movement keys
 //   q e       turn left / right at TURN_RATE (stands in for the mouse)
 //   r         press R (respawn) once, at the start of the step
+//   j         press Space (a jump) once, at the start of the step
+//   1 2       press an emote key once, at the start of the step: 1 waves,
+//             2 does push-ups (EMOTES in shared/protocol.js, design.md D27)
 //   -         nothing: stand still
 //
 // The scripted input has the same interface as the real one (client/input.js)
@@ -31,6 +34,7 @@
 // asked for.
 
 import { TICK_RATE_HZ, FIXED_DT } from '../shared/constants.js'
+import { EMOTES } from '../shared/protocol.js'
 
 // How fast q and e turn the player: a quarter turn per second, so `e:1` is
 // "face right" and `wq:4` walks one full circle.
@@ -64,8 +68,8 @@ function parseCamera(text) {
 
 function parseScript(text) {
   return text.split(',').map((part) => {
-    const match = /^([wasdqerj]+|-):(\d+(?:\.\d+)?)$/.exec(part)
-    if (!match) throw new Error(`script step must look like "wq:1.5" (letters w a s d q e r j, or -), got "${part}"`)
+    const match = /^([wasdqerj12]+|-):(\d+(?:\.\d+)?)$/.exec(part)
+    if (!match) throw new Error(`script step must look like "wq:1.5" (letters w a s d q e r j 1 2, or -), got "${part}"`)
     const [, letters, seconds] = match
     const step = {
       // At least one tick, so `r:0` still presses R.
@@ -73,6 +77,8 @@ function parseScript(text) {
       forward: false, backward: false, left: false, right: false,
       reset: letters.includes('r'),
       jump: letters.includes('j'),
+      // The emote of the last digit in the step, or null.
+      emote: [...letters].reverse().map((letter) => EMOTES[Number(letter) - 1]).find(Boolean) ?? null,
       // +1 turns left: yaw grows counter-clockwise seen from above, which is
       // also what moving the mouse to the left does in client/input.js.
       turn: (letters.includes('q') ? 1 : 0) - (letters.includes('e') ? 1 : 0),
@@ -96,6 +102,7 @@ export function createScriptedInput(steps) {
   let index = 0       // which step is playing
   let ticksInto = 0   // ticks of that step already sampled
   let yaw = 0
+  let emote = null    // pressed at the start of a step, until takeEmote() collects it
 
   return {
     /**
@@ -127,6 +134,7 @@ export function createScriptedInput(steps) {
       snapshot.yaw = yaw
       snapshot.reset = step.reset && ticksInto === 0 // one-shot, like a key press
       snapshot.jump = step.jump && ticksInto === 0
+      if (step.emote && ticksInto === 0) emote = step.emote
 
       ticksInto++
       if (ticksInto >= step.ticks) {
@@ -138,6 +146,11 @@ export function createScriptedInput(steps) {
 
     getYaw() { return yaw },
     getPitch() { return 0 },
-    takeEmote() { return null }, // a script plays no emotes
+    /** The emote a step pressed (once, like a key), or null; as client/input.js. */
+    takeEmote() {
+      const taken = emote
+      emote = null
+      return taken
+    },
   }
 }
