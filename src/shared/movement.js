@@ -109,9 +109,15 @@
 //     steep, so a capsule rising against the top edge of a wall slid up its
 //     round bottom, up to 0.5 m higher than the jump: a 1.1 m wall was
 //     exactly at the limit. When a rising move ends more than
-//     JUMP_RIDE_TOLERANCE higher than the jump alone would take it, it is
-//     asked for again straight up: the player rises beside the edge and
-//     comes over it only if the jump is high enough.
+//     JUMP_RIDE_TOLERANCE higher than the jump alone would take it AND
+//     touched a surface steeper than CHARACTER_MAX_CLIMB_ANGLE, it is asked
+//     for again straight up: the player rises beside the edge and comes over
+//     it only if the jump is high enough. The steepness test is what lets a
+//     jump up a ramp keep going: the slope lifts a rising capsule too, and
+//     without the test that counted as a ride, and the player hung in the
+//     air for 7 of the jump's 11 rising ticks (2.3 m lost on the 30 degree
+//     ramp). A rule on height gained per distance moved instead let edges
+//     through: sliding up a steep face also moves the capsule forward.
 // What is left is what the design expects of a 0.6 m jump plus the step
 // height: a falling capsule whose bottom catches the top edge of a block
 // "stands" on it (any upward-facing hit is ground) and may step 0.35 m from
@@ -173,6 +179,7 @@ import {
   MOVEMENT_SPEED, MOVEMENT_ACCELERATION, FIXED_DT, GRAVITY, JUMP_SPEED,
   CHARACTER_SKIN, CHARACTER_SNAP_DISTANCE, CHARACTER_STEP_HEIGHT, CHARACTER_STEP_MIN_WIDTH,
   PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SNAP_TOLERANCE, CHARACTER_GROUND_MIN_NORMAL_Y,
+  CHARACTER_MAX_CLIMB_ANGLE,
 } from './constants.js'
 
 const LEVEL_ONLY = RAPIER.QueryFilterFlags.ONLY_FIXED
@@ -183,6 +190,24 @@ const STANDING_CENTRE = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHA
 // it counts as riding up an edge (see "Jumping"). 1 mm: far above rounding,
 // far below the centimetres a ride adds per tick.
 const JUMP_RIDE_TOLERANCE = 0.001
+// The steepest surface a player may climb, as the y of its normal: a rising
+// move that touched anything steeper than this was riding up an edge.
+const MIN_CLIMB_NORMAL_Y = Math.cos(CHARACTER_MAX_CLIMB_ANGLE)
+
+/**
+ * True when the controller's last move rose further than the jump alone,
+ * and touched a surface too steep to climb on the way: it rode up an edge
+ * (see "Jumping"). Rising along a walkable slope also gains height, but
+ * every surface it touches is within the climb angle.
+ */
+function rodeUpAnEdge(character, from, next, desired) {
+  if (next.y - from.y <= desired.y + JUMP_RIDE_TOLERANCE) return false
+  const { controller } = character
+  for (let i = 0; i < controller.numComputedCollisions(); i++) {
+    if (controller.computedCollision(i).normal1.y < MIN_CLIMB_NORMAL_Y) return true
+  }
+  return false
+}
 
 /** True while the character stands on something. See "Staying on the ground". */
 export function isGrounded(character) {
@@ -309,7 +334,7 @@ export function applyMovementInput(character, input) {
   const desired = { x: velocity.x * FIXED_DT, y: wasGrounded ? 0 : velocity.y * FIXED_DT, z: velocity.z * FIXED_DT }
   const from = body.translation()
   let next = controllerMove(character, desired, from, wasGrounded)
-  if (velocity.y > 0 && next.y - from.y > desired.y + JUMP_RIDE_TOLERANCE) {
+  if (velocity.y > 0 && rodeUpAnEdge(character, from, next, desired)) {
     next = controllerMove(character, { x: 0, y: desired.y, z: 0 }, from, false)
   }
   let ground = groundBelow(character, next, rotation, wasGrounded)

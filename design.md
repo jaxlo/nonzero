@@ -783,8 +783,11 @@ unless a line says `DEFAULT`. They are built on branch `overnight/2`.
     limit, and 1.05 m walls were cleared from 46 of 72 directions); and
     auto-step worked in the air (another 0.35 m). Now a rising player gets
     no ground check, auto-step is off in the air, and a rising move that
-    ends more than 1 mm higher than the jump is asked for again straight up
-    (`shared/movement.js`, "Jumping"). Measured after: the highest a player
+    ends more than 1 mm higher than the jump, having touched a surface
+    steeper than the 45 degree climb angle, is asked for again straight up
+    (`shared/movement.js`, "Jumping"). The steepness condition was added by
+    the review: without it a jump while walking up a 30 degree ramp stalled
+    the player in mid-air for 7 ticks (2.3 m lost over 20 ticks). Measured after: the highest a player
     reaches beside a 1.1 m or 0.95 m wall is the plain jump (centre +0.602
     m), never over it; 0.9 m blocks are still reached from most directions,
     by catching the top edge on the way down and auto-stepping from it. So

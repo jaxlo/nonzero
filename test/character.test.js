@@ -99,6 +99,24 @@ for (const { on, LEVEL, FLOOR } of VARIANTS) {
     c.world.free()
   })
 
+  test(`${on}: a jump while walking up the 30 degree ramp keeps the player moving`, () => {
+    // A rising capsule pressed against the slope is lifted by it as well as
+    // by the jump; that is climbing, not riding an edge (shared/movement.js,
+    // "Jumping"), and must not stop the player in mid-air.
+    const distances = [false, true].map((jump) => {
+      const c = standingIn(RAMP_X)
+      run(c, FORWARD, 0.9) // onto the ramp, at full speed
+      const z0 = position(c).z
+      for (let t = 0; t < 20; t++) tick(c, { ...FORWARD, jump: jump && t === 0 }, t)
+      const z = position(c).z - z0
+      c.world.free()
+      return z
+    })
+    // 20 ticks at full speed on the slope: 4.3 m measured walking. Before the
+    // rule above, the jump stalled the player for 7 ticks and lost 2.3 m.
+    assert.ok(distances[1] > 0.95 * distances[0], `walked ${distances[0]} m, jumped ${distances[1]} m`)
+  })
+
   test(`${on}: a player at rest is a fixed point: on the floor after a diagonal walk, and on top of the kerb`, () => {
     const onFloor = createCharacter(createPhysicsWorld(FLOOR), 0, STANDING, 0) // the game's flat floor
     run(onFloor, { forward: true, yaw: 0.7 }, 1.5)
