@@ -79,3 +79,45 @@ test('a relayed emote starts when the render time reaches its server time, and m
   assert.deepEqual(frame(10.13).map((d) => d.emote ?? d.moving), ['wave', false], 'started, before the figure is drawn')
   assert.deepEqual(frame(10.15).map((d) => d.emote ?? d.moving), [false], 'started once')
 })
+
+test('a relayed emote waits for the remote to stop: the server stamps it before applying the inputs still queued', () => {
+  // The client sends an emote the frame it stops, but the server is still
+  // to apply the last inputs of the stop (server/input-queue.js keeps
+  // INPUT_BUFFER_TARGET of them), so at the stamp it is still slowing down.
+  const { clock, drawn, remotePlayers } = setup()
+  remotePlayers.addPlayer('7', '#ff0000')
+  const at = (x, vx) => ({ x, y: 1.02, z: 0, vx, vy: 0, vz: 0, yaw: 0 })
+  remotePlayers.onState({ serverTime: 10, players: { 7: at(0, 3) } }, 'me')
+  remotePlayers.onState({ serverTime: 10.1, players: { 7: at(0.2, 1) } }, 'me')
+  remotePlayers.onState({ serverTime: 10.2, players: { 7: at(0.25, 0) } }, 'me')
+  remotePlayers.onState({ serverTime: 10.3, players: { 7: at(0.25, 0) } }, 'me')
+  remotePlayers.startEmote('7', 'pushups', 10.05)
+  const frame = (renderTime) => {
+    drawn.length = 0
+    clock.t = renderTime + INTERPOLATION_DELAY
+    remotePlayers.update()
+    return drawn.map((d) => d.emote ?? d.moving)
+  }
+  assert.deepEqual(frame(10.06), [true], 'due, but still moving: not started')
+  assert.deepEqual(frame(10.15), [true])
+  assert.deepEqual(frame(10.21), ['pushups', false], 'started once it stands still')
+  assert.deepEqual(frame(10.25), [false], 'started once')
+})
+
+test('a relayed emote that never finds the remote standing is dropped', () => {
+  const { clock, drawn, remotePlayers } = setup()
+  remotePlayers.addPlayer('7', '#ff0000')
+  const at = (x) => ({ x, y: 1.02, z: 0, vx: 3, vy: 0, vz: 0, yaw: 0 })
+  remotePlayers.onState({ serverTime: 10, players: { 7: at(0) } }, 'me')
+  remotePlayers.onState({ serverTime: 11, players: { 7: at(3) } }, 'me')
+  remotePlayers.startEmote('7', 'wave', 10)
+  clock.t = 10.9 + INTERPOLATION_DELAY
+  remotePlayers.update()
+  // It stops long after: the old emote must not start now.
+  remotePlayers.onState({ serverTime: 11.1, players: { 7: { ...at(3), vx: 0 } } }, 'me')
+  remotePlayers.onState({ serverTime: 11.2, players: { 7: { ...at(3), vx: 0 } } }, 'me')
+  drawn.length = 0
+  clock.t = 11.15 + INTERPOLATION_DELAY
+  remotePlayers.update()
+  assert.deepEqual(drawn.map((d) => d.emote ?? d.moving), [false])
+})

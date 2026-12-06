@@ -895,6 +895,13 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
   from a browser: the remote push-ups lie on the floor, shoes and hands
   on it; the wave raises the right hand. The local key path is covered by
   unit tests only (a headless browser cannot press keys).
+  Fixed after review: the server stamps an emote when it arrives, but the
+  last inputs of the stop are still in its queue (2 ticks, up to 8), so a
+  player who pressed 1 just after stopping was still moving at the stamp
+  and every remote cancelled the emote at once. A remote now starts a
+  relayed emote at the first frame at or after its stamp where it stands
+  still, and drops it if that has not happened 0.5 s after the stamp
+  (`EMOTE_START_WINDOW` in `client/remote-players.js`) `DEFAULT`.
 
 ### D28. Ladders are climbable `DECIDED`
 

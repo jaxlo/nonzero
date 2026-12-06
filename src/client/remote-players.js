@@ -29,13 +29,23 @@
 //
 // EMOTES (design.md D27). The server relays another player's emote stamped
 // with the server time at which it arrived. startEmote() keeps it until the
-// remote's render time reaches that stamp and then starts it on the figure,
-// so it begins in step with the interpolated motion: after the stop, not
-// 200 ms before it. An emote ends when the remote's interpolated velocity
-// is not 0, which is when either snapshot of the bracketing pair has a
-// velocity (`moving` below); no message is needed for that.
+// remote's render time reaches that stamp and the remote stands still, and
+// then starts it on the figure, so it begins in step with the interpolated
+// motion: after the stop, not 200 ms before it. "Stands still" matters
+// because the stamp can come before the stop: the client sends the emote
+// the frame its prediction stops, while the server still has the last
+// inputs of the stop in its queue (server/input-queue.js, 2 to 8 ticks).
+// An emote not started within EMOTE_START_WINDOW of its stamp is dropped,
+// so it cannot start at some later stop. An emote ends when the remote's
+// interpolated velocity is not 0, which is when either snapshot of the
+// bracketing pair has a velocity (`moving` below); no message is needed.
 
 import { INTERPOLATION_DELAY } from '../shared/constants.js'
+
+// Seconds after its stamp that a relayed emote may still start (see EMOTES).
+// Longer than the deepest input queue (INPUT_QUEUE_MAX = 8 ticks, 267 ms),
+// plus the last few ticks of braking.
+const EMOTE_START_WINDOW = 0.5
 
 const SNAPSHOT_MAX = 20 // ~2 s of 10 Hz snapshots; older ones can never be rendered
 
@@ -59,7 +69,12 @@ export function createRemotePlayers(avatars, clock) {
     return remote
   }
 
-  function place(remote, x, y, z, yaw, falling, moving) {
+  function place(remote, renderTime, x, y, z, yaw, falling, moving) {
+    const pending = remote.emote
+    if (pending && renderTime >= pending.t) {
+      if (!moving) avatars.startEmote(remote.figure, pending.name)
+      if (!moving || renderTime > pending.t + EMOTE_START_WINDOW) remote.emote = null
+    }
     avatars.draw(remote.figure, x, y, z, yaw, falling, moving)
     remote.drawn = { x, y, z }
   }
@@ -101,7 +116,7 @@ export function createRemotePlayers(avatars, clock) {
       }
     },
 
-    /** Another player started an emote at `serverTime` (the relayed emote message); it starts here when the render time gets there. */
+    /** Another player started an emote at `serverTime` (the relayed emote message); it starts here when the render time gets there and the player stands still. */
     startEmote(id, name, serverTime) {
       const remote = remotes.get(id)
       if (remote) remote.emote = { name, t: serverTime }
@@ -116,21 +131,17 @@ export function createRemotePlayers(avatars, clock) {
         const snaps = remote.snapshots
         if (snaps.length === 0) continue
         const newest = snaps[snaps.length - 1]
-        if (remote.emote && renderTime >= remote.emote.t) {
-          avatars.startEmote(remote.figure, remote.emote.name)
-          remote.emote = null
-        }
 
         // Too few snapshots, or renderTime is beyond the newest one: hold the
         // newest rather than extrapolate.
         if (snaps.length < 2 || renderTime >= newest.t) {
-          place(remote, newest.x, newest.y, newest.z, newest.yaw, newest.falling, newest.moving)
+          place(remote, renderTime, newest.x, newest.y, newest.z, newest.yaw, newest.falling, newest.moving)
           continue
         }
         // Before the oldest (we are too far behind): hold the oldest.
         if (renderTime <= snaps[0].t) {
           const s = snaps[0]
-          place(remote, s.x, s.y, s.z, s.yaw, s.falling, s.moving)
+          place(remote, renderTime, s.x, s.y, s.z, s.yaw, s.falling, s.moving)
           continue
         }
 
@@ -143,6 +154,7 @@ export function createRemotePlayers(avatars, clock) {
         const alpha = span > 0 ? (renderTime - a.t) / span : 0
         place(
           remote,
+          renderTime,
           a.x + (b.x - a.x) * alpha,
           a.y + (b.y - a.y) * alpha,
           a.z + (b.z - a.z) * alpha,
