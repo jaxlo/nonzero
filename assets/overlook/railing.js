@@ -13,10 +13,11 @@
 // geometry from src/bake/thin.js: a painted railing with three rails, a pale
 // handrail on top, and here and there (seeded) a missing mid rail with a
 // sagging chain tied across the gap instead, and a few tufts of moss on the
-// kerb. On the kerb's plaza face, under every other post, sits a small
-// cyan marker light (thin, single-sided, a hair in front of the face): at
-// night the edge of the world is a dotted line you can see from across the
-// plaza, where otherwise the railing would vanish into the dark sky. Thin
+// kerb. Along the kerb's plaza face runs a continuous cyan light strip
+// (thin, single-sided, a hair in front of the face): at night the edge of
+// the world is a line of light you can see from across the plaza, where
+// otherwise the railing would vanish into the dark sky. (It was a dot
+// under every other post; the dots read as noise, not as an edge.) Thin
 // geometry never collides, so the asset returns a collisionTree:
 // one plain box 1.1 m tall over the kerb. The player cannot fall off the
 // overlook (the brief leaves that open; a wall is the simpler, safer choice,
@@ -32,7 +33,7 @@ const KERB = { height: 0.25, depth: 0.5 }
 const FOUNDATION = 0.5
 const TOP = 1.1 // top rail above the plaza floor
 const POST_SPACING = 2
-const MARKER = { every: 4, width: 0.4, height: 0.08 } // kerb lights: one per two bays; 8 cm reads from 30 m
+const STRIP = 0.08 // the kerb light's height: 8 cm reads from 30 m
 
 export default {
   cellSize: 0.125,
@@ -75,14 +76,10 @@ export default {
       else parts.push(tube([[a, mid, 0], [b, mid, 0]], 0.03, { material: steel, sides: 4 }))
     }
 
-    // Marker lights on the kerb's front face, centred on every other post.
+    // The light strip on the kerb's front face, end to end.
     const fz = KERB.depth / 2 + 0.01
-    const my = KERB.height / 2
-    for (let x = -half + 0.125; x <= half; x += MARKER.every) {
-      const a = Math.max(-half, x - MARKER.width / 2)
-      const b = Math.min(half, x + MARKER.width / 2)
-      parts.push(panel([[a, my - MARKER.height / 2, fz], [b, my - MARKER.height / 2, fz], [b, my + MARKER.height / 2, fz], [a, my + MARKER.height / 2, fz]], { material: light, doubleSided: false }))
-    }
+    const [lo, hi] = [KERB.height / 2 - STRIP / 2, KERB.height / 2 + STRIP / 2]
+    parts.push(panel([[-half, lo, fz], [half, lo, fz], [half, hi, fz], [-half, hi, fz]], { material: light, doubleSided: false }))
 
     const collisionTree = translate([0, (TOP - FOUNDATION) / 2, 0], box([length, TOP + FOUNDATION, KERB.depth]))
     return { tree, thin: mergeMeshes(parts), collisionTree }

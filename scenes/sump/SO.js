@@ -28,7 +28,9 @@
 //      of R1, and again under the R1 landing to the west wall), benches
 //      facing the fog, the broken telescope, and beyond the edge: the
 //      retaining wall stepping down into the fog, a gondola pylon with its
-//      cables, and the skyline. The props fragment already places the
+//      cables and a big magenta billboard, and the skyline. For light of its
+//      own at night: a lit vending machine on the promenade, and the
+//      railing's kerb strip (overlook/railing). The props fragment already places the
 //      promenade's planters and lamp posts.
 //   site  the two side walls are replaced by overlook/basin-wall, the same
 //      box (and the same collision) with joints, stains, weep holes, vines
@@ -99,6 +101,12 @@ export default {
     // quarter metre under the floor so it never shares the floor's plane.
     { asset: 'overlook/cliff', at: [-5, -0.25, EDGE], yaw: 180 * DEG, params: { length: 140 }, seed: 2 },
     { asset: 'overlook/gondola', at: [-40, 0, -95], yaw: 0, seed: 1 },
+    // A billboard high on the pylon's plaza face: at night the one big
+    // light out over the void, in front of the skyline.
+    { asset: 'kit/neon-sign', at: [-40, 20, -92.5], yaw: 0, seed: 7, params: { width: 12, height: 4, glow: 'neon.magenta', accent: 'neon.amber', lines: 3 } },
+    // A lit vending machine on the promenade, its back to the kerb, between
+    // the lamp post at x = -30 and the bench at x = -35.
+    { asset: 'props/vending-machine', at: [-32.25, 0, -21.05], yaw: 0, seed: 8 },
     { asset: 'overlook/skyline', at: [-5, 0, -140], yaw: 0, seed: 3 },
   ],
   points: {
