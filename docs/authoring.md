@@ -102,6 +102,7 @@ For what the grid cannot hold (anything thinner than two cells): triangles writt
 | `panel([a, b, c, d], { material, thickness = 0, doubleSided = true })` | a flat quad (corners counter-clockwise seen from the front), or a thin box with `thickness`: signs, awnings, screens, solar panels, brackets |
 | `railing(path, { material, height = 1.1, spacing = 2, rails = 2, radius = 0.03 })` | posts and rails along a floor-level path |
 | `grating(sizeX, sizeZ, { material, spacing = 0.5, bar = 0.05 })` | bar grating centred on the origin, top at y = 0 |
+| `loft(rings, { material, endCentre })` | a closed solid through rings of corners (same count, same way round): tapered prisms, faceted limbs. Turned outward by itself |
 | `mergeMeshes([m1, m2, ...])` | one mesh from several |
 | `transformMesh(mesh, { translate, yaw, scale })` | a moved copy |
 

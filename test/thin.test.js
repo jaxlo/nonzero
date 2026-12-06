@@ -20,7 +20,7 @@
 // precision at these sizes.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { tube, cablePath, panel, railing, grating, mergeMeshes, transformMesh } from '../src/bake/thin.js'
+import { tube, cablePath, panel, railing, grating, loft, mergeMeshes, transformMesh } from '../src/bake/thin.js'
 import { materialIndex } from '../src/bake/palette.js'
 
 // ---------------------------------------------------------------------------
@@ -418,6 +418,47 @@ test('grating rejects bad input', () => {
   assert.throws(() => grating(2, 0.1), RangeError)
   assert.throws(() => grating(2, 6, { spacing: 0 }), RangeError)
   assert.throws(() => grating(2, 6, { bar: 0 }), RangeError)
+})
+
+// ---------------------------------------------------------------------------
+// loft
+
+// A square ring of half-width h at height y, listed either way round.
+const square = (y, h, reverse = false) => {
+  const ring = [[h, y, h], [-h, y, h], [-h, y, -h], [h, y, -h]]
+  return reverse ? ring.reverse() : ring
+}
+
+test('a loft of two equal squares is a closed box, whichever way the rings run', () => {
+  for (const reverse of [false, true]) {
+    const box = loft([square(0, 0.5, reverse), square(2, 0.5, reverse)], { material: 'brick' })
+    assertSolid(box, `box (reverse ${reverse})`)
+    assert.equal(triangleCount(box), 2 * 4 * 1 + 2 * 4)
+    assertClose(signedVolume(box), 2, 1e-5, 'volume')
+    assertBounds(box, [-0.5, 0, -0.5], [0.5, 2, 0.5], 1e-6, 'box')
+    assert.ok(box.materials.every((m) => m === materialIndex('brick')))
+  }
+})
+
+test('a tapered loft through several rings has the frustums\' volume; endCentre dents its top', () => {
+  const rings = [square(0, 1), square(1, 0.5), square(2, 0.5)]
+  const solid = loft(rings)
+  assertSolid(solid, 'tapered')
+  assert.equal(triangleCount(solid), 2 * 4 * 2 + 2 * 4)
+  // A frustum of square sections 2 m and 1 m wide, 1 m high: (4 + 1 + 2) / 3.
+  assertClose(signedVolume(solid), 7 / 3 + 1, 1e-5, 'volume')
+  // A pyramid 0.5 m deep pushed into the top takes 1 * 0.5 / 3 away.
+  const dented = loft(rings, { endCentre: [0, 1.5, 0] })
+  assertSolid(dented, 'dented')
+  assertClose(signedVolume(dented), 7 / 3 + 1 - 0.5 / 3, 1e-5, 'dented volume')
+})
+
+test('loft rejects rings it cannot join', () => {
+  assert.throws(() => loft([square(0, 1)]), RangeError)
+  assert.throws(() => loft([square(0, 1), square(1, 1).slice(0, 3)]), RangeError)
+  assert.throws(() => loft([square(0, 1), square(0, 1)]), /no area/)
+  assert.throws(() => loft([square(0, 1), square(1, 0)]), /no area/)
+  assert.throws(() => loft([square(0, 1), square(1, 1)], { material: 'no.such' }), /unknown material/)
 })
 
 // ---------------------------------------------------------------------------
