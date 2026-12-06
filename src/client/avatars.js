@@ -1,7 +1,7 @@
 // Avatars: every player on screen, drawn in one draw call (design.md D12,
 // D13, D26, A4).
 //
-// The local player, the remote players and the profiler's fake players are
+// The local player and the remote players are
 // all instances of ONE THREE.InstancedMesh: a man in a suit and a fedora
 // (assets/avatar/parts.js). The GPU draws the same figure up
 // to AVATAR_CAPACITY times in a single call, so a crowd costs vertices and
@@ -91,8 +91,8 @@
 // sixteen player.* entries, which the bake lists in avatar.json
 // (playerEntries). The server sends a colour as '#rrggbb' (its list is the
 // same sixteen, shared/constants.js PLAYER_COLORS); createFigure() takes
-// whatever colour it is given and uses the NEAREST player entry, so a fake
-// player or a placeholder grey still gets a lit figure. The skin tone works
+// whatever colour it is given and uses the NEAREST player entry, so a
+// placeholder grey still gets a lit figure. The skin tone works
 // the same way with the skin.* entries (skinEntries, SKIN_TONES; D26).
 //
 // Each vertex says which of three it takes (the `slot` attribute): its own
@@ -109,7 +109,7 @@ import { orientationFromYawPitch } from '../shared/orientation.js'
 import { EMOTES } from '../shared/protocol.js'
 import { FACE_LIGHT_GLSL, SURFACE_PIXEL_GLSL, createLightUniforms } from './world-material.js'
 
-/** How many players can be drawn. More than the 1000 fake players of the profiler plus a few real ones. */
+/** How many players can be drawn: far more than a server will hold, and one instance buffer either way. */
 export const AVATAR_CAPACITY = 1024
 
 // The figure's origin is on the ground between its feet; a player's position
@@ -345,7 +345,7 @@ export function createAvatars(scene, data) {
 
   /**
    * Give a figure the player entry nearest to `color` and the skin entry
-   * nearest to `skin`. Without a skin tone (a fake player) it gets the
+   * nearest to `skin`. Without a skin tone (an old server) it gets the
    * middle one of the range.
    */
   function setColor(figure, color, skin) {

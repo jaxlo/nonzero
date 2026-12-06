@@ -135,7 +135,7 @@ test('any colour becomes the nearest player entry of the palette, which the colo
   assert.equal(nearestPlayerEntry('#e8352e', entries), named('#e8352e'), 'an entry is itself')
   assert.equal(nearestPlayerEntry('#ff0000', entries), named('#e8352e'), 'pure red is player.red')
   assert.equal(nearestPlayerEntry('#888888', entries), named('#8c9096'), 'the placeholder grey is player.grey')
-  assert.equal(nearestPlayerEntry('hsl(200, 80%, 60%)', entries), named('#35d4f0'), 'a fake player\'s hue')
+  assert.equal(nearestPlayerEntry('hsl(200, 80%, 60%)', entries), named('#35d4f0'), 'any other hue')
 
   const figure = avatars.createFigure('#888888')
   assert.equal(figure.entry, named('#8c9096').index)
