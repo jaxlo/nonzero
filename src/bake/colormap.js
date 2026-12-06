@@ -260,8 +260,8 @@ export function buildColormap(palette) {
  * band per keyframe stacked in KEYFRAME_NAMES order.
  *
  * That is the colormap's own memory order, so the picture is `data` made
- * opaque: the alpha channel, which marks emissive entries in the texture,
- * would otherwise hide every ordinary colour.
+ * opaque: the alpha channel, which marks emissive entries and plants in the
+ * texture, would otherwise hide every ordinary colour.
  *
  * @param {{data:Uint8Array, entries:number, lightLevels:number, keyframes:number}} colormap
  * @returns {{width:number, height:number, data:Uint8Array}} RGBA, row 0 at the top

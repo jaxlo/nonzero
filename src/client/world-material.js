@@ -1,4 +1,5 @@
-// The world shader and the sky shader (design.md section 2, D1, D2, D4, D16).
+// The world shader and the sky shader (design.md section 2, D1, D2, D4, D16,
+// D25).
 // GLSL and the two materials only; loading, features and the clock that
 // feeds the uniforms are in client/world.js. The lighting half of the world
 // shader is exported as two GLSL pieces (FACE_LIGHT_GLSL, SURFACE_PIXEL_GLSL)
@@ -19,7 +20,9 @@
 //   the face's colour at the two light      the grime terms, if on (below)
 //   bands around that light, each           one dither threshold, which picks
 //     blended between two times of day        one of the two colours
-//     (four colormap fetches)               fog by depth
+//     (four colormap fetches, one more     fog by depth
+//     for the plant glow and one for
+//     whether grime may touch the face)
 //   the fog colour behind it
 //
 // The colormap lookup
