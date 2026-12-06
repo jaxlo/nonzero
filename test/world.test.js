@@ -78,7 +78,7 @@ test('the level is drawn as one mesh with a face per vertex, under a sky, and th
   assert.equal(normal.normalized, true)
   assert.equal(face.itemSize, 2)
   assert.equal(face.normalized, false, 'the palette index must arrive as 0..255')
-  const { edge } = drawn[0].geometry.attributes
+  const { edge } = drawn[0].geometry.attributes // edgeGrime is on by default
   assert.ok(edge.isFloat16BufferAttribute, 'crease distances as half floats')
   assert.equal(edge.count, 36)
   assert.equal(edge.itemSize, 3)
@@ -204,6 +204,14 @@ test('each feature reaches the shader: defines for the modes, uniforms for the r
     assert.deepEqual([world.defines[define], world.uniforms[uniform].value], [0, 0], feature)
   }
   assert.equal(world.uniforms.plantGlow, avatars.lighting.plantGlow, 'a uniform of the shared light')
+})
+
+test('with the edge grime off nothing is spent on creases; turning it on adds them', async (t) => {
+  const { features, drawn } = await setup(t, WITH_LEVEL, { search: '?set=edgeGrime:0' })
+  assert.equal(drawn[0].geometry.attributes.edge, undefined)
+  features.set('edgeGrime', true)
+  assert.equal(drawn[0].geometry.attributes.edge.count, 36)
+  assert.equal(drawn[0].material.defines.EDGE_GRIME, 1)
 })
 
 test('night darkness reaches the shader (and the figures) in proportion to how much of now is night', async (t) => {

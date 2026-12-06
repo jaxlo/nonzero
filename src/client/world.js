@@ -53,7 +53,7 @@ import { decodeColormap } from '../shared/colormap-format.js'
 import { KEYFRAME_NAMES, colormapKeyframes, dayFraction, directionalLight } from '../shared/daytime.js'
 import { decodeMesh } from '../shared/mesh-format.js'
 import { createHalos, findHaloSources, haloStrength } from './halos.js'
-import { buildWorldAttributes } from './world-geometry.js'
+import { buildWorldAttributes, buildCreases } from './world-geometry.js'
 import { createWorldMaterials, setDefine, skyFill, NIGHT_FADE } from './world-material.js'
 
 // Where the bake's output is served (public/baked/ in the repository).
@@ -83,15 +83,22 @@ export async function fetchMesh(url) {
 // The colormap keyframe that the night darkness darkens.
 const NIGHT = KEYFRAME_NAMES.indexOf('night')
 
-/** A baked mesh as a drawable object: non-indexed, every vertex carrying its face and its creases (world-geometry.js). */
+/** A baked mesh as a drawable object: non-indexed, every vertex carrying its face (world-geometry.js). */
 export function createWorldMesh(mesh, material) {
-  const { position, normal, face, edge } = buildWorldAttributes(mesh)
+  const { position, normal, face } = buildWorldAttributes(mesh)
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
   geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3, true)) // true: 127 arrives as 1.0
   geometry.setAttribute('face', new THREE.BufferAttribute(face, 2)) // not normalised: 255 arrives as 255.0
-  geometry.setAttribute('edge', new THREE.Float16BufferAttribute(edge, 3)) // half floats, metres
   return new THREE.Mesh(geometry, material)
+}
+
+/** Give a world mesh its creases (the `edge` attribute the edge grime reads), unless it has them. */
+function addCreases(object) {
+  const { geometry } = object
+  if (geometry.attributes.edge) return
+  const edge = buildCreases({ positions: geometry.attributes.position.array })
+  geometry.setAttribute('edge', new THREE.Float16BufferAttribute(edge, 3)) // half floats, metres
 }
 
 /** The sky: one triangle that covers the screen (its corners are clip coordinates), drawn last. */
@@ -133,6 +140,7 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
   // world, the figures, the halos and whatever else follow() is given.
   const followers = [materials.world, avatars.litMaterial].filter(Boolean)
   const halos = []      // every halo mesh (client/halos.js): the level's, and those halosFor() made
+  const worldMeshes = [] // what is drawn with the world material: the level, or the demo assets
   let colormap = null   // the decoded colormap file, once loaded
   let skyColours = null // from the colormap file: nine bytes per keyframe
   let drawn = null      // what is on screen, for debugState: { level, triangles, halos }
@@ -155,7 +163,14 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
     uniforms.worldNoiseLayers.value = amount
     setDefine(materials.world, 'NOISE_LAYERS', amount > 0 ? 1 : 0)
   })
-  features.boolean('edgeGrime', true, (on) => setDefine(materials.world, 'EDGE_GRIME', on ? 1 : 0))
+  // The creases are worked out the first time the switch is on, so with it
+  // off nothing is computed or uploaded (world-geometry.js, "Creases").
+  let edgeGrimeOn = false
+  features.boolean('edgeGrime', true, (on) => {
+    edgeGrimeOn = on
+    if (on) worldMeshes.forEach(addCreases)
+    setDefine(materials.world, 'EDGE_GRIME', on ? 1 : 0)
+  })
   features.range('edgeGrimeWidth', { min: 0, max: 0.5, step: 0.01 }, 0.12, (metres) => { uniforms.edgeGrimeWidth.value = metres })
   features.boolean('heightGrime', true, (on) => setDefine(materials.world, 'HEIGHT_GRIME', on ? 1 : 0))
   features.range('plantGlow', { min: 0, max: 1, step: 0.05 }, 0, (amount) => {
@@ -266,7 +281,8 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
 
     const level = await fetchMesh(`${BAKED_URL}scenes/${levelName}.mesh.bin`)
     if (level) {
-      scene.add(createWorldMesh(level, materials.world))
+      worldMeshes.push(createWorldMesh(level, materials.world))
+      scene.add(worldMeshes[0])
       floor.visible = false
       // A halo around every cluster of emissive faces.
       const levelHalos = halosFor(level)
@@ -279,10 +295,12 @@ export function registerWorld({ features, scene, camera, clock, onFrame, floor, 
         if (!mesh) continue
         const object = createWorldMesh(mesh, materials.world)
         object.position.set(x, 0, z)
+        worldMeshes.push(object)
         scene.add(object)
         drawn.triangles += mesh.materials.length
       }
     }
+    if (edgeGrimeOn) worldMeshes.forEach(addCreases)
     scene.add(sky)
   }
 

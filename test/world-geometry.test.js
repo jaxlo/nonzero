@@ -4,12 +4,12 @@
 // (client/world-geometry.js).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildWorldAttributes } from '../src/client/world-geometry.js'
+import { buildWorldAttributes, buildCreases } from '../src/client/world-geometry.js'
 import { DataUtils } from 'three'
 import { boxMesh, joinMeshes, FACE } from './helpers/box-mesh.js'
 
 /** The crease distances of triangle t's three corners, in metres, as [[d0, d1, d2] per corner]. */
-const edgesOf = ({ edge }, t) => [0, 1, 2].map((corner) => [0, 1, 2].map((k) => DataUtils.fromHalfFloat(edge[t * 9 + corner * 3 + k])))
+const edgesOf = (edge, t) => [0, 1, 2].map((corner) => [0, 1, 2].map((k) => DataUtils.fromHalfFloat(edge[t * 9 + corner * 3 + k])))
 
 /** The three vertices of triangle t as [nx, ny, nz, entry, random] each. */
 function vertices({ normal, face }, t) {
@@ -89,7 +89,8 @@ test('the same mesh always gives the same bytes, and the mesh is left alone', ()
   const second = buildWorldAttributes(mesh)
   assert.deepEqual(first.normal, second.normal)
   assert.deepEqual(first.face, second.face)
-  assert.deepEqual(first.edge, second.edge)
+  assert.equal(first.edge, undefined, 'the creases are built only when asked for (buildCreases)')
+  assert.deepEqual(buildCreases(mesh), buildCreases(mesh))
   assert.deepEqual(mesh, before)
 })
 
@@ -111,10 +112,10 @@ test('positions that do not match the triangle count are refused', () => {
 test('creases: the diagonal of a box face is not one, its twelve edges are, and the distance is the height over the edge', () => {
   // A 2 x 3 x 4 box: on the +X face (3 high, 4 deep) each triangle has two
   // outer edges and the diagonal it shares with its partner in the plane.
-  const attributes = buildWorldAttributes(boxMesh([0, 0, 0], [2, 3, 4]))
-  assert.ok(attributes.edge instanceof Uint16Array && attributes.edge.length === 12 * 9)
+  const edge = buildCreases(boxMesh([0, 0, 0], [2, 3, 4]))
+  assert.ok(edge instanceof Uint16Array && edge.length === 12 * 9)
   for (let t = 0; t < 12; t++) {
-    const corners = edgesOf(attributes, t)
+    const corners = edgesOf(edge, t)
     const creases = [0, 1, 2].filter((k) => corners[k][k] < 1000)
     assert.equal(creases.length, 2, `triangle ${t}: two outer edges, the diagonal is not a crease`)
     const diagonal = [0, 1, 2].find((k) => !creases.includes(k))
@@ -133,20 +134,20 @@ test('creases: an edge folded by 30 degrees or more is one, a gentler fold or a 
   const flat = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, -1, 1, 0, 0, 0, 0, 0, 1, 0, 1]), materials: new Uint8Array([0, 0]) }
   const folded = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, -1, 1, 0, 0, 0, 0, 0, 1, 1, 0]), materials: new Uint8Array([0, 0]) }
   // Edge 2 of the first triangle is opposite corner 2: the shared edge.
-  assert.equal(edgesOf(buildWorldAttributes(flat), 0)[2][2], 1000)
-  assert.equal(edgesOf(buildWorldAttributes(folded), 0)[2][2], 1)
+  assert.equal(edgesOf(buildCreases(flat), 0)[2][2], 1000)
+  assert.equal(edgesOf(buildCreases(folded), 0)[2][2], 1)
   // Folded by 20 degrees (a facet of a soft-meshed bush): not a crease; by 40: one.
   const fold = (degrees) => {
     const r = degrees * Math.PI / 180
     return { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, -1, 1, 0, 0, 0, 0, 0, 1, Math.sin(r), Math.cos(r)]), materials: new Uint8Array([0, 0]) }
   }
-  assert.equal(edgesOf(buildWorldAttributes(fold(20)), 0)[2][2], 1000)
-  assert.equal(edgesOf(buildWorldAttributes(fold(40)), 0)[2][2], 1)
+  assert.equal(edgesOf(buildCreases(fold(20)), 0)[2][2], 1000)
+  assert.equal(edgesOf(buildCreases(fold(40)), 0)[2][2], 1)
   // A T-junction counts as a crease (design.md D25 accepts the false line):
   // the same flat pair, the second triangle's edge split in two.
   const split = joinMeshes(
     { positions: flat.positions.slice(0, 9), materials: new Uint8Array([0]) },
     { positions: new Float32Array([0.5, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0.5, 0, 0, 1, 0, 1]), materials: new Uint8Array([0, 0]) },
   )
-  assert.equal(edgesOf(buildWorldAttributes(split), 0)[2][2], 1)
+  assert.equal(edgesOf(buildCreases(split), 0)[2][2], 1)
 })
