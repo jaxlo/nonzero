@@ -143,8 +143,10 @@ export default {
   // the bricked-up doorway at 9 m, where there is nothing to step onto: you
   // hang at the top, look at the bricks, and climb back down or let go. Its
   // rails stand 0.22 m off the wall at z = 39 (alley/ladder), and a climber
-  // faces the wall, north.
+  // faces the wall, north. `nowhere: true` tells the bake there is no floor
+  // at the top to check (src/bake/scene.js, checkLadders); `height` is then
+  // the top of the rails.
   ladders: [
-    { name: 'alley-ladder', at: [1, 0, 38.78], yaw: FACING.north, width: 0.8, height: 9 },
+    { name: 'alley-ladder', at: [1, 0, 38.78], yaw: FACING.north, width: 0.8, height: 9, nowhere: true },
   ],
 }
