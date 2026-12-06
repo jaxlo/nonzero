@@ -18,11 +18,11 @@ import { boxesToMesh } from './mesh-level.js'
  * @param {object[]} [content.ladders]  as in a scene's JSON (shared/level.js)
  * @returns {Promise<import('../../src/shared/level.js').MeshLevel>} the level these files load as
  */
-export async function writeLevelFiles(directory, name, { boxes, spawns = [], ladders = [] }) {
+export async function writeLevelFiles(directory, name, { boxes, spawns = [], ladders = [], points = {} }) {
   const mesh = boxesToMesh(boxes)
-  const level = createLevel({ name, mesh, spawns, ladders })
+  const level = createLevel({ name, mesh, spawns, ladders, points })
   await mkdir(directory, { recursive: true })
   await writeFile(path.join(directory, `${name}.col.bin`), encodeMesh(mesh))
-  await writeFile(path.join(directory, `${name}.json`), JSON.stringify({ name, bounds: level.bounds, spawns, ladders, points: {}, cameraViews: [] }))
+  await writeFile(path.join(directory, `${name}.json`), JSON.stringify({ name, bounds: level.bounds, spawns, ladders, points, cameraViews: [] }))
   return level
 }
