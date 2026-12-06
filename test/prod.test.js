@@ -14,6 +14,7 @@ import { request } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { gunzipSync } from 'node:zlib'
 import { WS_PATH, LEVEL_NAME } from '../src/shared/constants.js'
 import { connectTestClient } from './helpers/ws-client.js'
 import { FLAT_FLOOR } from '../src/shared/physics.js'
@@ -147,7 +148,26 @@ test('plays on the baked level in the dist directory, and serves the same collis
     }).on('error', reject).end()
   })
   assert.equal(served.status, 200)
-  assert.ok(served.body.equals(await readFile(path.join(distDir, 'baked', 'scenes', `${LEVEL_NAME}.col.bin`))))
+  const onDisk = await readFile(path.join(distDir, 'baked', 'scenes', `${LEVEL_NAME}.col.bin`))
+  assert.ok(served.body.equals(onDisk))
+
+  // The same file gzipped for a browser that accepts it, and not sent again
+  // to one that already holds it (its ETag).
+  const get = (headers) => new Promise((resolve, reject) => {
+    request({ host: '127.0.0.1', port, path: `/baked/scenes/${LEVEL_NAME}.col.bin`, headers }, (res) => {
+      const chunks = []
+      res.on('data', (chunk) => chunks.push(chunk))
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }))
+    }).on('error', reject).end()
+  })
+  const zipped = await get({ 'Accept-Encoding': 'gzip, br' })
+  assert.equal(zipped.headers['content-encoding'], 'gzip')
+  assert.ok(gunzipSync(zipped.body).equals(onDisk), 'gzipped body unpacks to the file')
+  assert.ok(zipped.body.length < onDisk.length)
+  assert.ok(zipped.headers.etag)
+  const again = await get({ 'If-None-Match': zipped.headers.etag })
+  assert.equal(again.status, 304)
+  assert.equal(again.body.length, 0)
 })
 
 test('exits with code 0 on SIGTERM', { skip: process.platform === 'win32' && 'Node cannot deliver signals on Windows; kill() terminates the process' }, async () => {

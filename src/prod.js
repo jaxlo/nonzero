@@ -8,7 +8,8 @@
 // from baked/scenes/ inside the directory of built files, so the server
 // simulates on the very files it serves to the browser. This file adds only:
 //
-//   - a small static file server for the Vite build output (dist/),
+//   - a small static file server for the Vite build output (dist/), with
+//     gzip and ETags (see serveStatic),
 //   - routing of WebSocket upgrade requests on WS_PATH to the game,
 //   - graceful shutdown on SIGINT/SIGTERM (what `podman stop` sends).
 //
@@ -21,9 +22,11 @@
 // does both.
 
 import { createServer } from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { gzip } from 'node:zlib'
 import { WebSocketServer } from 'ws'
 
 import { createGame } from './server/game.js'
@@ -94,6 +97,17 @@ function resolveStaticPath(pathname) {
   return inside ? absolute : null
 }
 
+// Types worth compressing. The baked meshes are float arrays and compress
+// about 4:1 (sump.mesh.bin: 10.5 MB to 2.6 MB), the bundled JS (Rapier's WASM
+// inside it, as base64) 3:1; PNGs are compressed already.
+const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.wasm', '.svg', '.bin'])
+
+// Gzipped bodies, by file path and ETag, made once on the first request that
+// accepts gzip. dist/ is a fixed, small set of files, so the cache needs no
+// eviction; a rebuilt file has a new ETag and is compressed again.
+const gzipped = new Map()
+const gzipAsync = promisify(gzip)
+
 async function serveStatic(req, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { Allow: 'GET, HEAD' })
@@ -110,22 +124,43 @@ async function serveStatic(req, res) {
   }
 
   let data
+  let etag
   try {
+    const info = await stat(filePath)
     data = await readFile(filePath) // a directory fails here too (EISDIR)
+    // Size and modification time: a rebuild changes them, and they cost no
+    // hashing of 10 MB per request.
+    etag = `"${info.size.toString(16)}-${Math.floor(info.mtimeMs).toString(16)}"`
   } catch {
     res.writeHead(404)
     return res.end('Not found')
   }
 
   // Vite puts a content hash in every asset filename, so assets can be cached
-  // forever; index.html is the one file that must always be re-validated so
-  // a new deploy is picked up.
+  // forever. Everything else (index.html, the baked level and colormap) must
+  // be re-validated so a new deploy is picked up: `no-cache` plus the ETag,
+  // so an unchanged file costs a 304 and not its whole body again.
   const immutable = pathname.startsWith('/assets/')
-  res.writeHead(200, {
+  const headers = {
     'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream',
-    'Content-Length': data.length,
     'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
-  })
+    ETag: etag,
+  }
+  if (req.headers['if-none-match'] === etag) {
+    res.writeHead(304, headers)
+    return res.end()
+  }
+  if (COMPRESSIBLE.has(path.extname(filePath))) {
+    headers.Vary = 'Accept-Encoding'
+    if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+      const key = `${filePath} ${etag}`
+      if (!gzipped.has(key)) gzipped.set(key, gzipAsync(data))
+      data = await gzipped.get(key)
+      headers['Content-Encoding'] = 'gzip'
+    }
+  }
+  headers['Content-Length'] = data.length
+  res.writeHead(200, headers)
   res.end(req.method === 'HEAD' ? undefined : data)
 }
 
