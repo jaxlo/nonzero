@@ -11,6 +11,7 @@ import { dayFraction, directionalLight } from '../src/shared/daytime.js'
 import { attachGameNetwork } from '../src/server/network.js'
 import { startGameLoop } from '../src/server/loop.js'
 import { WS_PATH, MAX_CLIENT_MESSAGE_BYTES, MOVEMENT_SPEED, SKIN_TONES, SPAWN_HEIGHT } from '../src/shared/constants.js'
+import { EMOTE_MIN_INTERVAL } from '../src/shared/protocol.js'
 import { connectTestClient } from './helpers/ws-client.js'
 
 let game, wss, stopLoop, detach, baseUrl
@@ -177,6 +178,34 @@ test('when a client disconnects the others get playerLeft and later states omit 
     assert.ok(state.players[a.welcome.playerId], 'A is still present')
   } finally {
     await leave(a)
+  }
+})
+
+test('an emote is relayed to everyone else, stamped with server time, and rate-limited per player', async () => {
+  const a = await join()
+  const b = await join()
+  try {
+    const before = await b.client.nextOfType('state')
+    const relayed = b.client.nextOfType('emote')
+    a.client.send({ type: 'emote', emote: 'wave' })
+    // Too soon after the wave, and an unknown id: neither is relayed.
+    a.client.send({ type: 'emote', emote: 'pushups' })
+    a.client.send({ type: 'emote', emote: 'dance' })
+    const emote = await relayed
+    assert.deepEqual({ ...emote, serverTime: 0 }, { type: 'emote', playerId: a.welcome.playerId, emote: 'wave', serverTime: 0 })
+    assert.ok(emote.serverTime >= before.serverTime, 'on the clock of state.serverTime')
+    // Two broadcasts (about 200 ms) later, nothing else has come.
+    await b.client.nextOfType('state')
+    await b.client.nextOfType('state')
+    assert.equal(b.client.received.filter((m) => m.type === 'emote').length, 1)
+    assert.equal(a.client.received.filter((m) => m.type === 'emote').length, 0, 'not echoed to the sender')
+    // After the interval the next one goes through.
+    await new Promise((resolve) => setTimeout(resolve, EMOTE_MIN_INTERVAL * 1000))
+    const second = b.client.nextOfType('emote')
+    a.client.send({ type: 'emote', emote: 'pushups' })
+    assert.equal((await second).emote, 'pushups')
+  } finally {
+    await leave(a, b)
   }
 })
 

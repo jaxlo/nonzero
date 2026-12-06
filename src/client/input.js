@@ -14,9 +14,15 @@
 // ticks the camera and the local mesh follow the live yaw (getYaw) so turning
 // looks smooth at any frame rate; the body itself only needs the per-tick value.
 //
+// Emotes (design.md D27) are not part of the per-tick snapshot: they move
+// nothing, so prediction must never see them. A key press is kept until
+// main.js collects it with takeEmote(), once a frame.
+//
 // This is a factory rather than module-level state so that nothing happens at
 // import time: the module can be imported in Node tests with fake window and
 // document objects, and destroy() can remove every listener again.
+
+import { EMOTES } from '../shared/protocol.js'
 
 const MOUSE_SENSITIVITY = 0.005 // radians of rotation per pixel of mouse movement
 
@@ -33,6 +39,13 @@ const KEY_BINDINGS = Object.freeze({
 
 // One-shot actions: fire once per key press, on the tick after the press.
 const RESET_KEY = 'KeyR'
+
+// The emote keys: 1 and 2 on the digit row and on the numeric keypad (the
+// keypad's codes are the same whether Num Lock is on or not).
+const EMOTE_KEYS = Object.freeze({
+  Digit1: EMOTES[0], Numpad1: EMOTES[0], // wave
+  Digit2: EMOTES[1], Numpad2: EMOTES[1], // pushups
+})
 
 // Keep the camera from flipping over the top or bottom. The small margin keeps
 // the forward vector away from exactly vertical, where "right" is undefined.
@@ -54,6 +67,8 @@ export function createInput({ canvas, win = globalThis.window, doc = globalThis.
   // Set by pressing R, consumed by the next sample(). Being part of the sampled
   // input means the reset is predicted, sent and replayed like any movement.
   let resetRequested = false
+  // The emote whose key was pressed last, until takeEmote() collects it.
+  let emoteRequested = null
 
   /**
    * Forget every held key. A `keyup` is never delivered for a key that was
@@ -76,6 +91,11 @@ export function createInput({ canvas, win = globalThis.window, doc = globalThis.
       // e.repeat is true for the auto-repeat events of a key that is held
       // down; a held R must respawn once, not thirty times a second.
       if (!e.repeat) resetRequested = true
+      e.preventDefault()
+      return
+    }
+    if (EMOTE_KEYS[e.code]) {
+      if (!e.repeat) emoteRequested = EMOTE_KEYS[e.code]
       e.preventDefault()
       return
     }
@@ -132,6 +152,13 @@ export function createInput({ canvas, win = globalThis.window, doc = globalThis.
       const reset = resetRequested
       resetRequested = false // one-shot: only the first sample after the press carries it
       return { seq, ...keys, yaw, reset }
+    },
+
+    /** The emote whose key was pressed since the last call ('wave', 'pushups'), or null. */
+    takeEmote() {
+      const emote = emoteRequested
+      emoteRequested = null
+      return emote
     },
 
     /** Live yaw for rendering (camera and local mesh); updates on every mouse move. */

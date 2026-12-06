@@ -7,6 +7,10 @@
 //                 (client/remote-players.js).
 // Both are drawn as animated figures by client/avatars.js, all of them in
 // one draw call.
+// Emotes:         keys 1 and 2 (client/input.js) start an emote on the local
+//                 figure, if the player stands still, and announce it; the
+//                 server relays it to the others, whose remote-players.js
+//                 starts it on the interpolated timeline (design.md D27).
 //
 // The level:      its collision mesh is fetched before the physics world is
 //                 created (client/load-level.js). The welcome message says
@@ -48,7 +52,7 @@ import { getBasis, assertValidBasis } from '../shared/orientation.js'
 import { setCharacterState, FLAT_FLOOR } from '../shared/physics.js'
 import { levelMismatch } from '../shared/level.js'
 import { isGrounded } from '../shared/movement.js'
-import { buildPingMessage } from '../shared/protocol.js'
+import { buildEmoteMessage, buildPingMessage } from '../shared/protocol.js'
 import { LEVEL_NAME } from '../shared/constants.js'
 
 // --- Bootstrap ---------------------------------------------------------------
@@ -124,6 +128,8 @@ network.onWelcome((msg) => {
 network.onPlayerJoined((msg) => remotePlayers.addPlayer(msg.playerId, msg.color, msg.skin))
 network.onPlayerLeft((msg) => remotePlayers.removePlayer(msg.playerId))
 
+network.onEmote((msg) => remotePlayers.startEmote(msg.playerId, msg.emote, msg.serverTime))
+
 network.onPong((msg) => {
   if (typeof msg.t === 'number') clock.recordPong(msg.t)
 })
@@ -194,17 +200,37 @@ const profiler = createProfiler({
   open: new URLSearchParams(location.search).has('panel'),
 })
 
+// --- Emotes ------------------------------------------------------------------
+
+// A velocity of exactly 0 is a player standing still (shared/movement.js
+// brakes to exactly 0, and "on the ground" is vy === 0). Any other velocity
+// ends an emote, the local one here and a remote one from its interpolated
+// velocity (client/remote-players.js), so both end by the same rule.
+const isMoving = () => {
+  const v = character.velocity
+  return v.x !== 0 || v.y !== 0 || v.z !== 0
+}
+
+/** Collect an emote key pressed since the last frame; start it and tell the server, unless the player moves. */
+function startLocalEmote() {
+  const emote = input.takeEmote()
+  if (emote === null || localPlayerId === null || isMoving()) return
+  avatars.startEmote(playerFigure, emote)
+  network.send(buildEmoteMessage(emote))
+}
+
 // --- Start the loop ----------------------------------------------------------
 
 const loop = startClientLoop({
   playerBody, camera, renderer, scene,
   // In the air means a vertical velocity that is not 0 (shared/movement.js).
-  drawPlayer: (position, yaw) => avatars.draw(playerFigure, position.x, position.y, position.z, yaw, !isGrounded(character)),
+  drawPlayer: (position, yaw) => avatars.draw(playerFigure, position.x, position.y, position.z, yaw, !isGrounded(character), isMoving()),
   input, network, predictor, remotePlayers, cameraBoom,
   isReady: () => localPlayerId !== null,
   fixedCamera: debug?.camera,
   gpuTimer,
   onFrame: (timings) => {
+    startLocalEmote()
     profiler.frame(timings)
     for (const listener of frameListeners) listener(timings)
     hud.frame()
@@ -251,7 +277,7 @@ if (debug) {
       profiler: profiler.stats(), // frameMs, simMs, sceneMs, renderMs (half-second averages), gpuMs, drawCalls, triangles
       // drawn: players drawn in the last frame, the local one included (0
       // without the baked figure); clip: the local player's animation (idle,
-      // run or fall).
+      // run, fall, wave or pushups).
       avatars: { ...avatars.stats(), clip: playerFigure.clip },
       world: drawnWorld.debugState(), // level (null: the demo assets), triangles, dayFraction, lightIntensity; {} while loading
       drawCalls: renderer.info.render.calls,

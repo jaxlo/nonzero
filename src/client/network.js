@@ -66,6 +66,7 @@ export function createNetwork({ url } = {}) {
     onPlayerLeft(cb) { handlers[MSG.PLAYER_LEFT] = cb },
     onState(cb) { handlers[MSG.STATE] = cb },
     onPong(cb) { handlers[MSG.PONG] = cb },
+    onEmote(cb) { handlers[MSG.EMOTE] = cb },
     onDisconnect(cb) { handlers._disconnect = cb },
 
     send(msg) {

@@ -85,7 +85,7 @@ function parseScript(text) {
 
 /**
  * An input source that plays a parsed script instead of listening to the
- * keyboard and mouse. Same sample/getYaw/getPitch interface as createInput()
+ * keyboard and mouse. Same sample/getYaw/getPitch/takeEmote interface as createInput()
  * in client/input.js, plus start() and done().
  *
  * @param {ReturnType<typeof parseScript>} steps
@@ -136,5 +136,6 @@ export function createScriptedInput(steps) {
 
     getYaw() { return yaw },
     getPitch() { return 0 },
+    takeEmote() { return null }, // a script plays no emotes
   }
 }

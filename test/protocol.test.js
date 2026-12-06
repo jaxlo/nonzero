@@ -2,7 +2,10 @@
 // else: a malformed message is dropped, never applied and never fatal.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseClientMessage, buildInputMessage, buildWelcomeMessage, buildStateMessage, stateMessageEncoder, MSG } from '../src/shared/protocol.js'
+import {
+  parseClientMessage, buildInputMessage, buildWelcomeMessage, buildStateMessage, stateMessageEncoder, MSG,
+  EMOTES, buildEmoteMessage, buildEmoteRelayMessage,
+} from '../src/shared/protocol.js'
 
 const validInput = { type: 'input', seq: 7, forward: true, backward: false, left: false, right: true, yaw: 1.5, reset: false }
 
@@ -38,6 +41,21 @@ test('pings need a finite numeric timestamp', () => {
   assert.deepEqual(parseClientMessage(JSON.stringify({ type: 'ping', t: 12.5 })), { type: MSG.PING, t: 12.5 })
   assert.equal(parseClientMessage(JSON.stringify({ type: 'ping', t: 'now' })), null)
   assert.equal(parseClientMessage(JSON.stringify({ type: 'ping' })), null)
+})
+
+test('an emote is accepted only with a known id, and carries nothing else', () => {
+  assert.deepEqual(EMOTES, ['wave', 'pushups'])
+  for (const emote of EMOTES) {
+    assert.deepEqual(parseClientMessage(JSON.stringify(buildEmoteMessage(emote))), { type: MSG.EMOTE, emote })
+  }
+  assert.deepEqual(parseClientMessage(JSON.stringify({ type: 'emote', emote: 'wave', playerId: 9, serverTime: 1 })), { type: MSG.EMOTE, emote: 'wave' })
+  for (const emote of ['dance', 'WAVE', '', 1, null, ['wave'], { wave: true }, undefined, 'constructor']) {
+    assert.equal(parseClientMessage(JSON.stringify({ type: 'emote', emote })), null, `emote ${JSON.stringify(emote)}`)
+  }
+})
+
+test('the relayed emote names the player and the server time it started', () => {
+  assert.deepEqual(buildEmoteRelayMessage({ playerId: 4, emote: 'pushups', serverTime: 12.5 }), { type: 'emote', playerId: 4, emote: 'pushups', serverTime: 12.5 })
 })
 
 test('non-JSON, non-objects and unknown types are rejected without throwing', () => {

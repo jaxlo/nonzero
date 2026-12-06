@@ -39,6 +39,7 @@ export const OPENING_DAY_FRACTION = 0.1
  * @property {() => void} destroy    free the physics world (call once, at shutdown)
  * @property {number} tickCount      ticks simulated so far
  * @property {number} dayStart       server time (seconds, on the `now` clock) at which a day began
+ * @property {() => number} now      the server clock, in seconds: what state.serverTime is read from
  * @property {{name:string, hash:string}} level  which level this game runs on; goes into the welcome message
  * @property {(line: string) => void} log
  */
@@ -148,6 +149,7 @@ export async function createGame({ now = () => performance.now() / 1000, log = c
     broadcast,
     destroy,
     log,
+    now,
     dayStart,
     // A level made up in a test may have neither; the words below then stand
     // in, and a client built from the same nameless level agrees with them.

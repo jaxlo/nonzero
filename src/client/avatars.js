@@ -33,7 +33,8 @@
 //
 // WHICH CLIP (animate() below)
 // Chosen here, on the client, from how the drawn position moves; the network
-// carries nothing about animation. Falling comes from the caller, who knows
+// carries nothing about animation but the start of an emote (see EMOTES
+// below). Falling comes from the caller, who knows
 // the vertical velocity (it is exactly 0 for a player on the ground, see
 // shared/movement.js). Otherwise the figure runs when it moves faster than
 // RUN_MIN_SPEED and stands when not. The run's phase advances with the
@@ -47,6 +48,18 @@
 // stands it faces the yaw it was given; between the two it turns smoothly,
 // with a time constant of TURN_SECONDS. This is drawing only: the physics
 // and the wire keep the camera's yaw (the capsule is round).
+//
+// EMOTES (design.md D27): startEmote() puts a figure into one of the emote
+// clips (wave, pushups; EMOTES in shared/protocol.js), from its first frame.
+// A looping emote plays until the player moves; a one-shot one (the wave)
+// also ends by itself, back to the idle at the pose it started from. "Moves"
+// means its velocity is not 0, which the caller says (draw()'s `moving`):
+// the local player's predicted velocity, a remote's interpolated one. That
+// covers walking, jumping and falling; a new emote replaces the old. While
+// an emote plays the figure keeps the way it faced when it began, so the
+// player can turn the camera round to watch it. Who starts an emote and
+// when is main.js (the local player, on a key) and remote-players.js (the
+// others, at the server time the server stamped on it).
 //
 // Clips switch at once, without a cross-fade. A fade between two poses of a
 // rigid figure has to mix the posed points, which shortens the limbs in the
@@ -93,6 +106,7 @@ import {
 } from '../shared/constants.js'
 import { decodeMesh } from '../shared/mesh-format.js'
 import { orientationFromYawPitch } from '../shared/orientation.js'
+import { EMOTES } from '../shared/protocol.js'
 import { FACE_LIGHT_GLSL, SURFACE_PIXEL_GLSL, createLightUniforms } from './world-material.js'
 
 /** How many players can be drawn. More than the 1000 fake players of the profiler plus a few real ones. */
@@ -283,11 +297,11 @@ export function createAvatars(scene, data) {
   const skinChoices = data?.info.skinEntries ?? []
 
   let figures = null
-  let clips = null // { idle, run, fall }: each { name, firstFrame, frameCount, duration }
+  let clips = null // { idle, run, fall, wave, pushups }: each { name, firstFrame, frameCount, loop, duration }
   let runCycleMetres = 0
   if (data) {
     clips = {}
-    for (const name of ['idle', 'run', 'fall']) {
+    for (const name of ['idle', 'run', 'fall', ...EMOTES]) {
       clips[name] = data.info.clips.find((clip) => clip.name === name)
       if (!clips[name]) throw new Error(`the baked avatar has no "${name}" clip; run "npm run bake"`)
     }
@@ -344,7 +358,7 @@ export function createAvatars(scene, data) {
    * Move a figure along by one frame: which way it faces, and (with the baked
    * figure) its clip, its phase and its row.
    */
-  function advance(figure, x, z, yaw, falling) {
+  function advance(figure, x, z, yaw, falling, moving) {
     const dx = figure.x === null ? 0 : x - figure.x
     const dz = figure.z === null ? 0 : z - figure.z
     if (figure.facing === null) figure.facing = yaw
@@ -358,8 +372,10 @@ export function createAvatars(scene, data) {
     // A jump faster than any run is a respawn or a snapped correction.
     const ran = moved > TELEPORT_SPEED * frameSeconds ? 0 : moved
     const running = ran > RUN_MIN_SPEED * frameSeconds
-    // Forward is (sin yaw, 0, cos yaw) (shared/orientation.js).
-    turn(figure, running ? Math.atan2(dx, dz) : yaw)
+    // Forward is (sin yaw, 0, cos yaw) (shared/orientation.js). An emote
+    // holds the facing it began with (see EMOTES).
+    if (moving) figure.emote = null
+    if (!figure.emote) turn(figure, running ? Math.atan2(dx, dz) : yaw)
     if (clips) animate(figure, ran, running, falling)
   }
 
@@ -372,14 +388,26 @@ export function createAvatars(scene, data) {
   /** Choose a figure's clip, advance its phase and set its row, for a frame in which it ran `ran` metres. */
   function animate(figure, ran, running, falling) {
     figure.airSeconds = falling ? figure.airSeconds + frameSeconds : 0
-    const clip =
-      figure.airSeconds > FALL_AFTER ? clips.fall
+    let clip =
+      figure.emote ? clips[figure.emote]
+      : figure.airSeconds > FALL_AFTER ? clips.fall
       : running ? clips.run
       : clips.idle
     const progress = clip === clips.run ? ran / runCycleMetres : frameSeconds / clip.duration
-    figure.phase = (figure.phase + progress) % 1 // every clip loops
+    let phase = figure.phase + progress
+    if (!clip.loop && phase >= 1) {
+      // A one-shot emote is over. It ended in the idle's first pose
+      // (assets/avatar/animations.js), so the idle goes on from there.
+      figure.emote = null
+      clip = clips.idle
+      phase = 0
+    }
+    figure.phase = phase % 1
     figure.clip = clip.name
-    figure.row = clip.firstFrame + Math.floor(figure.phase * clip.frameCount)
+    // Rows per rig.js: a loop wraps, a one-shot's last row is its end pose.
+    figure.row = clip.firstFrame + (clip.loop
+      ? Math.floor(figure.phase * clip.frameCount)
+      : Math.round(figure.phase * (clip.frameCount - 1)))
   }
 
   return {
@@ -400,6 +428,7 @@ export function createAvatars(scene, data) {
         entry: 0,     // the palette index of its colour (the suit); change it with setColor()
         skinEntry: 0, // the palette index of its skin tone
         clip: 'idle',
+        emote: null, // the name of the emote it plays, or null (see EMOTES)
         // A random start, so a standing crowd does not breathe in step.
         phase: Math.random(),
         row: 0,
@@ -414,6 +443,17 @@ export function createAvatars(scene, data) {
 
     /** Give a figure another colour and skin tone (the welcome message assigns the local player's). */
     setColor,
+
+    /**
+     * Start an emote on a figure, from its first frame (see EMOTES). An
+     * unknown name, or no baked figure, changes nothing.
+     * @param {string} name  one of EMOTES (shared/protocol.js)
+     */
+    startEmote(figure, name) {
+      if (!clips || !EMOTES.includes(name)) return
+      figure.emote = name
+      figure.phase = 0
+    },
 
     /**
      * Start a frame: nobody is drawn until draw() says so.
@@ -436,9 +476,10 @@ export function createAvatars(scene, data) {
      *                          (shared/orientation.js); the figure faces it
      *                          when standing, and its way when moving
      * @param {boolean} falling  the player is in the air (its vertical velocity is not 0)
+     * @param {boolean} [moving]  its velocity is not 0: ends an emote
      */
-    draw(figure, x, y, z, yaw, falling) {
-      advance(figure, x, z, yaw, falling)
+    draw(figure, x, y, z, yaw, falling, moving = false) {
+      advance(figure, x, z, yaw, falling, moving)
       // More players than instances, or no baked figure: not drawn.
       if (count === AVATAR_CAPACITY || !figures) return
 

@@ -18,6 +18,7 @@ import { createRig } from '../src/bake/rig.js'
 import { analyseMesh } from '../src/bake/report.js'
 import { loft } from '../src/bake/thin.js'
 import { PLAYER_CAPSULE_RADIUS } from '../src/shared/constants.js'
+import { EMOTES } from '../src/shared/protocol.js'
 
 const AVATAR = bakeAvatar({ rig: RIG, parts: PARTS, clips: CLIPS, framesPerClip: FRAMES_PER_CLIP })
 const clipNamed = (name) => AVATAR.info.clips.find((clip) => clip.name === name)
@@ -157,7 +158,8 @@ test('the pose table matches the texture', () => {
   assert.deepEqual(info.clips.map((clip) => clip.name), ['idle', 'run', 'fall', 'wave', 'pushups', 'climb'])
 })
 
-test('the emotes have clips: wave plays once, push-ups loop', () => {
+test('every emote of the wire has a clip: wave plays once, push-ups loop', () => {
+  for (const id of EMOTES) assert.ok(clipNamed(id), `no clip for the emote "${id}"`)
   assert.equal(clipNamed('wave').loop, false)
   assert.equal(clipNamed('pushups').loop, true)
 })

@@ -1,6 +1,6 @@
 // Remote players (src/client/remote-players.js) hand each player to the
 // avatars once per frame: where it is, which way it faces, and whether it is
-// in the air. The interpolation itself is covered by acceptance.test.js and
+// in the air, whether it moves, and when it starts an emote. The interpolation itself is covered by acceptance.test.js and
 // fake-players.test.js; this file checks what reaches the drawing side, with
 // a stand-in for client/avatars.js that records the calls.
 import { test } from 'node:test'
@@ -13,7 +13,8 @@ function setup() {
   const drawn = [] // one entry per draw() call
   const avatars = {
     createFigure: (color) => ({ color }),
-    draw: (figure, x, y, z, yaw, falling) => drawn.push({ color: figure.color, x, y, z, yaw, falling }),
+    draw: (figure, x, y, z, yaw, falling, moving) => drawn.push({ color: figure.color, x, y, z, yaw, falling, moving }),
+    startEmote: (figure, name) => drawn.push({ color: figure.color, emote: name }),
   }
   return { clock, drawn, remotePlayers: createRemotePlayers(avatars, clock) }
 }
@@ -56,4 +57,25 @@ test('a remote is in the air while the snapshot it is drawn from has a vertical 
   assert.equal(fallingAt(10.05), false, 'still on the ground at the earlier snapshot')
   assert.equal(fallingAt(10.15), true)
   assert.equal(fallingAt(10.3), false, 'landed, held at the newest snapshot')
+})
+
+test('a relayed emote starts when the render time reaches its server time, and moving is the interpolated velocity', () => {
+  const { clock, drawn, remotePlayers } = setup()
+  remotePlayers.addPlayer('7', '#ff0000')
+  const at = (x, vx) => ({ x, y: 1.02, z: 0, vx, vy: 0, vz: 0, yaw: 0 })
+  remotePlayers.onState({ serverTime: 10, players: { 7: at(0, 3) } }, 'me')
+  remotePlayers.onState({ serverTime: 10.1, players: { 7: at(0.2, 0) } }, 'me')
+  remotePlayers.onState({ serverTime: 10.2, players: { 7: at(0.2, 0) } }, 'me')
+  remotePlayers.startEmote('7', 'wave', 10.12)
+  remotePlayers.startEmote('nobody', 'wave', 10) // a player that left: ignored
+  const frame = (renderTime) => {
+    drawn.length = 0
+    clock.t = renderTime + INTERPOLATION_DELAY
+    remotePlayers.update()
+    return drawn
+  }
+  assert.deepEqual(frame(10.05).map((d) => d.emote ?? d.moving), [true], 'still slowing down, no emote yet')
+  assert.deepEqual(frame(10.11).map((d) => d.emote ?? d.moving), [false], 'stopped, the emote not due yet')
+  assert.deepEqual(frame(10.13).map((d) => d.emote ?? d.moving), ['wave', false], 'started, before the figure is drawn')
+  assert.deepEqual(frame(10.15).map((d) => d.emote ?? d.moving), [false], 'started once')
 })

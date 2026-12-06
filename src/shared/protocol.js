@@ -15,6 +15,13 @@
 //   ping   { type:'ping', t }
 //          t is the client's clock; the server echoes it so the client can
 //          measure round-trip time.
+//   emote  { type:'emote', emote }
+//          The player started an emote (design.md D27): `emote` is one of
+//          EMOTES below. Sent once, when the key is pressed; it is not part
+//          of the per-tick input because it moves nothing, so prediction
+//          never sees it. The server relays it (see emote below) and drops
+//          an unknown id, or one that comes sooner than EMOTE_MIN_INTERVAL
+//          after the player's last.
 //
 // Server -> Client
 //   welcome       { type:'welcome', playerId, color, skin, spawn:{x,y,z,yaw}, players:[{playerId,color,skin}],
@@ -50,6 +57,14 @@
 //                 if none yet. Velocity is included because the client restores
 //                 it when it rewinds to this state before replaying its inputs.
 //   pong          { type:'pong', t }   t echoed verbatim
+//   emote         { type:'emote', playerId, emote, serverTime }
+//                 Someone else started an emote, at `serverTime` (the server's
+//                 clock when it arrived, the clock of state.serverTime). A
+//                 client starts it on that player's figure when its
+//                 interpolated timeline reaches that moment, so the emote
+//                 begins where the figure stood still. There is no message to
+//                 end one: an emote ends by itself (the wave), or when the
+//                 figure's interpolated velocity is not 0 (client/avatars.js).
 
 export const MSG = Object.freeze({
   INPUT: 'input',
@@ -59,7 +74,14 @@ export const MSG = Object.freeze({
   PLAYER_LEFT: 'playerLeft',
   STATE: 'state',
   PONG: 'pong',
+  EMOTE: 'emote', // both ways, with different fields
 })
+
+/** The emotes a player can start, in the order of the keys 1, 2, ...; each is a clip of the baked avatar (assets/avatar/animations.js). */
+export const EMOTES = Object.freeze(['wave', 'pushups'])
+
+/** Seconds the server waits after relaying a player's emote before it relays another from them. */
+export const EMOTE_MIN_INTERVAL = 0.25
 
 // --- Builders (plain objects; callers JSON.stringify them) -------------------
 
@@ -67,6 +89,11 @@ export const buildInputMessage = ({ seq, forward, backward, left, right, yaw, re
   ({ type: MSG.INPUT, seq, forward, backward, left, right, yaw, reset: reset === true })
 
 export const buildPingMessage = (t) => ({ type: MSG.PING, t })
+
+export const buildEmoteMessage = (emote) => ({ type: MSG.EMOTE, emote })
+
+export const buildEmoteRelayMessage = ({ playerId, emote, serverTime }) =>
+  ({ type: MSG.EMOTE, playerId, emote, serverTime })
 
 export const buildWelcomeMessage = ({ playerId, color, skin, spawn, players, dayStart, level }) =>
   ({ type: MSG.WELCOME, playerId, color, skin, spawn, players, dayStart, level: { name: level.name, hash: level.hash } })
@@ -113,7 +140,7 @@ export const buildPongMessage = (t) => ({ type: MSG.PONG, t })
  *
  * @param {string} raw
  * @returns {{type:'input', seq:number, forward:boolean, backward:boolean, left:boolean, right:boolean, yaw:number, reset:boolean}
- *         | {type:'ping', t:number} | null}
+ *         | {type:'ping', t:number} | {type:'emote', emote:string} | null}
  */
 export function parseClientMessage(raw) {
   let msg
@@ -143,6 +170,9 @@ export function parseClientMessage(raw) {
     case MSG.PING:
       if (typeof msg.t !== 'number' || !Number.isFinite(msg.t)) return null
       return { type: MSG.PING, t: msg.t }
+    case MSG.EMOTE:
+      if (!EMOTES.includes(msg.emote)) return null
+      return { type: MSG.EMOTE, emote: msg.emote }
     default:
       // Unknown types are ignored on purpose: a newer client talking to an
       // older server should degrade, not disconnect.

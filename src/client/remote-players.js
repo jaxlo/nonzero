@@ -26,6 +26,14 @@
 // comes from the snapshot's vertical velocity, which is exactly 0 for a
 // player on the ground (shared/movement.js); running or standing the avatars
 // work out from how the drawn position moves.
+//
+// EMOTES (design.md D27). The server relays another player's emote stamped
+// with the server time at which it arrived. startEmote() keeps it until the
+// remote's render time reaches that stamp and then starts it on the figure,
+// so it begins in step with the interpolated motion: after the stop, not
+// 200 ms before it. An emote ends when the remote's interpolated velocity
+// is not 0, which is when either snapshot of the bracketing pair has a
+// velocity (`moving` below); no message is needed for that.
 
 import { INTERPOLATION_DELAY } from '../shared/constants.js'
 
@@ -41,17 +49,18 @@ function wrapAngle(a) {
  * @param {{ serverNow: () => number, isSynced: () => boolean }} clock  see client/clock.js
  */
 export function createRemotePlayers(avatars, clock) {
-  // id -> { figure, snapshots: [{ t, x, y, z, yaw, falling }], drawn: { x, y, z } | null }
+  // id -> { figure, snapshots: [{ t, x, y, z, yaw, falling, moving }], drawn: { x, y, z } | null,
+  //        emote: { name, t } | null (relayed, not started yet) }
   const remotes = new Map()
 
   function createRemote(id, color, skin) {
-    const remote = { figure: avatars.createFigure(color, skin), snapshots: [], drawn: null }
+    const remote = { figure: avatars.createFigure(color, skin), snapshots: [], drawn: null, emote: null }
     remotes.set(id, remote)
     return remote
   }
 
-  function place(remote, x, y, z, yaw, falling) {
-    avatars.draw(remote.figure, x, y, z, yaw, falling)
+  function place(remote, x, y, z, yaw, falling, moving) {
+    avatars.draw(remote.figure, x, y, z, yaw, falling, moving)
     remote.drawn = { x, y, z }
   }
 
@@ -84,9 +93,18 @@ export function createRemotePlayers(avatars, clock) {
         }
         // In the air means a vertical velocity that is not 0. Fake players
         // (client/fake-players.js) send none and are always on the ground.
-        remote.snapshots.push({ t: state.serverTime, x: p.x, y: p.y, z: p.z, yaw: p.yaw, falling: Boolean(p.vy) })
+        remote.snapshots.push({
+          t: state.serverTime, x: p.x, y: p.y, z: p.z, yaw: p.yaw,
+          falling: Boolean(p.vy), moving: Boolean(p.vx || p.vy || p.vz),
+        })
         if (remote.snapshots.length > SNAPSHOT_MAX) remote.snapshots.shift()
       }
+    },
+
+    /** Another player started an emote at `serverTime` (the relayed emote message); it starts here when the render time gets there. */
+    startEmote(id, name, serverTime) {
+      const remote = remotes.get(id)
+      if (remote) remote.emote = { name, t: serverTime }
     },
 
     /** Interpolate every remote to the delayed render time and draw it. Call once per frame. */
@@ -98,17 +116,21 @@ export function createRemotePlayers(avatars, clock) {
         const snaps = remote.snapshots
         if (snaps.length === 0) continue
         const newest = snaps[snaps.length - 1]
+        if (remote.emote && renderTime >= remote.emote.t) {
+          avatars.startEmote(remote.figure, remote.emote.name)
+          remote.emote = null
+        }
 
         // Too few snapshots, or renderTime is beyond the newest one: hold the
         // newest rather than extrapolate.
         if (snaps.length < 2 || renderTime >= newest.t) {
-          place(remote, newest.x, newest.y, newest.z, newest.yaw, newest.falling)
+          place(remote, newest.x, newest.y, newest.z, newest.yaw, newest.falling, newest.moving)
           continue
         }
         // Before the oldest (we are too far behind): hold the oldest.
         if (renderTime <= snaps[0].t) {
           const s = snaps[0]
-          place(remote, s.x, s.y, s.z, s.yaw, s.falling)
+          place(remote, s.x, s.y, s.z, s.yaw, s.falling, s.moving)
           continue
         }
 
@@ -125,7 +147,8 @@ export function createRemotePlayers(avatars, clock) {
           a.y + (b.y - a.y) * alpha,
           a.z + (b.z - a.z) * alpha,
           a.yaw + wrapAngle(b.yaw - a.yaw) * alpha,
-          a.falling
+          a.falling,
+          a.moving || b.moving
         )
 
         // Snapshots older than `a` can never be needed again.

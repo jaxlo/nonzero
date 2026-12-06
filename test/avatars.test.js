@@ -216,6 +216,57 @@ test('the run advances with the distance covered, not with time', () => {
   }
 })
 
+test('an emote plays from its first frame: the wave once, then the idle; push-ups until the player moves', () => {
+  const { avatars, figures } = setup()
+  const figure = avatars.createFigure('#ffffff')
+  const row = () => figures.geometry.attributes.poseRow.getX(0)
+  const wave = clipNamed('wave')
+  walk(avatars, figure, { frames: 3 })
+  avatars.startEmote(figure, 'wave')
+  walk(avatars, figure, { frames: 1 })
+  assert.equal(figure.clip, 'wave')
+  assert.equal(row(), wave.firstFrame + Math.round((FRAME / wave.duration) * (wave.frameCount - 1)))
+  // 2 s of wave is 120 frames: near the end it is on its last row, then
+  // the idle (two frames, as 120 sums of 1/120 may fall just short of 1).
+  walk(avatars, figure, { frames: 118 })
+  assert.equal(figure.clip, 'wave')
+  assert.equal(row(), wave.firstFrame + wave.frameCount - 1, 'the one-shot ends on its last row')
+  walk(avatars, figure, { frames: 2 })
+  assert.equal(figure.clip, 'idle')
+  assert.equal(figure.emote, null)
+
+  const pushups = clipNamed('pushups')
+  avatars.startEmote(figure, 'pushups')
+  walk(avatars, figure, { frames: 300 }) // 5 s: it loops
+  assert.equal(figure.clip, 'pushups')
+  assert.ok(row() >= pushups.firstFrame && row() < pushups.firstFrame + pushups.frameCount)
+  avatars.startEmote(figure, 'no-such-emote')
+  assert.equal(figure.emote, 'pushups', 'an unknown name changes nothing')
+  avatars.startEmote(figure, 'wave')
+  walk(avatars, figure, { frames: 1 })
+  assert.equal(figure.clip, 'wave', 'another emote replaces it')
+
+  avatars.beginFrame(FRAME)
+  avatars.draw(figure, 0, 1.02, 0, 0, false, true) // a velocity, not yet a distance
+  assert.equal(figure.clip, 'idle', 'moving ends it at once')
+  assert.equal(figure.emote, null)
+})
+
+test('an emote keeps the way the figure faced when it began; the camera may turn round it', () => {
+  const { avatars } = setup()
+  const figure = avatars.createFigure('#ffffff')
+  walk(avatars, figure, { frames: 2 }) // facing yaw 0
+  avatars.startEmote(figure, 'pushups')
+  for (let i = 0; i < 30; i++) {
+    avatars.beginFrame(FRAME)
+    avatars.draw(figure, 0, 1.02, 0, Math.PI / 2, false)
+  }
+  assert.equal(figure.facing, 0)
+  avatars.beginFrame(FRAME)
+  avatars.draw(figure, 0, 1.02, 0, Math.PI / 2, false, true)
+  assert.ok(figure.facing > 0, 'after the emote it turns again')
+})
+
 test('a player in the air falls only after a quarter of a second, and lands at once', () => {
   const { avatars } = setup()
   const figure = avatars.createFigure('#ffffff')
