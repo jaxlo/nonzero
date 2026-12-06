@@ -1231,6 +1231,17 @@ out, the face centres 4 to 7% further in. Nothing collides.
   broadcast, against about 5 ms for the whole tick. A sleeping ball costs
   nothing measurable.
 
+**As implemented (2026-12-06), drawn.** `src/client/movers.js` draws the
+baked ball where `client/ball.js` puts it, turned by its quaternion, lit by
+the world's lighting code on the world's light like the avatars (one
+material shared with the robot, D31; its vertex shader turns the normal by
+the object's matrix). Hidden until the first state. Seen at noon and at
+night in the game: white with black pentagons, dimming with the court.
+- **The spot** `DEFAULT`: the fallback 2 m in front of the first spawn,
+  (0, 6), is inside a shrub of the grove ring and the ball could not be
+  seen. `scenes/sump/C.js` now has the point `ball-spot` at (0, -1, 7), 1 m
+  in front of that spawn, on open court floor.
+
 ### D31. A street-cleaner robot on the service lane `DECIDED`
 
 - A waist-high utility robot with brushes and an amber beacon drives the
@@ -1247,6 +1258,31 @@ beacon, 1 558 triangles, `collision: false`. The brushes are static. The
 route is four points in `scenes/sump/SO.js`, `robot-route-0` to `-3`, the
 lane loop's corners on its centre line at (16, 0, -16), (16, 0, 16),
 (-16, 0, 16), (-16, 0, -16), in the direction the lane's arrows run.
+
+**As implemented (2026-12-06), drawn and driven.** `src/client/movers.js`:
+- `createRoute(corners)`: a pure function of the server time. Each corner
+  is rounded by an arc of 2 m tangent to both sides, its heading turning
+  evenly along it (a turn while driving, not a pivot); the arcs at
+  0.5 m/s, the straights at up to 1.5 m/s, braking and speeding up at
+  0.5 m/s^2 (2 m and 2 s each way). On the Sump a lap is 105.1 s; the pose
+  at t is the pose at t modulo that. The 2 m arc cuts a corner by 0.83 m
+  at its middle, so the 0.8 m robot stays inside the 4 m lane. The corners
+  come from the page's level (`client/load-level.js` now keeps the scene's
+  points, as the server's did). Every client evaluates it at its clock's
+  estimate of the server time; hidden until the clock has synced. No wire
+  change, no server code.
+- Drawn with the ball's material (D30, above), its +Z toward its heading.
+- **The beacon's glow**: halos could include it cheaply. `world.halosFor()`
+  makes the halos of the robot's own mesh in its coordinates and the halo
+  mesh is the robot's child; the halo shader now places its squares by the
+  mesh's matrix (the identity for the level's halos). Three halos (the
+  amber beacon and the two `lamp.white` headlights, which fall in two
+  2 m clusters), one more draw call, no work per frame. At night the
+  headlights' white glow is the stronger of the three.
+- Cost: 1 558 + 116 triangles, three draw calls (robot, ball, halos).
+- Tests: `test/movers.test.js` (continuity of place, heading and speed,
+  across the loop point too; the period; the turn speed at the arc's middle
+  and the cruise at a side's middle; both drawn against a real world).
 
 ### Unused assets placed `DECIDED`
 
