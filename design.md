@@ -950,6 +950,19 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
     Firefox has no GPU timer here and the frame is capped; measure on the
     reference machine with the profiler.
 
+- **As implemented (2026-12-06), after the critics' review:**
+  - *Night darkness now fades the sky and the fog too*, by
+    `1 - NIGHT_FADE * nightDim` on the CPU (`client/world.js`). Before, at
+    `nightDarkness` 1 the near court floor went to (17,17,23) while the sky
+    stayed (36,33,69) and the distance faded into an unchanged purple haze,
+    brighter than the foreground. Seen at midnight from the court: sky,
+    distance and floor now darken together.
+  - *The creases are built only while `edgeGrime` is on*, and only for the
+    level (or the demo assets): `buildCreases()` in `world-geometry.js`,
+    called by `world.js` the first time the switch is on. With
+    `set=edgeGrime:0` the 5.3 MB and the ~350 ms above are not spent; the
+    ball and the robot never had a use for them.
+
 ### D26. Avatars: suits and fedoras, faceted rather than blocky `DECIDED`
 
 - Every figure wears a suit and a fedora. Suit AND hat are the player's
@@ -995,6 +1008,15 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
   jacket over khaki trousers in some light; that is the world's lighting,
   left as it is.
 
+- **As implemented (2026-12-06), skin after the critics' review:** the
+  colormap dimmed skin like everything else and then drained and tinted
+  it with the mood, so `skin.ivory` came out a blue-grey (888f90 on the
+  noon keyframe's row 8) and pale figures read as grey mannequins. The
+  `skin.*` entries are now only dimmed (`src/bake/colormap.js`), keeping
+  their hue in every mood: ivory at noon is 928c87 to d6cec6, honey
+  7f6f57 to bba482. A test holds every skin entry to red >= green >= blue.
+  Seen at noon: the face and hands read as skin.
+
 ### D27. Emotes: 1 waves, 2 does push-ups `DECIDED`
 
 - Wave plays once (about 2 s); push-ups loop. Moving, jumping or another
@@ -1039,6 +1061,15 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
   keys once at the start of their step (`client/debug.js`), so a headless
   client can wave in a screenshot; the local path is now seen in the game
   (a local figure waving in the server room), not only in unit tests.
+
+- **As implemented (2026-12-06), late joiners:** an emote was relayed once
+  and stored nowhere, so someone who joined while another player did
+  push-ups saw them standing. The welcome roster now carries each
+  player's last emote, `{ emote, serverTime }`, while it may still be
+  playing (they stood still within `EMOTE_START_WINDOW` of it and have
+  not moved since; the window moved to `shared/protocol.js`), and the
+  client starts it as far into its clip as the render time is past the
+  stamp, so a wave long over does not replay (`feat(netcode)!`).
 
 ### D28. Ladders are climbable `DECIDED`
 
@@ -1190,6 +1221,14 @@ nowhere reachable: no entry.
     Not seen: the push-ups in the room at night (the picture caught the
     figure standing).
 
+- **As implemented (2026-12-06), letting go sideways:** with only A or D
+  held, a climber who slid off the side of a ladder left it with
+  velocity.y exactly 0, which is standing: the next tick Space jumped
+  them from mid-air (walk.mjs on the alley ladder: feet 4.5 m above the
+  lane, then up to 5.10). A climb with A or D alone now leaves velocity.y
+  at one tick of gravity, so whoever lets go is falling from the first
+  tick (`fix(shared)!`). Hanging still is unchanged, (0, 0, 0).
+
 ### D29. The Root's server room `DECIDED`
 
 - The ladder on the stack's north face starts at the catwalk balcony
@@ -1236,6 +1275,12 @@ y 12.000, walks in from the ledge, is stopped by racks and desk, drops
 off the ledge to the balcony walking out) and by screenshots from the
 balcony and inside at night. A side effect: a player on the ledge (0.5 m
 deep) can walk round the stack on it; falling off lands on the balcony.
+
+- **As implemented (2026-12-06), the floor:** its top is `wood.dark`, not
+  `plywood`. With no shadows, a floor under a ceiling is lit like open
+  ground, and the pale boards were the brightest thing seen through the
+  door, day and night; dark boards leave the strip light, the LEDs and
+  the monitors as the room's light.
 
 ### D30. A soccer ball `DECIDED`
 
@@ -1327,6 +1372,12 @@ night in the game: white with black pentagons, dimming with the court.
   visible in the watcher's screenshots of that run (the reason was not
   found: off screen or too small), so the drawing was not checked again.
 
+- **As implemented (2026-12-06), a speed cap:** a crowd chasing the ball
+  pressed it against the level or their feet and the solver threw it out
+  at 21 to 35 m/s (the netcode critic: 4 and 40 chasers), and a client
+  extrapolates it for up to 0.25 s. `ball.settle()` now slows anything
+  faster to 18 m/s, the top of the measured kicks.
+
 ### D31. A street-cleaner robot on the service lane `DECIDED`
 
 - A waist-high utility robot with brushes and an amber beacon drives the
@@ -1368,6 +1419,12 @@ lane loop's corners on its centre line at (16, 0, -16), (16, 0, 16),
 - Tests: `test/movers.test.js` (continuity of place, heading and speed,
   across the loop point too; the period; the turn speed at the arc's middle
   and the cruise at a side's middle; both drawn against a real world).
+
+- **As implemented (2026-12-06), the halo up close:** from 2.3 m the
+  beacon's halo washed a quarter of the screen white. Every halo now fades
+  as the camera comes near it, from 4 m to nothing at 1.5 m
+  (`client/halos.js`, `NEAR_FULL`), in metres so a big sign is whole from
+  10 m. Seen at night from 2.1 m: the robot's lights, no wash.
 
 ### Unused assets placed `DECIDED`
 
@@ -1788,6 +1845,24 @@ should not start on an unverified base.
 
 To be filled in during phase 8, on the reference machine at 1080p.
 
+**Server tick, by player count** (the netcode critic's harness on
+2026-12-06: the real `createGame` on the baked Sump, fake sockets, a
+quarter of the players each wandering and jumping, climbing, starting at
+a ladder top, or chasing the ball). Budget: 33 ms a tick.
+
+| Players | Mean | p95 | Max |
+|---|---|---|---|
+| 20 | 5.4 ms | 8.8 ms | 17.3 ms |
+| 50 | 13.6 ms | 20.7 ms | 35.8 ms |
+| 100 | 25.8 ms | 34.0 ms | 42.7 ms |
+
+`world.step()` is 0.9 ms of a 100-player tick (the ball about 0.4 ms of
+it); the rest is the players' movement, and pushing against walls (where
+`moveIsSound` asks the controller again) is the expensive case, as
+section 6 records. Movement got no slower in the 2026-12-06 run (100
+walkers: 50.3 ms before, 54.0 / 51.4 ms after). `DEFAULT` Plan for about
+**60 players** a server until that path is profiled; nothing enforces it.
+
 | Feature | Frame time off | Frame time on | Delta | Verdict |
 |---|---|---|---|---|
 | _none measured yet_ | | | | |
@@ -2019,3 +2094,11 @@ the figure is lit by the world's code (D12).
   magenta on double-sided panels in preview sheets. The report itself was
   then deleted; `git show 8f42f81:overnight-report.md` prints it. D2, D11,
   D12, D13 and D15 are changed by these decisions, as their entries say.
+- 2026-12-06 (night): the critics' findings on the merged round, acted
+  on: letting go of a ladder sideways (D28), emotes for late joiners
+  (D27), night darkness on the sky and fog and lazy creases (D25), skin
+  hue (D26), the room's floor (D29), the ball's top speed (D30), halos
+  up close (D31), a new player spawning on a free point
+  (`server/players.js`), the server tick by player count (section 9),
+  and smaller clean-ups (one `STANDING_CENTRE`, `registerAvatars` gone,
+  docs).
