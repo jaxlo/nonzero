@@ -5,8 +5,8 @@
 // number can be worked out by hand; the last tests run the real test yard.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readdirSync } from 'node:fs'
-import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { findAssets } from '../scripts/bake.mjs'
 import { meshBounds } from '../src/bake/asset.js'
 import {
   buildScene,
@@ -407,12 +407,12 @@ test('checkBudget warns above the stated budgets, and meshScene passes the warni
 
 // --- The real test yard ----------------------------------------------------------
 
-// The asset modules as the bake script loads them: every .js file in assets/.
+// The asset modules as the bake script finds them, groups included (the
+// test yard's ladder is alley/ladder).
 async function loadAssets() {
-  const dir = new URL('../assets/', import.meta.url)
   const loaded = {}
-  for (const file of readdirSync(dir).filter((name) => name.endsWith('.js'))) {
-    loaded[path.basename(file, '.js')] = (await import(new URL(file, dir).href)).default
+  for (const { name, file } of await findAssets(fileURLToPath(new URL('../assets/', import.meta.url)))) {
+    loaded[name] = (await import(pathToFileURL(file).href)).default
   }
   return loaded
 }
@@ -428,6 +428,8 @@ test('the test yard passes its checks and has every feature where the scene says
   const { info, collision } = baked
   assert.equal(info.name, 'testyard')
   assert.equal(info.spawns.length, 6)
+  assert.deepEqual(info.ladders, testyard.ladders)
+  assert.equal(info.ladders.length, 1)
   assert.ok(info.cameraViews.length >= 6)
   // About 40 m square; the tallest thing is a 10 m block.
   close(info.bounds.min[0], -20, 'west edge'); close(info.bounds.max[0], 20, 'east edge')
@@ -461,7 +463,7 @@ test('the test yard has what the level contract lists, at the sizes it lists', a
   for (const asset of ['ground', 'ramp', 'kerb', 'wall', 'kiosk', 'boulder', 'lamp-post', 'railing', 'cable']) {
     assert.ok(placed.includes(asset), `the yard has a ${asset}`)
   }
-  assert.equal(placed.filter((asset) => asset === 'block').length, 2, 'two blocks make the alley')
+  assert.equal(placed.filter((asset) => asset === 'block').length, 3, 'two blocks make the alley, and one the tower')
   assert.ok(placed.filter((asset) => asset === 'lamp-post').length >= 2 && placed.filter((asset) => asset === 'boulder').length >= 2)
 
   const { mesh, collision } = meshScene(buildScene(testyard, await loadAssets()))
