@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { CLUSTER_SIZE, createHalos, findHaloSources, haloStrength } from '../src/client/halos.js'
+import { CLUSTER_SIZE, HALO_RANGE, createHalos, findHaloSources, haloStrength } from '../src/client/halos.js'
 import { createLightUniforms } from '../src/client/world-material.js'
 import { FACE, boxMesh } from './helpers/box-mesh.js'
 
@@ -42,6 +42,14 @@ test('lights close together share a halo; lights far apart get one each, largest
   assert.equal(halos.length, 2)
   assert.ok(halos[0].x < 1 && halos[1].x > 9, 'the larger (sign and letter) first')
   assert.ok(CLUSTER_SIZE >= 1)
+})
+
+test('a light beyond HALO_RANGE from the origin gets no halo (the skyline), one inside does', () => {
+  const near = boxMesh([5, 2, 0], [6, 3, 0.2])
+  const far = boxMesh([HALO_RANGE + 10, 2, 0], [HALO_RANGE + 12, 3, 0.2])
+  const halos = findHaloSources(merge(far, near), signOnly)
+  assert.equal(halos.length, 1)
+  assert.ok(halos[0].x < 10, `only the near light glows (x = ${halos[0].x})`)
 })
 
 test('nothing emissive, no halos; and the count is capped', () => {

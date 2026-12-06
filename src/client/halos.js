@@ -18,7 +18,8 @@
 // at the area-weighted middle of its light, pushed a little out along the
 // light's mean normal (so it does not sit inside its sign), sized by the
 // square root of the lit area, in the area-weighted colour of the light. The
-// largest MAX_HALOS are kept. An author does nothing: paint a face with a
+// largest MAX_HALOS are kept. Lights further than HALO_RANGE from the
+// scene's origin get none. An author does nothing: paint a face with a
 // neon.*, lamp.*, screen.* or window.* entry and it glows.
 //
 // How a halo looks
@@ -48,6 +49,13 @@ export const CLUSTER_SIZE = 2
 // the plaza is meant to have dozens of lights, not thousands. The brightest
 // (largest) win.
 export const MAX_HALOS = 256
+
+// Lights further than this, in metres, horizontally from the scene's origin
+// (the middle of the plaza; its far corners are about 70 m out) get no halo:
+// the fog leaves a dot of them anyway. On the Sump the skyline's lit windows,
+// 130 to 160 m away and large, otherwise took most of the MAX_HALOS slots
+// (214 of 256), and the market's and the Root's lamps got none.
+export const HALO_RANGE = 80
 
 // A halo's radius in metres is HALO_REACH * sqrt(lit area), within these
 // limits: a lamp (a few tenths of a square metre) glows the minimum 0.9 m around, a
@@ -103,6 +111,7 @@ export function findHaloSources({ positions, materials }, lightOf, { cluster = C
     const area = Math.hypot(...n) / 2
     if (area === 0) continue
     const middle = [0, 1, 2].map((axis) => (p(a, axis) + p(a + 1, axis) + p(a + 2, axis)) / 3)
+    if (Math.hypot(middle[0], middle[2]) > HALO_RANGE) continue
     const key = middle.map((value) => Math.floor(value / cluster)).join()
     let bin = bins.get(key)
     if (!bin) bins.set(key, bin = { area: 0, middle: [0, 0, 0], normal: [0, 0, 0], colour: [0, 0, 0] })
