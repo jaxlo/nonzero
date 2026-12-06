@@ -18,29 +18,56 @@
 //   - two cracks through the shell, where the fig's columns go in;
 //   - on the south face, the face every player sees on spawning, a shrine
 //     niche with candles, a lamp and a small pink neon halo; on the east
-//     face a sealed steel service door; on the north face a ladder from the
-//     balcony to the rim; a pair of old pipes on the north-east face;
+//     face a sealed steel service door; a pair of old pipes on the
+//     north-east face;
+//   - on the north face a ladder from the balcony (local 7) up to the pale
+//     ledge (local 13), where a white bulkhead door, held open, leads into
+//     the server room (design.md D29; ROOM and DOOR in _plan.js, the
+//     furniture in root/server-room.js). The ladder is climbable: its
+//     volume is in scenes/sump/C.js, `ladders`;
 //   - painted stencil numerals, stains at the foot, rust streaks under the
 //     bands, red aircraft lamps under the rim, and a teal neon line under the
 //     ledge with a few dead segments, the Root's mark at night (all thin
 //     geometry).
 //
-// It collides as a plain 16-sided prism of inradius 4 (a little outside the
-// upper shaft, which nobody can reach).
+// It collides as the drawn shaft without its detail: 16-sided prisms for the
+// lower wall, the ledge, the upper shaft and the bands, solid except for the
+// room and its door. The ledge and the door are where a climber steps off
+// the ladder, so they collide where they are drawn; that takes the 0.25 m
+// grid (a 0.5 m grid would merge the ledge's 0.25 m lip into the wall).
+// Everything else of the hollow is solid to a player: nobody can reach it.
 
 import { box, halfSpace, intersect, rotateX, rotateY, rotateZ, subtract, translate, union } from '../../src/bake/sdf.js'
 import { mergeMeshes, panel, transformMesh, tube } from '../../src/bake/thin.js'
 import { outside, prism } from './_shapes.js'
-import { CRACKS, STACK, stackRadius } from './_plan.js'
+import { CRACKS, DOOR, ROOM, STACK, stackRadius } from './_plan.js'
 
 const DEG = Math.PI / 180
 const { sides: SIDES, top: TOP } = STACK
-const INNER = 2.75 // inradius of the hollow
 const WALL = 'concrete.warm'
+const LADDER_OUT = 0.35 // the rails' distance from the lower face: 0.1 m clear of the ledge's lip
+
+/** The door's outline in its own plane, centred: 8 corners of a chamfered rectangle, grown by `grow`. */
+function doorOutline(grow = 0) {
+  const w = DOOR.width / 2 + grow
+  const h = DOOR.height / 2 + grow
+  const c = DOOR.chamfer
+  return [[w - c, -h], [w, -h + c], [w, h - c], [w - c, h], [-w + c, h], [-w, h - c], [-w, -h + c], [-w + c, -h]]
+}
+
+/** What the door cuts out of the north wall: its outline, through the upper wall into the room. */
+function doorway() {
+  const { width, height, chamfer } = DOOR
+  const corner = width / 2 + height / 2 - chamfer // x + y on a chamfer's line
+  return translate([0, ROOM.floor + height / 2, (ROOM.inner + STACK.upperRadius) / 2], intersect(
+    box([width, height, 1.6], WALL),
+    ...[[1, 1], [-1, 1], [1, -1], [-1, -1]].map(([sx, sy]) => halfSpace([sx, sy, 0], corner, WALL)),
+  ))
+}
 
 export default {
   cellSize: 0.25,
-  collisionCellSize: 0.5,
+  collisionCellSize: 0.25,
 
   build(params, rng) {
     // The shaft, in two straight sections with a ledge over the step, and
@@ -56,7 +83,7 @@ export default {
     // faces are soot.
     const shell = intersect(
       shaft,
-      union(outside(SIDES, INNER, 'concrete.black'), halfSpace([0, 1, 0], 1, 'concrete.black')),
+      union(outside(SIDES, ROOM.inner, 'concrete.black'), halfSpace([0, 1, 0], 1, 'concrete.black')),
     )
 
     // Two bites out of the rim, each a box turned about one axis.
@@ -73,8 +100,8 @@ export default {
       )))
     // The shrine niche on the south face (-Z) and the door recess on the east (-X).
     const niche = translate([0, 1.5, -4], box([1.5, 2.5, 1.5], WALL))
-    const doorway = translate([-4, 1.25, 0], box([1, 2.75, 1.75], WALL))
-    const cut = subtract(shell, ...bites, ...cracks, niche, doorway)
+    const recess = translate([-4, 1.25, 0], box([1, 2.75, 1.75], WALL))
+    const cut = subtract(shell, ...bites, ...cracks, niche, recess, doorway())
 
     // The sealed door: a steel plate set 0.25 m back in its recess, and a
     // concrete sill for the niche's candles.
@@ -162,21 +189,49 @@ export default {
       thin.push(panel([[-3.76, y, z0], [-3.76, y, z0 + 0.22], [-3.76, y + 0.3, z0 + 0.22 + 0.2], [-3.76, y + 0.3, z0 + 0.2]], { material: i % 2 ? 'hazard.black' : 'hazard.yellow', doubleSided: true }))
     }
 
-    // A ladder up the north face, from the balcony (7) to the rim.
-    const NORTH = 0
-    const rails = [-0.3, 0.3].map((dx) => tube([onFace(NORTH, 7, dx, 0.2), onFace(NORTH, TOP + 0.75, dx, 0.2)], 0.035, { material: 'metal.dark', sides: 4 }))
-    thin.push(...rails)
-    for (let y = 7.3; y < TOP; y += 0.35) thin.push(tube([onFace(NORTH, y, -0.3, 0.2), onFace(NORTH, y, 0.3, 0.2)], 0.02, { material: 'metal', sides: 4, closedEnds: false }))
-    for (let y = 10; y < TOP; y += 1.5) {
+    // A ladder up the north face, from the balcony's deck (7) to the ledge
+    // (13). Its rails flare out to either side of the door and run on a
+    // metre past the ledge as handholds, then bend into the wall; rungs every
+    // 0.35 m from 0.3 m above the deck to just under the ledge.
+    const north = (x, y, r) => [x, y, r] // the north face is the plane z = r
+    const R = STACK.radius + LADDER_OUT
+    for (const side of [-1, 1]) {
+      thin.push(tube([
+        north(0.3 * side, 7, R), north(0.3 * side, 12.6, R), north(0.85 * side, 13.2, R),
+        north(0.85 * side, 14.2, R), north(0.85 * side, 14.2, STACK.upperRadius - 0.05),
+      ], 0.035, { material: 'metal.dark', sides: 4 }))
+    }
+    for (let y = 7.3; y < STACK.step; y += 0.35) thin.push(tube([north(-0.3, y, R), north(0.3, y, R)], 0.02, { material: 'metal', sides: 4, closedEnds: false }))
+    for (const y of [10, 11.5]) {
       // Hoops of the safety cage, from 3 m above the balcony's deck so no
       // player's head meets them.
       const hoop = []
       for (let i = 0; i <= 6; i++) {
         const a = (i / 6) * Math.PI
-        hoop.push(onFace(NORTH, y, -0.45 * Math.cos(a), 0.2 + 0.7 * Math.sin(a)))
+        hoop.push(north(-0.45 * Math.cos(a), y, R + 0.7 * Math.sin(a)))
       }
       thin.push(tube(hoop, 0.025, { material: 'metal.dark', sides: 4, closedEnds: false }))
     }
+
+    // The door: a white frame round the opening, on the upper wall's north
+    // face, and the leaf held open, swung out 110 degrees on its hinge on
+    // the east side, with a rim and four dogs (the clamps of a ship's door).
+    const doorY = ROOM.floor + DOOR.height / 2
+    const frame = doorOutline(0.06).map(([x, y]) => [x, doorY + y, STACK.upperRadius + 0.04])
+    thin.push(tube([...frame, frame[0]], 0.07, { material: 'paint.white', sides: 4, closedEnds: false }))
+    const leaf = []
+    const W = DOOR.width
+    const H = DOOR.height
+    const c = DOOR.chamfer
+    // In the leaf's own frame: x from the hinge (0) to W, y up, z out of its face.
+    leaf.push(panel([[0, c, 0], [W, c, 0], [W, H - c, 0], [0, H - c, 0]], { material: 'paint.white', thickness: 0.08 }))
+    leaf.push(panel([[c, 0, 0], [W - c, 0, 0], [W - c, H, 0], [c, H, 0]], { material: 'paint.white', thickness: 0.07 }))
+    const rim = doorOutline(-0.08).map(([x, y]) => [x + W / 2, y + H / 2, 0.05])
+    leaf.push(tube([...rim, rim[0]], 0.035, { material: 'paint.cream', sides: 4, closedEnds: false }))
+    for (const [x, y] of [[0.12, 0.5], [0.12, H - 0.5], [W - 0.12, 0.5], [W - 0.12, H - 0.5]]) {
+      leaf.push(tube([[x, y, -0.1], [x, y, 0.1]], 0.04, { material: 'metal.dark', sides: 4 }))
+    }
+    thin.push(transformMesh(mergeMeshes(leaf), { translate: [-(DOOR.width / 2 + 0.07), ROOM.floor + 0.02, STACK.upperRadius + 0.06], yaw: -110 * DEG }))
 
     // Two old pipes up the north-east face, bent in at the top.
     const NE = -45 * DEG
@@ -206,7 +261,16 @@ export default {
       thin.push(tube([corner(i), corner(i + 1)], 0.07, { material: 'neon.teal', sides: 4 }))
     }
 
-    const collisionTree = prism(SIDES, STACK.radius, -0.5, TOP, WALL)
+    const collisionTree = subtract(
+      union(
+        prism(SIDES, STACK.radius, -0.5, STACK.step - 0.5, WALL),
+        prism(SIDES, 4.25, STACK.step - 0.5, STACK.step, WALL),
+        prism(SIDES, STACK.upperRadius, STACK.step, STACK.bandFrom, WALL),
+        prism(SIDES, 4, STACK.bandFrom, TOP, WALL),
+      ),
+      prism(SIDES, ROOM.inner, ROOM.floor, ROOM.ceiling, WALL),
+      doorway(),
+    )
     return { tree, thin: mergeMeshes(thin), collisionTree }
   },
 }

@@ -13,11 +13,10 @@
 //   others      a seed each, so no two neighbours repeat.
 //
 // The extra dressing stays out of the blockout's `lane` volumes and off the
-// routes: benches and bins on the overlook and round the court's corners,
-// pallets at the market's south end and in the depot, cabinets against
-// walls, and puddles (which nobody collides with) in the trench, the lanes
-// and the court. Benches face what is worth looking at: the void from the
-// overlook, the Root from the court.
+// routes: bins on the overlook (its benches are SO's), benches and bins
+// round the court's corners, pallets at the market's south end and in the
+// depot, cabinets against walls, and puddles (which nobody collides with) in
+// the trench, the lanes and the court. The court's benches face the Root.
 //
 // The contract (docs/authoring.md, section 7; src/bake/greybox.js):
 //   replaces     names of greybox placements this fragment builds itself
@@ -47,11 +46,10 @@ const blockoutProps = sump.props.map(({ kind, position, yaw }) => {
 const place = (asset, at, yaw, seed, params = {}) => ({ asset: `props/${asset}`, at, yaw, params, seed })
 
 const dressing = [
-  // Overlook: benches facing the void, a bin by the end ones. The stretch
+  // Overlook: a bin by the end benches. The benches themselves are the
+  // overlook's own (overlook/bench, placed by scenes/sump/SO.js at x -14.5,
+  // -25, -35 and -45.5); stub benches here stood inside them. The stretch
   // round x = 0 stays clear (the Root's axis).
-  place('bench', [-15, 0, -20.6], 180 * DEG, 1),
-  place('bench', [-25, 0, -20.6], 180 * DEG, 2),
-  place('bench', [-35, 0, -20.6], 180 * DEG, 3),
   place('bin', [-12.75, 0, -21.1], 180 * DEG, 4),
   place('bin', [-37.25, 0, -21.1], 180 * DEG, 5),
 

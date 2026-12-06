@@ -322,12 +322,14 @@ export default {
   ],
   points: { 'housing-door': { x: 3, y: 0, z: 27 } },                                    // named places
   cameraViews: [{ name: 'housing-from-court', position: [10, 3, -2], target: [21, 12, 28] }],   // for screenshots
+  ladders: [{ name: 'housing-ladder', at: [3, 0, 26.6], yaw: Math.PI, width: 0.8, height: 4 }],  // climbable (design.md D28)
 }
 ```
 
 - A name in `replaces` is taken out of the greybox; your placements stand in its place. You may replace only greybox placements of **your own zones**; the list is in the header of your fragment file. A name nobody placed, a name in another zone, or a name two fragments replace stops the bake with the reason.
 - A fragment you never fill leaves its zone as greybox. Replace a volume only when what replaces it is walkable to the same rules: the greybox is what the blockout's checks were proved on.
 - `points` and `cameraViews` are added to the scene. Names must be unique across the plaza: **prefix yours with your group** (`market-...`). Every point and camera target must lie inside the scene.
+- `ladders` are climbable volumes (design.md D28), in world metres: `at` is the foot, the middle of the bottom rung line at the height of the floor the climb starts from; `yaw` is the way a climber FACES (towards the rungs and the wall); `width` is across the ladder (about 0.8); `height` is from `at` up to the floor the top delivers onto. The volume reaches 0.9 m from the rungs back towards the climber and 0.1 m past them. Give a ladder an entry only where it is drawn and leads somewhere (or is fun to climb).
 - Spawns are the blockout's and are not yours to change.
 
 | Fragment | Zones it owns (blockout) | Asset group | Greybox it may replace |
@@ -344,6 +346,7 @@ export default {
 | `B3` | B3, R2: hab block and ramp R2 | `assets/hab/` | b3-podium, b3-landing, b3-tower, r2 |
 | `props` | none | `assets/props/` | none: places every prop of the blockout |
 | `foliage` | none | `assets/foliage/` | none: plants over every zone |
+| `extras` | none | none (the kit, the depot's truck, the demo assets) | none: places the assets no other fragment used |
 
 **What you own:** your fragment file and your asset group directory. **What you never edit:** `scenes/sump.js`, `scenes/sump.blockout.js`, `src/`, `assets/grey/`, `assets/kit/`, another group's directory or another fragment. If you need a change there, say so in your report.
 

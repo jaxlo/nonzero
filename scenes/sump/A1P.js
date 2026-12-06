@@ -137,4 +137,14 @@ export default {
     // The yard from above its open side: the shrine, the wall, the vines.
     { name: 'alley-yard-above', position: [-14, 6.5, 33], target: [-23.5, 1.5, 34.5] },
   ],
+
+  // The ladder that goes nowhere is climbable (design.md D28), from the lane
+  // (its missing bottom metre is no obstacle to the climb) to the sill of
+  // the bricked-up doorway at 9 m, where there is nothing to step onto: you
+  // hang at the top, look at the bricks, and climb back down or let go. Its
+  // rails stand 0.22 m off the wall at z = 39 (alley/ladder), and a climber
+  // faces the wall, north.
+  ladders: [
+    { name: 'alley-ladder', at: [1, 0, 38.78], yaw: FACING.north, width: 0.8, height: 9 },
+  ],
 }
