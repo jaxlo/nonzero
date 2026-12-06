@@ -151,7 +151,7 @@ What a healthy run looks like: `errors` is empty, `state.glError` is 0, `state.c
 Things that look like bugs and are not:
 
 - The HUD starts with a red `NO BAKED LEVEL "sump": flat floor`, and `state.levelProblem` says the same, when `baked/scenes/` holds no level: nothing was baked (`npm run dev` does not bake; run `npm run bake` first). The game then runs on the flat floor on both sides, as it always did. A red `LEVEL MISMATCH` is a real problem: see "The level" in CLAUDE.md.
-- Against a wall the follow camera sits close behind the player's head, and with the player's back to the wall it is inside the capsule, whose wireframe then fills the picture. That is camera collision doing its job (`set=cameraCollision:0` shows the alternative).
+- Against a wall the follow camera sits close behind the player's head, and with the player's back to the wall it can end up in or just behind the figure's head, so the head and hat fill the picture or, from inside, vanish (back faces are not drawn). That is camera collision doing its job (`set=cameraCollision:0` shows the alternative).
 - Players walk straight through each other. That is the design (design.md D20), and it is why a crowd causes no corrections.
 - Four Firefoxes at once load this machine enough to add real jitter. Two at a time is fine.
 - On a busy machine a single client sometimes shows 1 to 3 corrections, each about one tick of motion (0.33 while walking, 0.08 while falling onto the floor at start-up). One frame of 60 ms or more, or a stalled server tick, is enough. Measured on 2026-12-05 with other agents working on the machine (load average 3 to 9): 5 of 32 runs of the code before the profiler existed, 7 of 50 runs with it. Rerun on a quiet machine before suspecting the code.
