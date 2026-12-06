@@ -19,7 +19,7 @@
 import { initRapier, createPhysicsWorld, getCharacterState, FLAT_FLOOR } from '../shared/physics.js'
 import { applyPlayerInput, settleAfterStep } from '../shared/rules.js'
 import { yawFromQuaternion } from '../shared/orientation.js'
-import { buildStateMessage } from '../shared/protocol.js'
+import { stateMessageEncoder } from '../shared/protocol.js'
 import { BROADCAST_EVERY_TICKS, DAY_LENGTH_SECONDS } from '../shared/constants.js'
 import { createPlayersRegistry } from './players.js'
 
@@ -89,16 +89,18 @@ export async function createGame({ now = () => performance.now() / 1000, log = c
    *
    * The player table is the same for everyone, but `ack` is per recipient
    * (the seq of THEIR last applied input), so each player gets their own
-   * message. With a handful of players this costs nothing measurable; with
-   * hundreds, serialise the table once and splice the ack in.
+   * message. The table is serialised once and the ack spliced in
+   * (stateMessageEncoder): per recipient, that is N stringifications of an
+   * N-player table, which with 200 players added 41 to 45 ms to every
+   * broadcast tick.
    */
   function broadcast() {
-    const shared = { tick: tickCount, serverTime: now(), players: snapshotPlayers() }
+    const encode = stateMessageEncoder({ tick: tickCount, serverTime: now(), players: snapshotPlayers() })
     for (const p of players.all()) {
       // A socket that is closing still sits in the registry until its 'close'
       // event fires; skip it rather than throw.
       if (p.ws.readyState !== OPEN) continue
-      p.ws.send(JSON.stringify(buildStateMessage({ ...shared, ack: p.inputs.ack })))
+      p.ws.send(encode(p.inputs.ack))
     }
   }
 

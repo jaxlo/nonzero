@@ -2,7 +2,7 @@
 // else: a malformed message is dropped, never applied and never fatal.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseClientMessage, buildInputMessage, buildWelcomeMessage, MSG } from '../src/shared/protocol.js'
+import { parseClientMessage, buildInputMessage, buildWelcomeMessage, buildStateMessage, stateMessageEncoder, MSG } from '../src/shared/protocol.js'
 
 const validInput = { type: 'input', seq: 7, forward: true, backward: false, left: false, right: true, yaw: 1.5, reset: false }
 
@@ -58,4 +58,13 @@ test('only the name and the hash of a level go on the wire, never its geometry',
   const level = { name: 'testyard', hash: '0badc0de', vertices: new Float32Array(900), indices: new Uint32Array(900), spawns: [] }
   const message = buildWelcomeMessage({ playerId: 1, color: '#fff', spawn: { x: 0, y: 0, z: 0 }, players: [], dayStart: 0, level })
   assert.deepEqual(message.level, { name: 'testyard', hash: '0badc0de' })
+})
+
+test('the state encoder gives byte for byte the message JSON.stringify would, for every ack', () => {
+  const shared = { tick: 42, serverTime: 1234.5678, players: { 1: { x: 1.5, y: 1.02, z: -3, vx: 0, vy: -0.25, vz: 6, yaw: 3.14 }, 7: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0 } } }
+  const encode = stateMessageEncoder(shared)
+  for (const ack of [-1, 0, 17, 123456]) {
+    assert.equal(encode(ack), JSON.stringify(buildStateMessage({ ...shared, ack })))
+  }
+  assert.equal(stateMessageEncoder({ tick: 0, serverTime: 0, players: {} })(-1), JSON.stringify(buildStateMessage({ tick: 0, serverTime: 0, ack: -1, players: {} })))
 })
