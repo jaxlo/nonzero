@@ -166,7 +166,7 @@ Gotchas that cost time before:
 - An asset that stands on the ground reaches 0.5 m below y = 0, so it meets the ground slab in a clean line.
 - Thin geometry is never collided with; give a railing a `collisionTree`. A scene's collision mesh is the placed meshes laid over each other, not their union.
 - `--watch` does not reload the bake code, helper modules an asset imports, or the fragments `scenes/sump.js` imports: restart it after editing those.
-- `npm test` bakes into temporary directories only; it bakes every asset once with its defaults and the test yard, not the Sump. `npm run bake` is what checks the Sump. A cold `npm run bake` takes about 40 s (the Sump scene about 20 s of it), a warm one under 1 s; the Sump is 292 000 triangles to draw and 13 000 to collide with.
+- `npm test` bakes into temporary directories only; it bakes every asset once with its defaults and the test yard, not the Sump. `npm run bake` is what checks the Sump. A cold `npm run bake` takes about 40 s (the Sump scene about 20 s of it), a warm one under 1 s; the Sump is 297 000 triangles to draw and 14 000 to collide with.
 
 ## History
 

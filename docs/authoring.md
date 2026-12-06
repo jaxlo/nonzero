@@ -341,6 +341,7 @@ export default {
 | `B3` | B3, R2: hab block and ramp R2 | `assets/hab/` | b3-podium, b3-landing, b3-tower, r2 |
 | `props` | none | `assets/props/` | none: places every prop of the blockout |
 | `foliage` | none | `assets/foliage/` | none: plants over every zone |
+| `extras` | none | none (the kit, the depot's truck, the demo assets) | none: places the assets no other fragment used |
 
 **What you own:** your fragment file and your asset group directory. **What you never edit:** `scenes/sump.js`, `scenes/sump.blockout.js`, `src/`, `assets/grey/`, `assets/kit/`, another group's directory or another fragment. If you need a change there, say so in your report.
 

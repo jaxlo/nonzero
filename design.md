@@ -909,6 +909,35 @@ The assets no scene placed (`depot/kei-truck`, `kit/shell`, `kit/catwalk`,
 out. This reverses the report's defect 11 for the kei truck ("dead, delete
 it").
 
+As implemented (2026-12-06): one new fragment, `scenes/sump/extras.js`
+(it owns no zone, like `props`), places each asset once: the kiosk closes
+the market lane's south end, door up the lane, in the dead corner between
+the catwalk portal, the west wall and the overlook railing (6 x 4 m, one
+metre shallower than its default, so 1.5 m stays between its front and the
+lane's south lamp); the depot's kei truck (cream, tarp load) is parked on
+the strip between the apron and the trench, 2 m clear on both sides; a
+one-storey `kit/shell` is a lock-up shop in the corner between the shed's
+south end and the basin wall, its shop front and an amber name board facing
+the overlook, low enough that the cyan sign on the basin wall shows over
+it; a `kit/catwalk` 7.5 m long and 1.5 m wide is a maintenance gallery 3 m
+up along the shed's front, south of the roller door, on two posts that are
+`kit/low-wall` pieces 0.5 m long and 2.75 m tall (nobody reaches it; it is
+dressing); the demo lamp stands at the shop's corner with the demo cable
+strung to it from the shop's parapet; two boulders (size 1, not the
+default 1.6) sit on the overlook, one by the east end bench and one between
+the lamp and the telescope west of the Root's axis. Nothing enters a lane
+volume of the blockout. Measured: 292 482 -> 296 962 triangles to draw
+(kei truck 1 818, lamp 900, catwalk 644, boulders 316 and 288, kiosk 264,
+the rest under 100 each) and 13 044 -> 14 048 to collide with; every scene
+check passes. Walked with the shared physics in Node on the baked level
+(the same code the server runs): the market's south end round the kiosk to
+the grove, into the kiosk and out, the depot apron to the overlook past the
+shop and lamp and back, under the gallery, both sides of the truck along
+the north strip to the east trench ramp, and the overlook past both
+boulders: all arrive. In the game a scripted walk from a court spawn to the
+overlook ended with 0 corrections. The smaller boulders and one copy each
+are the triangle budget's doing: 3 000 are left for everything else tonight.
+
 ---
 
 ## 4. Pipeline architecture
