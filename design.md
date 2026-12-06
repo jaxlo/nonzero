@@ -858,6 +858,20 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
 - Changes the per-tick contract in `shared/`, so it is a `feat(shared)!`
   and needs prediction and acceptance tests on a ladder.
 
+As implemented (2026-12-06), the data (stream "room"): a scene, or a Sump
+fragment, lists `ladders: [{ name, at: [x, y, z], yaw, width, height }]`
+in world metres: `at` is the foot (the middle of the bottom rung line, at
+the floor the climb starts from), `yaw` the way a climber faces, `width`
+across (0.8), `height` up to the floor the top delivers onto; the volume
+reaches 0.9 m from the rungs back towards the climber and 0.1 m past them.
+`composeScene` concatenates the fragments' ladders. Three entries:
+`root-ladder` (C: balcony +6 to the server room's door at +12),
+`alley-ladder` (A1P: lane to the bricked-up doorway at 9 m, where there
+is no floor, so the climber hangs at the top `DEFAULT`; its missing bottom
+metre does not stop the climb), `garden-tank-ladder` (G: roof +9 to the
+tank's top at +12). The tenement's drop ladders are pulled up and lead
+nowhere reachable: no entry.
+
 ### D29. The Root's server room `DECIDED`
 
 - The ladder on the stack's north face starts at the catwalk balcony
@@ -873,6 +887,37 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
 - The stack's collision becomes hollow where it must (the door, the room).
 - **Trade-off accepted:** inside a 5.5 m room the camera (8 m back) is
   pulled in by camera collision to about 2 m.
+
+As implemented (2026-12-06), stream "room": `ROOM` and `DOOR` in
+`assets/root/_plan.js`; `root/stack.js` cuts the door and the room;
+`assets/root/server-room.js` furnishes it; `scenes/sump/C.js` places it,
+names the point `server-room` (world 0, 12, 0) and the view
+`server-room-view`. The room's floor is the top of the pale ledge (world
++12) so the door's sill is flush with the ledge a climber steps onto; its
+ceiling is at +17.5, half a metre under the white band, black on top like
+the mouth. The door is 1.3 x 2.4 m with 0.3 m chamfered corners, not
+rounded `DEFAULT`: a chamfer is a plane the mesher bakes exactly, a 0.3 m
+round on the 0.25 m grid comes out as steps; a white tube frame round it
+and a white leaf held open outward (110 degrees, east side) make it read
+as a ship's bulkhead door. The ladder's rails moved from 0.2 to 0.35 m off
+the wall so they clear the ledge's 0.25 m lip; they flare round the door
+and end as handholds; the cage's hoops stop below the ledge. The stack now
+collides as its drawn shape (lower wall, ledge, upper shaft, bands) less
+the room and the door, on a 0.25 m grid (the ledge is reachable now):
+60 -> 1 074 collision triangles. Five racks against the walls (LEDs in
+`led.green`, `led.red`, `neon.amber`, `neon.blue`), a plank-on-crates desk
+with two monitors (`screen.blue`, `screen.green`), a `lamp.cool` strip
+light, cable tray, cables and a feed in over the door, fig roots in
+through the two cracks and down from the ceiling: no palette entry was
+added. Racks and desk collide; the floor, walls and ceiling are the
+stack's collision; the middle of the room is left open for the camera.
+Numbers: the Sump 296 962 -> 297 848 triangles to draw (2 152 under the
+300 000 budget), 14 048 -> 15 134 to collide with. Checked with the
+shared physics on the baked level (a player stands on the room floor at
+y 12.000, walks in from the ledge, is stopped by racks and desk, drops
+off the ledge to the balcony walking out) and by screenshots from the
+balcony and inside at night. A side effect: a player on the ledge (0.5 m
+deep) can walk round the stack on it; falling off lands on the balcony.
 
 ### D30. A soccer ball `DECIDED`
 
