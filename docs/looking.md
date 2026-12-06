@@ -6,6 +6,8 @@ How an agent (or a person without a GPU at hand) sees what it made. Three tools,
 2. `scripts/look.mjs`, a sheet of one box of a baked scene or of one asset with chosen params: "Looking at part of a scene";
 3. `scripts/shot.mjs`, a screenshot of the running game in headless Firefox: "Looking at the game".
 
+And one that draws nothing: `scripts/walk.mjs` walks a player over the baked level in Node, with the code the server runs, and prints where they went: "Walking in Node".
+
 Read every picture you make with the Read tool. A file having been written proves nothing.
 
 ## Looking at a mesh
@@ -102,6 +104,24 @@ The report (`<file>.json`):
 | `console` | every other console line, prefixed with its level |
 | `state` | the result of `window.debugState()`, or `null` if the page does not define it (the game defines it only with `?debug`) |
 | `tookMs`, `url`, `width`, `height`, `waitMs` | what was run |
+
+## Walking in Node: scripts/walk.mjs
+
+A screenshot shows where a player ended up but not why, and costs seconds a try. `scripts/walk.mjs` loads the level the server loads (`public/baked/scenes/`, or `--dir`), stands one player on a scene point or any spot, plays a script in the format of the `script=` URL parameter below (letters `w a s d q e j r`, `-`) tick by tick through `shared/rules.js`, and prints the feet, the velocity, whether the player stands and which ladder holds them, at the end of every step (or every `--every` ticks).
+
+```bash
+# From the catwalk balcony, up the Root's ladder and into the server room
+node scripts/walk.mjs --point catwalk-balcony-north --yaw=3.1416 --script='w:3,-:0.3'
+# From any spot (the feet), printing every tick
+node scripts/walk.mjs --at=-27.6,9,38.3 --yaw=0 --script='w:2,q:2,w:0.3,s:1.5' --every 1
+```
+
+- Write a value that starts with a minus sign as `--name=value`, and the script too (it may start with `-`): Node's argument parser takes `-27.6` for an option.
+- The player sees only the static level, as a real one does: not the ball (a server-only body) and not the other players.
+- A route that works here works in the game from the same spot, tick for tick: the server runs this code. That makes it the way to write a `script=` for `scripts/shot.mjs` (a script starts at the spawn point; `state.spawn` says which one). For a route that must start at one particular spawn, serve a copy of `dist/` whose `baked/scenes/sump.json` lists only that spawn (`NONZERO_DIST_DIR`; the spawns are not part of the level's hash).
+- `walk()` is exported, so a scratch script can drive thousands of runs (every railing from 72 directions) in one process. `test/walk.test.js` shows the call.
+
+Checked this way on 2026-12-06 (design.md D23, D28, D29): the balcony to the server room and back down; the alley's ladder to nowhere; the rain tank's ladder, where it found a climber stuck at the top (fixed in `shared/movement.js`); and jumps into every railing.
 
 ## Debug URL parameters
 
