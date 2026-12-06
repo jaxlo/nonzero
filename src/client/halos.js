@@ -28,7 +28,9 @@
 // into a few steps that the world's dither blends (the grain of D2), so the
 // glow has the same texture as everything else. It is multiplied by the
 // strength of the hour (haloStrength(): faint at noon, full at night), and
-// it fades with the world's fog: a light far away is a dot, not a cloud.
+// it fades with the world's fog: a light far away is a dot, not a cloud,
+// and as the camera comes close (NEAR_FULL): a light next to the camera is
+// not a wash over the screen.
 // The halo does not write depth and is tested against it, so walls in front
 // of a light hide its glow. Its square is drawn nearer the camera than the
 // light, by its radius, so the wall the light is set into does not.
@@ -86,6 +88,16 @@ const HALO_DAY = 0.25
 
 // Steps of the falloff, dithered into each other (see "How a halo looks").
 const HALO_BANDS = 4
+
+// A halo fades out as the camera comes near it: fully there from NEAR_FULL
+// metres away, gone at NEAR_GONE. The robot's beacon passes right by
+// players (they walk through it, D31), and from 2.3 m its 0.9 m halo washed
+// out a quarter of the screen, the robot included; from 4 m it looked
+// right. A lamp on a wall the camera is pulled against is the same. Metres,
+// not radii: a big sign's glow (up to HALO_MAX) is meant to be seen from
+// 10 m, and inside 4 m of its middle the camera is in the glow anyway.
+const NEAR_FULL = 4
+const NEAR_GONE = 1.5
 
 /**
  * The halo strength of a moment: faint by day, full at night.
@@ -171,11 +183,12 @@ void main() {
   float seen = dot(towards, towards) > 0.0 ? clamp(0.5 + dot(towards, normalize(cameraPosition - world)), 0.0, 1.0) : 1.0;
   vTone = tone * seen;
   vec4 view = viewMatrix * vec4(world, 1.0);
+  float distance = length(view.xyz);
+  vTone *= smoothstep(${NEAR_GONE.toFixed(1)}, ${NEAR_FULL.toFixed(1)}, distance); // see NEAR_FULL
   // Pulled toward the camera by its radius (at most half the way), and
   // shrunk to match, so it looks the same size: a light in a recess or
   // flat on a wall would otherwise have the back half of its glow cut off
   // by the very wall it is on, and lit windows showed no glow at all.
-  float distance = length(view.xyz);
   float pull = min(radius, 0.5 * distance);
   view.xyz *= (distance - pull) / distance;
   view.xy += position.xy * radius * (distance - pull) / distance;
