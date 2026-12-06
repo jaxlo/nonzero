@@ -40,12 +40,20 @@
 //   playerJoined  { type:'playerJoined', playerId, color }
 //   playerLeft    { type:'playerLeft', playerId }
 //   state         { type:'state', tick, serverTime, ack,
-//                   players:{ [playerId]: {x,y,z,vx,vy,vz,yaw} } }
+//                   players:{ [playerId]: {x,y,z,vx,vy,vz,yaw} },
+//                   ball:{x,y,z,vx,vy,vz,qx,qy,qz,qw,wx,wy,wz,air} }
 //                 Sent at BROADCAST_RATE_HZ right after a tick. `ack` is
 //                 specific to the recipient: the seq of the recipient's last
 //                 input that was applied before this state was produced, or -1
 //                 if none yet. Velocity is included because the client restores
 //                 it when it rewinds to this state before replaying its inputs.
+//                 `ball` is the soccer ball (design.md D30, server/ball.js):
+//                 position, velocity, rotation (a quaternion), angular velocity
+//                 in radians per second, and `air`, true while nothing is under
+//                 it. The client extrapolates it from the newest state to its
+//                 estimate of the server's "now" (client/ball.js); the angular
+//                 velocity is what lets it turn the ball between states, and
+//                 `air` whether to add gravity.
 //   pong          { type:'pong', t }   t echoed verbatim
 
 export const MSG = Object.freeze({
@@ -74,8 +82,8 @@ export const buildPlayerJoinedMessage = ({ playerId, color }) =>
 export const buildPlayerLeftMessage = ({ playerId }) =>
   ({ type: MSG.PLAYER_LEFT, playerId })
 
-export const buildStateMessage = ({ tick, serverTime, ack, players }) =>
-  ({ type: MSG.STATE, tick, serverTime, ack, players })
+export const buildStateMessage = ({ tick, serverTime, ack, players, ball }) =>
+  ({ type: MSG.STATE, tick, serverTime, ack, players, ball })
 
 /**
  * The state message serialised once for every recipient: returns
@@ -85,12 +93,12 @@ export const buildStateMessage = ({ tick, serverTime, ack, players }) =>
  * spliced in. Measured with 200 bots on the Sump: stringifying the whole
  * message per recipient made every broadcast tick 41 to 45 ms longer.
  *
- * @param {{ tick: number, serverTime: number, players: object }} shared
+ * @param {{ tick: number, serverTime: number, players: object, ball: object }} shared
  * @returns {(ack: number) => string}
  */
-export function stateMessageEncoder({ tick, serverTime, players }) {
+export function stateMessageEncoder({ tick, serverTime, players, ball }) {
   const head = `${JSON.stringify({ type: MSG.STATE, tick, serverTime }).slice(0, -1)},"ack":`
-  const tail = `,"players":${JSON.stringify(players)}}`
+  const tail = `,"players":${JSON.stringify(players)},"ball":${JSON.stringify(ball)}}`
   return (ack) => head + JSON.stringify(ack) + tail
 }
 

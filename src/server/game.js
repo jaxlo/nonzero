@@ -15,6 +15,10 @@
 // whenever the two disagree, the client is corrected toward what this world
 // computed. Nothing a client sends can move its body directly; it can only
 // send input, which this world interprets.
+//
+// Besides the players the world holds one soccer ball (server/ball.js,
+// design.md D30): a dynamic body the players push and that cannot push them.
+// Every state message carries it; clients only draw it.
 
 import { initRapier, createPhysicsWorld, getCharacterState, FLAT_FLOOR } from '../shared/physics.js'
 import { applyPlayerInput, settleAfterStep } from '../shared/rules.js'
@@ -22,6 +26,7 @@ import { yawFromQuaternion } from '../shared/orientation.js'
 import { stateMessageEncoder } from '../shared/protocol.js'
 import { BROADCAST_EVERY_TICKS, DAY_LENGTH_SECONDS } from '../shared/constants.js'
 import { createPlayersRegistry } from './players.js'
+import { createBall, ballSpot } from './ball.js'
 
 const OPEN = 1 // WebSocket.readyState for an open socket
 
@@ -34,6 +39,7 @@ export const OPENING_DAY_FRACTION = 0.1
  * @typedef {object} Game
  * @property {import('@dimforge/rapier3d-compat').World} world
  * @property {ReturnType<typeof createPlayersRegistry>} players
+ * @property {ReturnType<typeof createBall>} ball
  * @property {() => void} tick       advance the simulation by one FIXED_DT
  * @property {() => void} broadcast  send the current state to every player now
  * @property {() => void} destroy    free the physics world (call once, at shutdown)
@@ -63,6 +69,7 @@ export async function createGame({ now = () => performance.now() / 1000, log = c
   await initRapier() // idempotent: safe even if another world was already created
   const world = createPhysicsWorld(level)
   const players = createPlayersRegistry(world, { log, random, spawns: level.spawns })
+  const ball = createBall(world, ballSpot(level))
   let tickCount = 0
   // The day/night cycle (design.md D14) needs no simulation: the time of day
   // is a pure function of the clock and of when a day began
@@ -95,7 +102,7 @@ export async function createGame({ now = () => performance.now() / 1000, log = c
    * broadcast tick.
    */
   function broadcast() {
-    const encode = stateMessageEncoder({ tick: tickCount, serverTime: now(), players: snapshotPlayers() })
+    const encode = stateMessageEncoder({ tick: tickCount, serverTime: now(), players: snapshotPlayers(), ball: ball.snapshot() })
     for (const p of players.all()) {
       // A socket that is closing still sits in the registry until its 'close'
       // event fires; skip it rather than throw.
@@ -113,12 +120,14 @@ export async function createGame({ now = () => performance.now() / 1000, log = c
    *      shared rules (a player whose queue is still buffering its first
    *      inputs is not moved at all, and waits at its spawn point),
    *   2. step the physics world once,
-   *   3. apply the after-step rules (respawn anyone who fell off the world),
+   *   3. apply the after-step rules (respawn anyone who fell off the world,
+   *      and the ball if it did),
    *   4. every BROADCAST_EVERY_TICKS ticks, publish the result together with
    *      each player's ack.
    *
    * The order in which players are processed does not matter: a character
-   * only collides with the static level, never with another character.
+   * only collides with the static level, never with another character, and
+   * the ball is moved only by world.step() (server/ball.js).
    */
   function tick() {
     for (const p of players.all()) {
@@ -128,6 +137,7 @@ export async function createGame({ now = () => performance.now() / 1000, log = c
     }
     world.step()
     for (const p of players.all()) settleAfterStep(p.character, p.spawn)
+    ball.settle()
     tickCount++
     if (tickCount % BROADCAST_EVERY_TICKS === 0) broadcast()
   }
@@ -144,6 +154,7 @@ export async function createGame({ now = () => performance.now() / 1000, log = c
   return {
     world,
     players,
+    ball,
     tick,
     broadcast,
     destroy,

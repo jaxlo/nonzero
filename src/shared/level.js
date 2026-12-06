@@ -76,6 +76,8 @@ const STANDING_CENTRE = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHA
  * @property {{x:number, y:number, z:number, yaw:number}[]} spawns  where players appear; y is the height of the ground (the feet)
  * @property {Ladder[]} ladders  the climbable ladders (see "Ladders")
  * @property {{ min:number[], max:number[] }} bounds  the box around all vertices
+ * @property {{ [name:string]: {x:number, y:number, z:number} }} points  the scene's named places; only the
+ *   server reads one ('ball-spot', server/ball.js), and since none moves a player they are not in the hash
  */
 
 /**
@@ -206,9 +208,10 @@ export function ladderAt(ladders, position) {
  * @param {{ positions: Float32Array }} scene.mesh  the decoded `<name>.col.bin` (shared/mesh-format.js)
  * @param {{x:number, y:number, z:number, yaw?:number}[]} [scene.spawns]  the `spawns` of `<name>.json`
  * @param {Ladder[]} [scene.ladders]  the `ladders` of `<name>.json`
+ * @param {object} [scene.points]  the `points` of `<name>.json`
  * @returns {MeshLevel}
  */
-export function createLevel({ name, mesh, spawns = [], ladders = [] }) {
+export function createLevel({ name, mesh, spawns = [], ladders = [], points = {} }) {
   const { vertices, indices } = weldTriangles(mesh.positions)
   if (indices.length === 0) throw new Error(`level "${name}": the collision mesh has no triangles`)
 
@@ -234,6 +237,7 @@ export function createLevel({ name, mesh, spawns = [], ladders = [] }) {
     indices,
     spawns: spawns.map((s) => ({ x: s.x, y: s.y, z: s.z, yaw: Number.isFinite(s.yaw) ? s.yaw : 0 })),
     ladders: checkedLadders,
+    points,
     bounds: { min, max },
   }
 }
