@@ -68,8 +68,8 @@ export const OPENING_DAY_FRACTION = 0.1
 export async function createGame({ now = () => performance.now() / 1000, log = console.log, random = Math.random, level = FLAT_FLOOR } = {}) {
   await initRapier() // idempotent: safe even if another world was already created
   const world = createPhysicsWorld(level)
-  const players = createPlayersRegistry(world, { log, random, spawns: level.spawns })
   const ball = createBall(world, ballSpot(level))
+  const players = createPlayersRegistry(world, { log, random, spawns: level.spawns, onCharacter: ball.addFoot })
   let tickCount = 0
   // The day/night cycle (design.md D14) needs no simulation: the time of day
   // is a pure function of the clock and of when a day began

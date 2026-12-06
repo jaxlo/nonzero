@@ -4,7 +4,7 @@
 // it moves exactly as a lone client predicts without it.
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { initRapier, createPhysicsWorld, createCharacter, getCharacterState } from '../src/shared/physics.js'
+import { initRapier, createPhysicsWorld, createCharacter, getCharacterState, FLAT_FLOOR } from '../src/shared/physics.js'
 import { applyPlayerInput, settleAfterStep } from '../src/shared/rules.js'
 import { createEmptyInput } from '../src/shared/input.js'
 import { createGame } from '../src/server/game.js'
@@ -122,6 +122,25 @@ test('a player standing on the ball spot is not moved, and the ball is pushed ou
   const off = Math.hypot(b.x - before.x, b.y - (before.y - PLAYER_CAPSULE_HALF_HEIGHT), b.z - before.z)
   assert.ok(off >= BALL_RADIUS + PLAYER_CAPSULE_RADIUS - 0.02, `the ball is out of the capsule, ${off.toFixed(3)} m from its lower half-sphere's centre`)
   game.destroy()
+})
+
+test('a player who runs after the ball it kicked pushes it on again, instead of running over it', async () => {
+  // A kicked ball starts to roll and slows below MOVEMENT_SPEED, so the
+  // kicker catches up with it. The ball must be pushed on again, ahead of the
+  // player, never left behind them or squeezed backward out under them.
+  for (const x of [0, 0.15, 0.3]) {
+    const game = await createGame({ log: () => {}, random: () => 0, level: { ...FLAT_FLOOR, spawns: [{ x, y: 0, z: -18, yaw: 0 }], points: { 'ball-spot': { x: 0, y: 0, z: -14 } } } })
+    const p = game.players.add(openSocket())
+    for (let t = 0; t < 2 * TICK_RATE_HZ; t++) {
+      p.inputs.push({ ...createEmptyInput(t), forward: t >= TICK_RATE_HZ })
+      game.tick()
+      const b = ballPosition(game)
+      const me = p.character.body.translation()
+      assert.ok(game.ball.body.linvel().z > -0.5, `x ${x}, tick ${t}: the ball went backward`)
+      assert.ok(b.z > me.z, `x ${x}, tick ${t}: the player ran over the ball (ball z ${b.z.toFixed(2)}, player z ${me.z.toFixed(2)})`)
+    }
+    game.destroy()
+  }
 })
 
 // --- The client's side -------------------------------------------------------

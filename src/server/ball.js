@@ -5,8 +5,11 @@
 // A size-5 football: radius 0.11 m, 0.43 kg, a hollow shell. Rapier's solver
 // moves it (gravity, bounces, rolling), unlike the players' characters, which
 // are kinematic and moved by our own code. It collides with the static level,
-// and the players' capsules push it: a kinematic body moving into a dynamic
-// one shoves it out of the way as if it had infinite mass.
+// and the players push it: a kinematic body moving into a dynamic one shoves
+// it out of the way as if it had infinite mass. On the server each player's
+// character also carries a foot (addFoot below), a flat-bottomed cylinder
+// that fills the capsule's lower half-sphere, so a ball at ankle height is
+// pushed straight on instead of being pressed into the floor.
 //
 // Why it cannot change how any player moves (the reason it is allowed at all)
 // ---------------------------------------------------------------------------
@@ -48,10 +51,11 @@
 // 0.10 ms instead of 0.05 ms while the ball rolls, the snapshot's ray 0.01 ms
 // per broadcast, against about 5 ms for the whole tick (the players'
 // movement). A sleeping ball costs nothing measurable. Of the 0.05 ms, CCD
-// is too little to measure and the contact margin below about 0.02 ms.
+// is too little to measure and the contact margin below about 0.02 ms. The
+// 20 players' feet add about 0.015 ms to every step.
 
 import RAPIER from '@dimforge/rapier3d-compat'
-import { FALL_RESET_Y } from '../shared/constants.js'
+import { FALL_RESET_Y, PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT } from '../shared/constants.js'
 import { getBasis } from '../shared/orientation.js'
 
 export const BALL_RADIUS = 0.11 // m, a size-5 football (68 to 70 cm round)
@@ -59,10 +63,10 @@ export const BALL_MASS = 0.43   // kg, the same football
 
 // 0.7: a size-5 ball dropped on hard ground comes back to about half the
 // height it fell from (e = sqrt(0.5)). Max as the combine rule makes it the
-// ball's own number against everything (the level and the capsules have 0;
-// the default rule, the average, would halve it). A capsule running at
-// MOVEMENT_SPEED (10 m/s) meets the ball with its rounded bottom, pressing it
-// down as well as forward, and sends it off at 11 to 14 m/s (measured).
+// ball's own number against everything (the level and the players have 0;
+// the default rule, the average, would halve it). A player running at
+// MOVEMENT_SPEED (10 m/s) into a ball at rest sends it off at 13 to 17 m/s
+// (measured; (1 + 0.7) x 10 head-on, less for a glancing hit).
 const RESTITUTION = 0.7
 // Rubber on concrete. Averaged with the level's default 0.5.
 const FRICTION = 0.6
@@ -77,6 +81,11 @@ const ANGULAR_DAMPING = 0.5
 const INERTIA = (2 / 3) * BALL_MASS * BALL_RADIUS * BALL_RADIUS
 
 const CONTACT_MARGIN = 0.4 // m (Rapier's length unit is 1 m); see createBall
+
+// A player's foot (see addFoot): a cylinder as wide as the capsule, from the
+// capsule's bottom up to the centre of its lower half-sphere.
+const FOOT_HALF_HEIGHT = PLAYER_CAPSULE_RADIUS / 2
+const FOOT_CENTRE = -(PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS) + FOOT_HALF_HEIGHT // below the body's centre
 
 const BALL_SPOT_AHEAD = 2 // m in front of the first spawn point
 const BALL_DROP = 0.3     // m between the bottom of the ball and the spot when it is put there
@@ -109,8 +118,8 @@ export function ballSpot(level) {
  * @param {{x:number, y:number, z:number}} spot  from ballSpot()
  */
 export function createBall(world, spot) {
-  // CCD: a kicked ball travels 0.45 m in a tick at 13.7 m/s, twice its
-  // own diameter, and would pass straight through a thin wall without it.
+  // CCD: a kicked ball travels 0.56 m in a tick at 16.7 m/s, more than
+  // twice its own diameter, and would pass straight through a thin wall without it.
   // Contacts are only found between colliders that are already touching or
   // nearly so at the start of a step. A capsule running at MOVEMENT_SPEED
   // moves 0.33 m in a tick, and Rapier's default margin is 2 mm, so the
@@ -118,8 +127,10 @@ export function createBall(world, spot) {
   // bottom already over the ball: the ball was pressed into the floor and
   // the player walked through it (measured: no push at all in about half of
   // the run-ups). With a 0.4 m margin the contact is found the tick before
-  // they meet, and the solver lets them close the gap: a player at 10 m/s
-  // sends the ball off at 13.7 m/s. The margin is a world setting, but on
+  // they meet, and the solver lets them close the gap. The foot (addFoot)
+  // does not make the margin unnecessary: without the margin, a player who
+  // meets the ball near the edge of its foot still runs through it (measured:
+  // 2 of 17 run-ups). The margin is a world setting, but on
   // the server only the ball has contacts at all (characters are kinematic,
   // and kinematic bodies have none with the fixed level or each other), and
   // no query depends on it.
@@ -143,6 +154,32 @@ export function createBall(world, spot) {
 
   return {
     body,
+
+    /**
+     * Give a player's character a foot to kick with: a cylinder on its
+     * kinematic body, in this (server) world only. The capsule alone meets a
+     * ball 0.22 m tall with its lower half-sphere, whose centre is 0.52 m up,
+     * so it pushes the ball down into the floor at about 42 degrees as much
+     * as forward. A player catching up with a ball they kicked (a rolling
+     * ball slows below MOVEMENT_SPEED) squeezed it into the floor and ran
+     * over it, sometimes shooting it out backward under them (measured: 7
+     * of 17 straight chases on a flat floor; test/ball.test.js). The foot fills the half-sphere out to a
+     * flat-bottomed cylinder, so the ball meets a vertical face and is
+     * pushed straight on: the player dribbles it.
+     *
+     * Like the ball, the foot cannot touch anyone's motion: it is a collider
+     * of a kinematic body, which ONLY_FIXED queries never see, and kinematic
+     * bodies have no contacts with the level or with each other. The client
+     * has no foot, as it has no ball.
+     *
+     * @param {RAPIER.RigidBody} characterBody
+     */
+    addFoot(characterBody) {
+      world.createCollider(
+        RAPIER.ColliderDesc.cylinder(FOOT_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS).setTranslation(0, FOOT_CENTRE, 0),
+        characterBody
+      )
+    },
 
     /** After world.step(): a ball that fell out of the world goes back to its spot, at rest. */
     settle() {

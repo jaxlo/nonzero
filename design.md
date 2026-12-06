@@ -1006,6 +1006,19 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
   over it, pressed it into the floor and walked through it (in about half
   the run-ups). The server world's prediction distance is 0.4 m; a run-up
   now sends the ball off at 11 to 14 m/s.
+- **The foot** (added by the break-it review): the capsule meets a ball
+  0.22 m tall with its lower half-sphere, whose centre is 0.52 m up, so it
+  pressed the ball into the floor at about 42 degrees. A rolling ball slows
+  below 10 m/s, so a player chasing a ball they kicked caught up with it
+  and ran over it (7 of 17 straight chases on a flat floor; in one it shot
+  out backward under the player). On the server each character now carries
+  a cylinder as wide as the capsule, from its bottom to the half-sphere's
+  centre (`addFoot` in `server/ball.js`): 0 of 17 run over, and the player
+  dribbles the ball. A run-up now sends it off at 13 to 17 m/s. The 0.4 m
+  margin is still needed (without it 2 of 17 run-ups pass through the ball).
+  The feet cost about 0.015 ms a step for 20 players. They are colliders of
+  kinematic bodies, so the character's ONLY_FIXED queries never see them;
+  the bit-for-bit test in `test/ball.test.js` still passes.
 - **Wire**: `state.ball = {x,y,z,vx,vy,vz,qx,qy,qz,qw,wx,wy,wz,air}`. Beyond
   the decision: the angular velocity (`wx wy wz`), so the client can turn
   the ball between states instead of in 10 Hz steps, and `air` (a ray down
@@ -1019,7 +1032,7 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
   the same applied inputs: identical states every tick, on boxes and on a
   triangle mesh (with the movement filter widened to `EXCLUDE_KINEMATIC` it
   fails at tick 10). The acceptance test has a run into the ball with no
-  corrections; the drawn ball was at most 0.66 m from the server's.
+  corrections; the drawn ball was at most 0.66 m from the server's (0.91 m with the foot, above, until the kick takes the ball off the edge of the flat floor).
 - **Cost**, the Sump with 20 players and the ball kicked every 2 s:
   `world.step()` 0.10 ms instead of 0.05 ms, the snapshot's ray 0.01 ms per
   broadcast, against about 5 ms for the whole tick. A sleeping ball costs

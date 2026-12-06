@@ -576,12 +576,17 @@ test('ideal link with the ball: A runs into it and kicks it away, nobody is corr
   const level = { ...FLAT_FLOOR, points: { 'ball-spot': { x: -4, y: 0, z: 4 } } }
   let worst = 0
   let furthest = 0
+  // The kick sends the ball off the far edge of the flat floor (16 m away)
+  // and it falls until the server puts it back on its spot: a teleport the
+  // client hears of a state late, like a respawn. Compared until it falls.
+  let fell = false
   const { clients } = await runSession({
     scriptFor, level,
     onFrame: (c, t, game) => {
       const drawn = c.ball.current()
-      if (drawn === null) return
       const truth = game.ball.body.translation()
+      fell ||= truth.y < 0
+      if (drawn === null || fell) return
       worst = Math.max(worst, Math.hypot(drawn.x - truth.x, drawn.y - truth.y, drawn.z - truth.z))
       furthest = Math.max(furthest, Math.hypot(truth.x + 4, truth.z - 4))
     },
@@ -594,7 +599,7 @@ test('ideal link with the ball: A runs into it and kicks it away, nobody is corr
   // On an ideal link the client's "now" is the server's, give or take the
   // clock's slew, and the newest state is at most a broadcast interval old:
   // the drawn ball is off only by what a kick or a bounce changed since then.
-  // The worst is a kick not yet heard of: up to 0.1 s of a ball at 13 m/s
-  // that the client still draws lying still (measured: 0.66 m, for a frame).
+  // The worst is a kick not yet heard of: up to 0.1 s of a ball at 17 m/s
+  // that the client still draws lying still (measured: 0.91 m, for a frame).
   assert.ok(worst < 1.5, `the drawn ball was ${worst.toFixed(2)} m from the server's`)
 })
