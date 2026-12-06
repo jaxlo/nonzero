@@ -873,6 +873,28 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
   when its interpolated velocity is non-zero, so no "cancel" message is
   needed. `feat(netcode)!`.
 - Keys: the digit row and the numeric keypad `DEFAULT`.
+- **As implemented (2026-12-06):** two clips in `assets/avatar/animations.js`.
+  `wave` is one-shot, 2 s: the right arm rises to the side, the forearm
+  waves four times (25 degrees either way, 2 Hz), and it starts and ends in
+  the idle's first pose. `pushups` loops, 1.6 s each: the figure leans about
+  its hips from 71 to 85 degrees off upright, the shoe tips are put on the
+  floor and a small two-bone `reach()` puts the fingertips on it; lowest
+  point -8 mm to 0, highest 0.63 to 1.02 m in every frame (tested). The hips
+  are over the capsule's axis at the top, the head toward the way it faced.
+  Wire: client `{ type:'emote', emote }`, relay `{ type:'emote', playerId,
+  emote, serverTime }`; the server drops an id not in `EMOTES` and any emote
+  within `EMOTE_MIN_INTERVAL` = 0.25 s of the player's last `DEFAULT`; the
+  relay goes to everyone but the sender. Decisions `DEFAULT`:
+  "moving" is "velocity not exactly 0" on both sides (the local predicted
+  velocity, a remote's interpolated one: either snapshot of the bracketing
+  pair), which covers walking, falling and jumping without naming the jump
+  flag; an emote key pressed while moving is ignored (not started, not
+  sent); pressing an emote again restarts it; while an emote plays the
+  figure keeps the facing it began with, so the camera can orbit to watch
+  it. Checked in the game with headless clients playing each emote seen
+  from a browser: the remote push-ups lie on the floor, shoes and hands
+  on it; the wave raises the right hand. The local key path is covered by
+  unit tests only (a headless browser cannot press keys).
 
 ### D28. Ladders are climbable `DECIDED`
 
@@ -894,6 +916,17 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
   tank).
 - Changes the per-tick contract in `shared/`, so it is a `feat(shared)!`
   and needs prediction and acceptance tests on a ladder.
+- **As implemented, the climb clip (2026-12-06):** `climb` in
+  `assets/avatar/animations.js`, not yet selected by the client. Facing the
+  ladder (+Z), hands on rungs at z = 0.42 and feet at z = 0.25, rungs 0.3 m
+  apart; left hand with right foot, then the other pair. Each limb grips
+  for half a cycle (sliding down one rung in the figure's space as the body
+  rises) and reaches up for the other half, so one cycle is 0.6 m of
+  climbing; `duration` is 0.2 s, that at 3 m/s. The runtime should advance
+  its phase by height climbed / 0.6 m, as the run advances by distance,
+  and freeze it when the player hangs still. The feet stand 0.15 to 0.45 m
+  above the figure's origin; where the figure is drawn on the ladder is the
+  runtime's choice.
 
 ### D29. The Root's server room `DECIDED`
 
