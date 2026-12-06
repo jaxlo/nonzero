@@ -306,6 +306,8 @@ Light sources **(emits)**:
 
 Players: `player` is replaced by each player's own colour on the avatar; never use it in an asset. `player.red`, `player.orange`, `player.yellow`, `player.lime`, `player.green`, `player.teal`, `player.cyan`, `player.sky`, `player.blue`, `player.indigo`, `player.violet`, `player.magenta`, `player.pink`, `player.white`, `player.grey` and `player.black` are a fixed set of sixteen figure colours, reserved for the avatars: not for assets either.
 
+Skin: `skin` is replaced by each player's own skin tone on the avatar, the same way. `skin.ivory`, `skin.cream`, `skin.beige`, `skin.honey`, `skin.tan`, `skin.bronze`, `skin.umber`, `skin.mahogany` and `skin.ebony` are the tones the server hands out (the Monk Skin Tone Scale), reserved for the avatars.
+
 Need a colour that is not here? Do not approximate with a wrong name: say so in your report. Only the palette's owner edits `src/bake/palette.js`, and entries are only ever appended (indices are baked into files).
 
 ## 7. The Sump: greybox, fragments and who owns what

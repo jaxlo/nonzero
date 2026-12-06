@@ -15,7 +15,7 @@
 // stalled), the remote holds its last position; it never extrapolates, since a
 // guess that turns out wrong would have to be visibly undone.
 //
-// Who is a remote, and what color they are, comes from the roster messages
+// Who is a remote, and its colour and skin tone, come from the roster messages
 // (welcome, playerJoined, playerLeft), not from state, so the state message
 // stays small.
 //
@@ -44,8 +44,8 @@ export function createRemotePlayers(avatars, clock) {
   // id -> { figure, snapshots: [{ t, x, y, z, yaw, falling }], drawn: { x, y, z } | null }
   const remotes = new Map()
 
-  function createRemote(id, color) {
-    const remote = { figure: avatars.createFigure(color), snapshots: [], drawn: null }
+  function createRemote(id, color, skin) {
+    const remote = { figure: avatars.createFigure(color, skin), snapshots: [], drawn: null }
     remotes.set(id, remote)
     return remote
   }
@@ -56,9 +56,9 @@ export function createRemotePlayers(avatars, clock) {
   }
 
   return {
-    /** A player is present (from the welcome roster or playerJoined). */
-    addPlayer(id, color) {
-      if (!remotes.has(id)) createRemote(id, color)
+    /** A player is present (from the welcome roster or playerJoined), with its colour and skin tone. */
+    addPlayer(id, color, skin) {
+      if (!remotes.has(id)) createRemote(id, color, skin)
     },
 
     /** A player left. It is not drawn again; there is nothing else to free. */

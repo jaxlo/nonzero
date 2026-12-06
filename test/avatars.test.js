@@ -44,16 +44,13 @@ globalThis.fetch = realFetch
 const clipNamed = (name) => DATA.info.clips.find((clip) => clip.name === name)
 const FRAME = 1 / 60
 
-/** Avatars in a scene of their own, with the two meshes found for inspection. */
+/** Avatars in a scene of their own, with the mesh found for inspection. */
 function setup(data = DATA) {
   const scene = new THREE.Scene()
   const avatars = createAvatars(scene, data)
   const meshes = scene.children.filter((object) => object.isInstancedMesh)
-  return {
-    avatars,
-    figures: meshes.find((mesh) => mesh.material.isShaderMaterial),
-    capsules: meshes.find((mesh) => !mesh.material.isShaderMaterial),
-  }
+  assert.ok(meshes.length <= 1, 'one instanced mesh draws everybody')
+  return { avatars, figures: meshes[0] }
 }
 
 /** Draw `figure` for `frames` frames, moving it by (dx, dz) metres each frame. */
@@ -79,34 +76,38 @@ test('a missing avatar is reported and gives null, not an exception', async (t) 
   assert.match(errors.mock.calls[0].arguments[0], /avatar\.json: HTTP 404.*npm run bake/)
 })
 
-test('every vertex carries its bone, its face normal, its palette entry and whether the player colour replaces it', () => {
+test('every vertex carries its bone, its face normal, its palette entry and its slot: own entry, suit or skin', () => {
   const { figures } = setup()
-  const { position, normal, bone, tint, entry } = figures.geometry.attributes
+  const { position, normal, bone, slot, entry } = figures.geometry.attributes
   assert.equal(position.count, DATA.info.triangles * 3)
-  for (let triangle = 0; triangle < DATA.info.triangles; triangle += 7) {
-    const isPlayer = DATA.mesh.materials[triangle] === DATA.info.playerMaterial
+  const seen = new Set()
+  for (let triangle = 0; triangle < DATA.info.triangles; triangle += 3) {
+    const material = DATA.mesh.materials[triangle]
+    const expected = material === DATA.info.playerMaterial ? 1 : material === DATA.info.skinMaterial ? 2 : 0
+    seen.add(expected)
     for (let corner = triangle * 3; corner < triangle * 3 + 3; corner++) {
       assert.equal(bone.getX(corner), DATA.bones[triangle])
-      assert.equal(tint.getX(corner), isPlayer ? 1 : 0)
+      assert.equal(slot.getX(corner), expected)
       assert.ok(Math.abs(Math.hypot(normal.getX(corner), normal.getY(corner), normal.getZ(corner)) - 1) < 1e-6)
       assert.equal(entry.getX(corner), DATA.mesh.materials[triangle])
     }
   }
+  assert.deepEqual([...seen].sort(), [0, 1, 2], 'all three slots are used')
   // The soles face down: a triangle of a foot at ground level has normal -Y.
   const sole = Array.from({ length: position.count }, (_, i) => i).find((i) => position.getY(i) < 1e-4 && normal.getY(i) < -0.99)
   assert.notEqual(sole, undefined)
 })
 
-test('each drawn player is one instance: feet on the ground under the capsule, turned by its yaw, in its colour', () => {
-  const { avatars, figures, capsules } = setup()
-  const red = avatars.createFigure('#e8352e') // player.red and player.blue, as the server sends them
-  const blue = avatars.createFigure('#2f55e0')
+test('each drawn player is one instance: feet on the ground under the capsule, turned by its yaw, in its colour and skin', () => {
+  const { avatars, figures } = setup()
+  // player.red and player.blue, and the lightest and darkest skin, as the server sends them
+  const red = avatars.createFigure('#e8352e', '#f6ede4')
+  const blue = avatars.createFigure('#2f55e0', '#292420')
   avatars.beginFrame(FRAME)
   avatars.draw(red, 3, 1 + CHARACTER_SKIN, -2, 0, false)
   avatars.draw(blue, -5, 4, 7, Math.PI / 2, false)
   assert.equal(figures.count, 2)
-  assert.equal(capsules.count, 2)
-  assert.deepEqual(avatars.stats(), { figures: true, drawn: 2 })
+  assert.deepEqual(avatars.stats(), { drawn: 2 })
 
   const matrix = new THREE.Matrix4()
   const at = (index, point) => {
@@ -119,15 +120,12 @@ test('each drawn player is one instance: feet on the ground under the capsule, t
   close(at(1, [0, 0, 0]), [-5, 4 - 1 - CHARACTER_SKIN, 7])
   close(at(1, [0, 0, 1]), [-4, 4 - 1 - CHARACTER_SKIN, 7]) // forward is (sin yaw, 0, cos yaw)
 
-  const color = new THREE.Color()
-  figures.getColorAt(1, color)
-  assert.equal(color.getHexString(), '2f55e0')
   const entries = figures.geometry.attributes.playerEntry
   assert.equal(entries.getX(0), DATA.info.playerEntries.find((entry) => entry.color === '#e8352e').index)
   assert.equal(entries.getX(1), DATA.info.playerEntries.find((entry) => entry.color === '#2f55e0').index)
-  // Both meshes read the same per-instance data.
-  assert.equal(capsules.instanceMatrix, figures.instanceMatrix)
-  assert.equal(capsules.instanceColor, figures.instanceColor)
+  const skins = figures.geometry.attributes.skinEntry
+  assert.equal(skins.getX(0), DATA.info.skinEntries[0].index)
+  assert.equal(skins.getX(1), DATA.info.skinEntries.at(-1).index)
 })
 
 test('any colour becomes the nearest player entry of the palette, which the colormap can light', () => {
@@ -141,9 +139,17 @@ test('any colour becomes the nearest player entry of the palette, which the colo
 
   const figure = avatars.createFigure('#888888')
   assert.equal(figure.entry, named('#8c9096').index)
-  avatars.setColor(figure, '#ff0000')
+  avatars.setColor(figure, '#ff0000', '#a07e56')
   assert.equal(figure.entry, named('#e8352e').index)
-  assert.equal(figure.color.getHexString(), 'e8352e')
+  assert.equal(figure.skinEntry, DATA.info.skinEntries.find((entry) => entry.color === '#a07e56').index)
+})
+
+test('a skin tone becomes the nearest skin entry; without one a figure gets the middle of the range', () => {
+  const { avatars } = setup()
+  const skins = DATA.info.skinEntries
+  assert.equal(avatars.createFigure('#ff0000', '#000000').skinEntry, skins.at(-1).index, 'black is the darkest tone')
+  assert.equal(avatars.createFigure('#ff0000', '#ffffff').skinEntry, skins[0].index, 'white is the lightest')
+  assert.equal(avatars.createFigure('#ff0000').skinEntry, skins[skins.length >> 1].index)
 })
 
 test('the figures are lit by the world\'s uniforms and modes', () => {
@@ -324,29 +330,21 @@ test('a jump across the map (a respawn) is not a run, and a frame of no time cha
   assert.equal(figure.clip, 'idle')
 })
 
-test('without a baked avatar there are only capsules, and players are still drawn', () => {
-  const { avatars, figures, capsules } = setup(null)
+test('without a baked avatar nobody is drawn, and nothing throws', () => {
+  const { avatars, figures } = setup(null)
   assert.equal(figures, undefined)
-  const figure = avatars.createFigure('#00ff00')
-  avatars.showFigures(true)
+  const figure = avatars.createFigure('#00ff00', '#604134')
   avatars.beginFrame(FRAME)
   avatars.draw(figure, 1, 1, 1, 0, true)
-  assert.equal(capsules.count, 1)
-  assert.equal(capsules.visible, true)
-  assert.deepEqual(avatars.stats(), { figures: false, drawn: 1 })
+  assert.deepEqual(avatars.stats(), { drawn: 0 })
 })
 
-test('avatars: the feature switches between figures and capsules, and every frame starts empty', () => {
-  const { avatars, figures, capsules } = setup()
+test('registerAvatars starts every frame with an empty crowd, and registers no feature', () => {
+  const { avatars, figures } = setup()
   const listeners = []
   const features = createFeatures('')
   registerAvatars({ features, avatars, onFrame: (listener) => { listeners.push(listener) } })
-  assert.equal(features.get('avatars'), true)
-  assert.deepEqual([figures.visible, capsules.visible], [true, false])
-  features.set('avatars', false)
-  assert.deepEqual([figures.visible, capsules.visible], [false, true])
-  features.set('avatars', true)
-  assert.deepEqual([figures.visible, capsules.visible], [true, false])
+  assert.deepEqual(features.list(), [])
 
   avatars.draw(avatars.createFigure('#ffffff'), 0, 1, 0, 0, false)
   assert.equal(figures.count, 1)

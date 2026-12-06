@@ -95,7 +95,7 @@ network.onWelcome((msg) => {
   localPlayerId = msg.playerId
   spawn = msg.spawn
   dayStart = msg.dayStart
-  avatars.setColor(playerFigure, msg.color)
+  avatars.setColor(playerFigure, msg.color, msg.skin)
 
   // Prediction is only exact on the server's own geometry. On any other the
   // player would be corrected again and again, so say what is wrong instead.
@@ -118,10 +118,10 @@ network.onWelcome((msg) => {
   else input.setYaw(facing)
 
   remotePlayers.clear()
-  for (const p of msg.players) remotePlayers.addPlayer(p.playerId, p.color)
+  for (const p of msg.players) remotePlayers.addPlayer(p.playerId, p.color, p.skin)
 })
 
-network.onPlayerJoined((msg) => remotePlayers.addPlayer(msg.playerId, msg.color))
+network.onPlayerJoined((msg) => remotePlayers.addPlayer(msg.playerId, msg.color, msg.skin))
 network.onPlayerLeft((msg) => remotePlayers.removePlayer(msg.playerId))
 
 network.onPong((msg) => {
@@ -249,9 +249,9 @@ if (debug) {
       hud: hudElement.textContent,
       features: Object.fromEntries(features.list().map((f) => [f.name, f.value])),
       profiler: profiler.stats(), // frameMs, simMs, sceneMs, renderMs (half-second averages), gpuMs, drawCalls, triangles
-      // figures: the baked figure is what is drawn (false: capsules); drawn:
-      // players drawn in the last frame, the local one included; clip: the
-      // local player's animation (idle, run or fall).
+      // drawn: players drawn in the last frame, the local one included (0
+      // without the baked figure); clip: the local player's animation (idle,
+      // run or fall).
       avatars: { ...avatars.stats(), clip: playerFigure.clip },
       world: drawnWorld.debugState(), // level (null: the demo assets), triangles, dayFraction, lightIntensity; {} while loading
       drawCalls: renderer.info.render.calls,

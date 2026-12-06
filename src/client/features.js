@@ -87,8 +87,9 @@
 // the field in main.js and to this list. The existing ones to copy from:
 // registerResolution (client/resolution.js, uses onFrame), registerWireframe
 // (client/renderer.js), registerFakePlayers (client/fake-players.js),
-// registerWorld (client/world.js, several features of one material),
-// registerAvatars (client/avatars.js).
+// registerWorld (client/world.js, several features of one material).
+// registerAvatars (client/avatars.js) registers no feature; it only uses
+// onFrame to start every frame with an empty crowd.
 
 const BOOLEAN_WORDS = { 1: true, true: true, 0: false, false: false }
 

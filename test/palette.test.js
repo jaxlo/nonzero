@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DEFAULT_MATERIAL, PALETTE, materialIndex, paletteRGB } from '../src/bake/palette.js'
-import { PLAYER_COLORS } from '../src/shared/constants.js'
+import { PLAYER_COLORS, SKIN_TONES } from '../src/shared/constants.js'
 
 test('a material name resolves to its position in the table', () => {
   PALETTE.forEach((entry, index) => assert.equal(materialIndex(entry.name), index))
@@ -83,4 +83,10 @@ test('the server hands out exactly the player.* colours, in palette order', () =
   const hex = (color) => `#${color.toString(16).padStart(6, '0')}`
   const players = PALETTE.filter((entry) => entry.name.startsWith('player.')).map((entry) => hex(entry.color))
   assert.deepEqual(PLAYER_COLORS, players)
+})
+
+test('the server hands out exactly the skin.* tones, in palette order', () => {
+  const hex = (color) => `#${color.toString(16).padStart(6, '0')}`
+  const tones = PALETTE.filter((entry) => entry.name.startsWith('skin.')).map((entry) => hex(entry.color))
+  assert.deepEqual(SKIN_TONES, tones)
 })

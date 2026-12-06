@@ -146,7 +146,7 @@ Things that are easy to get wrong:
 - At sunset and sunrise the light's direction jumps to the other side of the sky while its intensity is exactly 0 (D22). The sky-fill term in the shader is what keeps shapes readable at that moment; it grows while the directional light is weak (`skyFill()` in `world-material.js`), or the ground at dawn and dusk is darker than at midnight.
 - A world mesh may be translated but not rotated or scaled: the shader uses the stored normal as it is.
 - The wireframe view replaces the world's shader with a plain one and hides the sky and the halos.
-- The avatars are lit by the world's code on the world's uniform objects (`createLightUniforms()`, `FACE_LIGHT_GLSL`, `SURFACE_PIXEL_GLSL`), so a change to the lighting reaches them too; a player's colour is the nearest `player.*` palette entry.
+- The avatars are lit by the world's code on the world's uniform objects (`createLightUniforms()`, `FACE_LIGHT_GLSL`, `SURFACE_PIXEL_GLSL`), so a change to the lighting reaches them too; a player's colour (suit and hat) is the nearest `player.*` palette entry and its skin tone the nearest `skin.*` entry (design.md D26).
 - Halos (`client/halos.js`, D17) are found at load from the emissive faces of the level mesh (colormap alpha 255), clustered in 2 m cubes, at most 256, one instanced draw with additive blending after everything opaque.
 
 ## Assets and the bake (map)

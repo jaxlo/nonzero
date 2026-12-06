@@ -1,8 +1,9 @@
 // Avatars: every player on screen, drawn in one draw call (design.md D12,
-// D13, A4).
+// D13, D26, A4).
 //
 // The local player, the remote players and the profiler's fake players are
-// all instances of ONE THREE.InstancedMesh. The GPU draws the same figure up
+// all instances of ONE THREE.InstancedMesh: a man in a suit and a fedora
+// (assets/avatar/parts.js). The GPU draws the same figure up
 // to AVATAR_CAPACITY times in a single call, so a crowd costs vertices and
 // not draw calls (200 capsules used to be 400 calls).
 //
@@ -20,7 +21,7 @@
 //   instanceMatrix  where it stands and which way it faces (position and
 //                   yaw; Three.js's own per-instance attribute)
 //   playerEntry     the palette index of the player's colour (see COLOUR)
-//   instanceColor   that entry's colour, for the capsules (Three.js's own)
+//   skinEntry       the palette index of the player's skin tone
 //   poseRow         the row of the pose texture, i.e. clip and frame
 // They are rewritten for every player on every frame. That is what makes the
 // API so small: the caller keeps one `figure` per player (createFigure) and
@@ -53,12 +54,10 @@
 // and it doubles the texture reads. At 10 m/s, reached in 0.2 s, a snap from
 // standing to running reads as a start, not as a glitch.
 //
-// THE CAPSULE FALLBACK
-// A second InstancedMesh draws the collision capsule (with a nose to show the
-// facing) from the same per-instance data. Only one of the two is visible.
-// The `avatars` feature switches between them, to compare their cost; and if
-// the baked avatar files are missing (the bake did not run), capsules are
-// all there is.
+// WITHOUT THE BAKE nobody is drawn: loadAvatar() says why in the console
+// ("run npm run bake"), and the game still runs. There used to be wireframe
+// capsules as a fallback and an `avatars` switch between the two; both were
+// removed (design.md D24), the figure is always drawn.
 //
 // THE WIREFRAME VIEW (the `wireframe` feature in client/renderer.js) replaces
 // every material, this one included, so the figures appear in their bind
@@ -79,11 +78,16 @@
 // sixteen player.* entries, which the bake lists in avatar.json
 // (playerEntries). The server sends a colour as '#rrggbb' (its list is the
 // same sixteen, shared/constants.js PLAYER_COLORS); createFigure() takes
-// whatever colour it is given and uses the NEAREST player entry, so an old
-// server, a fake player or a placeholder grey still gets a lit figure.
+// whatever colour it is given and uses the NEAREST player entry, so a fake
+// player or a placeholder grey still gets a lit figure. The skin tone works
+// the same way with the skin.* entries (skinEntries, SKIN_TONES; D26).
+//
+// Each vertex says which of three it takes (the `slot` attribute): its own
+// palette entry (shirt, tie, shoes), the player's colour (suit and hat: the
+// bake's 'player' material) or the skin tone (head and hands: 'skin'). So
+// one mesh and one draw call still give every player their own look.
 
 import * as THREE from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import {
   CHARACTER_SKIN, MOVEMENT_SPEED, PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS,
 } from '../shared/constants.js'
@@ -127,8 +131,9 @@ const VERTEX_SHADER = /* glsl */ `
   uniform sampler2D poseTexture;
   attribute float bone;        // per vertex: which bone it moves with
   attribute float entry;       // per vertex: its triangle's palette index
-  attribute float tint;        // per vertex: 1 where the player's colour replaces entry
+  attribute float slot;        // per vertex: 0 keeps entry, 1 takes playerEntry, 2 skinEntry
   attribute float playerEntry; // per instance: the palette index of the player's colour
+  attribute float skinEntry;   // per instance: the palette index of the player's skin tone
   attribute float poseRow;     // per instance: the row of poseTexture to pose with
   ${FACE_LIGHT_GLSL}
   // The vector v turned by the unit quaternion q (src/bake/quat.js).
@@ -150,7 +155,8 @@ const VERTEX_SHADER = /* glsl */ `
 
     // All three corners of a triangle share normal and entry, so the
     // triangle comes out flat, like a face of the world.
-    lightFace(int(mix(entry, playerEntry, tint) + 0.5), worldNormal, 0.0);
+    float chosen = slot < 0.5 ? entry : slot < 1.5 ? playerEntry : skinEntry;
+    lightFace(int(chosen + 0.5), worldNormal, 0.0);
     fogBehind(world.xyz);
     gl_Position = projectionMatrix * viewMatrix * world;
   }
@@ -164,10 +170,10 @@ const FRAGMENT_SHADER = /* glsl */ `
 `
 
 /**
- * The player entry nearest to a colour, by distance in sRGB.
+ * The palette entry nearest to a colour, by distance in sRGB.
  *
  * @param {THREE.ColorRepresentation} color  anything THREE.Color takes: '#rrggbb', 'hsl(...)', a number
- * @param {{ index: number, color: string }[]} entries  avatar.json's playerEntries
+ * @param {{ index: number, color: string }[]} entries  avatar.json's playerEntries or skinEntries
  * @returns {{ index: number, color: string }} one of `entries`
  */
 export function nearestPlayerEntry(color, entries) {
@@ -187,7 +193,7 @@ export function nearestPlayerEntry(color, entries) {
 
 /**
  * Download the baked avatar. Resolves to null, after logging why, when the
- * files are not there or not readable; the caller then gets capsules.
+ * files are not there or not readable; then nobody is drawn.
  *
  * @param {string} [base]  where the bake's avatar directory is served
  * @returns {Promise<null | { info: object, mesh: { positions: Float32Array, materials: Uint8Array }, bones: Uint8Array, pose: Float32Array }>}
@@ -214,7 +220,7 @@ export async function loadAvatar(base = '/baked/avatar/') {
       pose: Float32Array.from({ length: pose.byteLength / 4 }, (_, i) => view.getFloat32(i * 4, true)),
     }
   } catch (error) {
-    console.error(`[client] The avatar could not be loaded (${error.message}); players are drawn as capsules. Run "npm run bake".`)
+    console.error(`[client] The avatar could not be loaded (${error.message}); players are not drawn. Run "npm run bake".`)
     return null
   }
 }
@@ -226,7 +232,8 @@ function figureGeometry({ info, mesh, bones }) {
   const normals = new Float32Array(corners * 3)
   const entries = new Float32Array(corners)
   const boneOfCorner = new Float32Array(corners)
-  const tints = new Float32Array(corners)
+  const slots = new Float32Array(corners)
+  const slotOf = (material) => material === info.playerMaterial ? 1 : material === info.skinMaterial ? 2 : 0
 
   const a = new THREE.Vector3()
   const b = new THREE.Vector3()
@@ -241,7 +248,7 @@ function figureGeometry({ info, mesh, bones }) {
       b.toArray(normals, corner * 3)
       entries[corner] = materials[triangle]
       boneOfCorner[corner] = bones[triangle]
-      tints[corner] = materials[triangle] === info.playerMaterial ? 1 : 0
+      slots[corner] = slotOf(materials[triangle])
     }
   }
 
@@ -250,55 +257,30 @@ function figureGeometry({ info, mesh, bones }) {
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
   geometry.setAttribute('entry', new THREE.BufferAttribute(entries, 1))
   geometry.setAttribute('bone', new THREE.BufferAttribute(boneOfCorner, 1))
-  geometry.setAttribute('tint', new THREE.BufferAttribute(tints, 1))
+  geometry.setAttribute('slot', new THREE.BufferAttribute(slots, 1))
   return geometry
-}
-
-/** The collision capsule standing on the instance's origin, with a nose along +Z (forward at yaw 0). */
-function capsuleGeometry() {
-  // CapsuleGeometry takes the radius and the LENGTH of the straight section,
-  // which is twice Rapier's half-height.
-  const capsule = new THREE.CapsuleGeometry(PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT * 2, 4, 8)
-  const nose = new THREE.BoxGeometry(0.06, 0.06, 1).translate(0, 0, PLAYER_CAPSULE_RADIUS + 0.5)
-  return mergeGeometries([capsule, nose]).translate(0, FEET_BELOW_CENTRE, 0)
 }
 
 /**
  * @param {THREE.Scene} scene
- * @param {Awaited<ReturnType<typeof loadAvatar>>} data  the baked avatar, or null to draw capsules only
+ * @param {Awaited<ReturnType<typeof loadAvatar>>} data  the baked avatar, or null: then nobody is drawn
  */
 export function createAvatars(scene, data) {
-  // Per-instance data, shared by both meshes and rewritten every frame.
+  // Per-instance data, rewritten every frame.
   const dynamic = (itemSize) =>
     new THREE.InstancedBufferAttribute(new Float32Array(AVATAR_CAPACITY * itemSize), itemSize).setUsage(THREE.DynamicDrawUsage)
   const matrices = dynamic(16)
-  const colors = dynamic(3)
   const playerEntries = dynamic(1)
+  const skinEntries = dynamic(1)
   const rows = dynamic(1)
-
-  const meshes = []
-  function addMesh(geometry, material) {
-    const mesh = new THREE.InstancedMesh(geometry, material, AVATAR_CAPACITY)
-    mesh.instanceMatrix = matrices
-    mesh.instanceColor = colors
-    mesh.count = 0
-    // Three.js culls an InstancedMesh by a bounding sphere it computes once;
-    // these instances move every frame, so leave the clipping to the GPU.
-    mesh.frustumCulled = false
-    scene.add(mesh)
-    meshes.push(mesh)
-    return mesh
-  }
-
-  // White wireframe, tinted per instance by instanceColor.
-  const capsules = addMesh(capsuleGeometry(), new THREE.MeshBasicMaterial({ wireframe: true }))
 
   // The world's light (see COLOUR AND LIGHT): client/world.js builds the
   // world's materials on these very uniform objects and writes them.
   const lighting = createLightUniforms()
-  // The palette's player entries; without a baked avatar there is no
-  // colormap lookup, and a figure keeps the colour it was given.
-  const choices = data?.info.playerEntries ?? []
+  // The palette's player and skin entries; without a baked avatar nothing
+  // is drawn, and a figure only keeps an index of 0.
+  const colorChoices = data?.info.playerEntries ?? []
+  const skinChoices = data?.info.skinEntries ?? []
 
   let figures = null
   let clips = null // { idle, run, fall }: each { name, firstFrame, frameCount, duration }
@@ -322,13 +304,20 @@ export function createAvatars(scene, data) {
     const geometry = figureGeometry(data)
     geometry.setAttribute('poseRow', rows)
     geometry.setAttribute('playerEntry', playerEntries)
-    figures = addMesh(geometry, new THREE.ShaderMaterial({
+    geometry.setAttribute('skinEntry', skinEntries)
+    figures = new THREE.InstancedMesh(geometry, new THREE.ShaderMaterial({
       // The world's modes (client/world.js keeps them in step).
       defines: { LIGHTING: 0, GRAIN: 1, FOG: 1 },
       uniforms: { poseTexture: { value: poseTexture }, ...lighting },
       vertexShader: VERTEX_SHADER,
       fragmentShader: FRAGMENT_SHADER,
-    }))
+    }), AVATAR_CAPACITY)
+    figures.instanceMatrix = matrices
+    figures.count = 0
+    // Three.js culls an InstancedMesh by a bounding sphere it computes once;
+    // these instances move every frame, so leave the clipping to the GPU.
+    figures.frustumCulled = false
+    scene.add(figures)
   }
 
   let count = 0
@@ -340,11 +329,15 @@ export function createAvatars(scene, data) {
   const position = new THREE.Vector3()
   const scale = new THREE.Vector3(1, 1, 1)
 
-  /** Set a figure's colour to the player entry nearest to `color`. */
-  function setColor(figure, color) {
-    const chosen = choices.length > 0 ? nearestPlayerEntry(color, choices) : { index: 0, color }
-    figure.entry = chosen.index
-    figure.color.set(chosen.color)
+  /**
+   * Give a figure the player entry nearest to `color` and the skin entry
+   * nearest to `skin`. Without a skin tone (a fake player) it gets the
+   * middle one of the range.
+   */
+  function setColor(figure, color, skin) {
+    figure.entry = colorChoices.length > 0 ? nearestPlayerEntry(color, colorChoices).index : 0
+    const middle = skinChoices[skinChoices.length >> 1]
+    figure.skinEntry = skin && skinChoices.length > 0 ? nearestPlayerEntry(skin, skinChoices).index : (middle?.index ?? 0)
   }
 
   /**
@@ -400,11 +393,12 @@ export function createAvatars(scene, data) {
      * The state of one player's figure. Keep it for as long as the player
      * exists and pass it to draw() every frame.
      * @param {THREE.ColorRepresentation} color  any colour; the nearest player entry is used
+     * @param {string} [skin]  the skin tone, '#rrggbb'; the nearest skin entry is used
      */
-    createFigure(color) {
+    createFigure(color, skin) {
       const figure = {
-        color: new THREE.Color(), // the player entry's colour; change it with setColor()
-        entry: 0,                 // its palette index
+        entry: 0,     // the palette index of its colour (the suit); change it with setColor()
+        skinEntry: 0, // the palette index of its skin tone
         clip: 'idle',
         // A random start, so a standing crowd does not breathe in step.
         phase: Math.random(),
@@ -414,11 +408,11 @@ export function createAvatars(scene, data) {
         z: null,
         facing: null, // the yaw it is drawn with (see WHICH WAY IT FACES); null until first drawn
       }
-      setColor(figure, color)
+      setColor(figure, color, skin)
       return figure
     },
 
-    /** Give a figure another colour (the welcome message assigns the local player's). */
+    /** Give a figure another colour and skin tone (the welcome message assigns the local player's). */
     setColor,
 
     /**
@@ -428,7 +422,7 @@ export function createAvatars(scene, data) {
     beginFrame(seconds) {
       frameSeconds = seconds
       count = 0
-      for (const mesh of meshes) mesh.count = 0
+      if (figures) figures.count = 0
     },
 
     /**
@@ -445,43 +439,35 @@ export function createAvatars(scene, data) {
      */
     draw(figure, x, y, z, yaw, falling) {
       advance(figure, x, z, yaw, falling)
-      // More players than instances: the rest are not drawn.
-      if (count === AVATAR_CAPACITY) return
+      // More players than instances, or no baked figure: not drawn.
+      if (count === AVATAR_CAPACITY || !figures) return
 
       position.set(x, y - FEET_BELOW_CENTRE, z)
       matrix.compose(position, orientationFromYawPitch(figure.facing, 0), scale).toArray(matrices.array, count * 16)
-      figure.color.toArray(colors.array, count * 3)
       playerEntries.array[count] = figure.entry
+      skinEntries.array[count] = figure.skinEntry
       rows.array[count] = figure.row
       count++
-      for (const mesh of meshes) mesh.count = count
-      matrices.needsUpdate = colors.needsUpdate = playerEntries.needsUpdate = rows.needsUpdate = true
+      figures.count = count
+      matrices.needsUpdate = playerEntries.needsUpdate = skinEntries.needsUpdate = rows.needsUpdate = true
     },
 
-    /** Figures (true) or capsules (false). Without a baked avatar it is always capsules. */
-    showFigures(on) {
-      if (figures) figures.visible = on
-      capsules.visible = !(on && figures)
-    },
-
-    /** For window.debugState: whether the baked figure is in use, and how many players this frame drew. */
+    /** For window.debugState: how many players this frame drew (0 without a baked figure). */
     stats() {
-      return { figures: Boolean(figures?.visible), drawn: count }
+      return { drawn: count }
     },
   }
 }
 
 /**
- * Register the `avatars` feature (figures on, capsules off) and start every
- * frame with an empty crowd.
+ * Start every frame with an empty crowd. (No feature any more: the figures
+ * are always drawn, design.md D24.)
  *
  * @param {object} context  see "Registering features" in client/features.js
- * @param {ReturnType<import('./features.js').createFeatures>} context.features
  * @param {ReturnType<typeof createAvatars>} context.avatars
  * @param {(listener: (timings: { frameMs: number }) => void) => void} context.onFrame
  */
-export function registerAvatars({ features, avatars, onFrame }) {
-  features.boolean('avatars', true, avatars.showFigures)
+export function registerAvatars({ avatars, onFrame }) {
   // onFrame listeners run at the start of a frame, before the loop draws the
   // local player and the remote players; frameMs is the time since the
   // previous frame started, which is how long the drawn positions had to move.
