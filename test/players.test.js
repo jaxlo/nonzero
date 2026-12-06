@@ -69,3 +69,13 @@ test('each player gets a skin tone from SKIN_TONES, drawn after the spawn point;
   assert.notEqual(a.color, b.color)
   world.free()
 })
+
+test('a spawn point someone stands on is not given to the next player while another is free', () => {
+  const world = createPhysicsWorld(FLAT_FLOOR)
+  const spawns = [{ x: 0, y: 0, z: 0, yaw: 0 }, { x: 4, y: 0, z: 0, yaw: 0 }]
+  // Every draw is 0, which picks the first point of whatever is on offer.
+  const players = createPlayersRegistry(world, { log: () => {}, random: () => 0, spawns })
+  const xs = [players.add(fakeSocket), players.add(fakeSocket), players.add(fakeSocket)].map((p) => p.spawn.x)
+  assert.deepEqual(xs, [0, 4, 0], 'the second goes to the free point; with none free, any')
+  world.free()
+})

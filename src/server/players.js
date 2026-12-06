@@ -7,8 +7,11 @@
 // feeding the simulation.
 //
 // Where a player spawns: at one of the level's spawn points, picked at
-// random, standing on the ground. Several players may get the same point;
-// they pass through each other, so that harms nothing. A level without spawn
+// random among those with nobody within SPAWN_CLEARANCE (all of them when
+// every one is taken), standing on the ground. Players pass through each
+// other, so a shared point harms the game in nothing, but two suited
+// figures in one place draw as one with the parts of both outfits mixed
+// and flickering (seen with 12 players on the Sump's 12 points). A level without spawn
 // points (the flat floor, and the box levels of the tests) keeps the old
 // rule: a random place near the origin, a little above the floor.
 //
@@ -26,6 +29,11 @@ import { createCharacter, removeCharacter } from '../shared/physics.js'
 import { spawnToCharacterPosition } from '../shared/level.js'
 import { PLAYER_COLORS, SKIN_TONES, SPAWN_HEIGHT, SPAWN_SPREAD } from '../shared/constants.js'
 import { createInputQueue } from './input-queue.js'
+
+// How near another player's centre a spawn point counts as taken, in metres:
+// a capsule's width (2 x PLAYER_CAPSULE_RADIUS), so figures that would
+// overlap are kept apart and the Sump's points, 4 m apart, never interfere.
+const SPAWN_CLEARANCE = 1
 
 /**
  * @typedef {object} Player
@@ -62,7 +70,16 @@ export function createPlayersRegistry(world, { log = console.log, random = Math.
   }
 
   function pickSpawn() {
-    if (spawns.length > 0) return spawnToCharacterPosition(spawns[Math.floor(random() * spawns.length)])
+    if (spawns.length > 0) {
+      const all = spawns.map(spawnToCharacterPosition)
+      const taken = (s) => [...players.values()].some(({ character }) => {
+        const p = character.body.translation()
+        return Math.hypot(p.x - s.x, p.y - s.y, p.z - s.z) < SPAWN_CLEARANCE
+      })
+      const free = all.filter((s) => !taken(s))
+      const pool = free.length > 0 ? free : all
+      return pool[Math.floor(random() * pool.length)]
+    }
     return {
       x: (random() - 0.5) * 2 * SPAWN_SPREAD,
       y: SPAWN_HEIGHT,
