@@ -89,6 +89,12 @@
 // Emissive entries skip all of this: they are their palette colour scaled by
 // mood.glow on every level.
 //
+// Skin entries (skin.*) skip steps 2 and 3: they are only dimmed, so their
+// hue survives every mood. Pale skin has little colour to begin with, and
+// the moods' cool shade tints turned it grey: skin.ivory came out 888f90 on
+// the noon keyframe's row 8, a blue-grey, and the figures read as grey
+// mannequins (design.md D26 asks for the range of human skin).
+//
 // Everything here is plain arithmetic on its arguments (no clock, no random
 // numbers), so the same palette always bakes to the same bytes (D8).
 
@@ -196,9 +202,10 @@ const mix = (from, to, t) => from + (to - from) * t
 /** Relative luminance (Rec. 709) of sRGB bytes: how much light the colour puts out. */
 const luminance = ([r, g, b]) => 0.2126 * toLinear(r / 255) + 0.7152 * toLinear(g / 255) + 0.0722 * toLinear(b / 255)
 
-/** One palette colour (already in OKLab) at light amount t in 0..1 under a mood, as sRGB bytes. */
-function shadeColour([L, a, b], mood, t) {
+/** One palette colour (already in OKLab) at light amount t in 0..1 under a mood, as sRGB bytes; `dimOnly` skips the drain and the tint (skin). */
+function shadeColour([L, a, b], mood, t, dimOnly) {
   const dim = mix(mood.shade, mood.lit, t)
+  if (dimOnly) return oklabToRgb(L * dim, a * dim, b * dim)
   const keep = dim * mix(mood.shadeColour, 1, t)
   const lightness = L * dim
   return oklabToRgb(
@@ -238,7 +245,7 @@ export function buildColormap(palette) {
       for (let level = COLORMAP_LIGHT_LEVELS - 1; level >= 0; level--) {
         let out = emissive
           ? oklabToRgb(colour[0] * mood.glow, colour[1] * mood.glow, colour[2] * mood.glow)
-          : shadeColour(colour, mood, level / (COLORMAP_LIGHT_LEVELS - 1))
+          : shadeColour(colour, mood, level / (COLORMAP_LIGHT_LEVELS - 1), name.startsWith('skin.'))
         if (above && luminance(out) > luminance(above)) out = above
         above = out
         data.set([...out, emissive ? EMISSIVE_ALPHA : isFoliage(name) ? PLANT_ALPHA : 0], ((keyframe * COLORMAP_LIGHT_LEVELS + level) * COLORMAP_ENTRIES + entry) * 4)

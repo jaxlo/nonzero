@@ -192,6 +192,21 @@ test('emissive entries ignore the light level and are marked in alpha', () => {
   })
 })
 
+test('skin keeps its warmth at every level and time of day: red above green above blue, as in the palette', () => {
+  // The moods' cool shade tints turned pale skin a blue-grey (design.md D26).
+  const skins = PALETTE.filter(({ name }) => name.startsWith('skin.'))
+  assert.ok(skins.length >= 3)
+  const map = buildColormap(skins.map(({ name, color }) => ({ name, rgb: [(color >> 16) & 255, (color >> 8) & 255, color & 255] })))
+  skins.forEach(({ name }, entry) => {
+    for (let keyframe = 0; keyframe < map.keyframes; keyframe++) {
+      for (let level = 0; level <= LIT; level++) {
+        const [r, g, b] = cell(map, keyframe, level, entry)
+        assert.ok(r >= g && g >= b, `${name}, ${KEYFRAME_NAMES[keyframe]} level ${level}: ${[r, g, b]}`)
+      }
+    }
+  })
+})
+
 test('foliage is marked in alpha with a value the halos\' test for exactly 255 cannot mistake for neon', () => {
   assert.equal(EMISSIVE_ALPHA, 255)
   assert.ok(PLANT_ALPHA > 0.25 * 255 && PLANT_ALPHA < 0.75 * 255, 'between the shader\'s thresholds')
