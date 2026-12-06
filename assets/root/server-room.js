@@ -10,7 +10,10 @@
 // and its door out of the shaft, and its collision is hollow there, so the
 // stack is what a player stands on and bumps into at the room's floor,
 // walls and ceiling. This asset adds:
-//   - the drawn floor (plywood sheets) at the door's sill, and the ceiling
+//   - the drawn floor (dark, oiled boards: wood.dark, not plywood, because
+//     the world has no shadows and an upward face under a ceiling is lit
+//     like open ground, so a pale floor was the brightest thing seen
+//     through the door, day and night) at the door's sill, and the ceiling
 //     slab half a metre under the white band, black on top like the rest of
 //     the mouth, so the stack looks from above as it did;
 //   - five racks against the walls, each turned to face the axis, their
@@ -107,7 +110,7 @@ export default {
     // skirting, but not under the doorway, whose sill is the stack's own
     // concrete: two coplanar tops there would flicker.
     const door = translate([0, F, ROOM.inner + 0.5], box([DOOR.width + 0.1, 2, 1]))
-    const floor = subtract(prism(STACK.sides, ROOM.inner + 0.05, F - 0.5, F, 'concrete.black', 'plywood'), door)
+    const floor = subtract(prism(STACK.sides, ROOM.inner + 0.05, F - 0.5, F, 'concrete.black', 'wood.dark'), door)
     const ceiling = prism(STACK.sides, ROOM.inner + 0.05, C, C + 0.5, 'concrete.black')
 
     const thin = []
