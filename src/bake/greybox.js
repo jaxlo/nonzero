@@ -53,6 +53,8 @@
 // - `placements`, `points` and `cameraViews` have the shape of a scene's
 //   (src/bake/scene.js) and are added to it. A point or view name that is
 //   already taken is an error.
+// - `ladders` ([{ name, at, yaw, width, height }], design.md D28) are
+//   concatenated into the scene's `ladders`, like the placements.
 // - Every field may be left out, so `export default {}` is a fragment that
 //   changes nothing, and its zone stays greybox.
 
@@ -95,7 +97,7 @@ const AIR = new Set(['lane', 'prop-area'])
 // How far along a camera's line of sight its target goes, metres.
 const TARGET_DISTANCE = 20
 
-const FRAGMENT_FIELDS = new Set(['replaces', 'placements', 'points', 'cameraViews'])
+const FRAGMENT_FIELDS = new Set(['replaces', 'placements', 'points', 'cameraViews', 'ladders'])
 
 /**
  * The greybox of a blockout.
@@ -186,10 +188,12 @@ export function composeScene(name, grey, fragments, zonesOf) {
     spawns: grey.spawns,
     points: { ...grey.points },
     cameraViews: [...grey.cameraViews],
+    ladders: [],
   }
   const viewNames = new Set(scene.cameraViews.map((view) => view.name))
   for (const [key, fragment] of Object.entries(fragments)) {
     scene.placements.push(...(fragment.placements ?? []))
+    scene.ladders.push(...(fragment.ladders ?? []))
     for (const [pointName, point] of Object.entries(fragment.points ?? {})) {
       if (Object.hasOwn(scene.points, pointName)) throw new Error(`fragment ${key}: the point '${pointName}' is already taken`)
       scene.points[pointName] = point

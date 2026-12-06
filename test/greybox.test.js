@@ -78,9 +78,10 @@ test('a fragment replaces greybox, adds to the scene, and a mistake stops it wit
   const zonesOf = { B12: ['B1', 'B2'], C: ['C'] }
   const scene = composeScene('x', grey, {
     B12: { replaces: ['b1'], placements: [{ asset: 'kit/shell', at: [21, 0, 38] }], points: { door: { x: 1, y: 0, z: 2 } }, cameraViews: [{ name: 'b1-face', position: [0, 3, 0], target: [21, 10, 28] }] },
-    C: {},
+    C: { ladders: [{ name: 'c-ladder', at: [0, 6, 4.35], yaw: Math.PI, width: 0.8, height: 6 }] },
   }, zonesOf)
   assert.equal(scene.placements.length, grey.placements.length)
+  assert.deepEqual(scene.ladders.map((l) => l.name), ['c-ladder'], 'ladders are concatenated like placements')
   assert.equal(scene.placements.at(-1).asset, 'kit/shell')
   assert.ok(!scene.placements.some((p) => p.asset === 'grey/block' && p.at[0] === 21 && p.at[2] === 38), 'b1 is gone')
   assert.deepEqual(scene.points.door, { x: 1, y: 0, z: 2 })
