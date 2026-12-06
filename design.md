@@ -894,6 +894,45 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
   tank).
 - Changes the per-tick contract in `shared/`, so it is a `feat(shared)!`
   and needs prediction and acceptance tests on a ladder.
+- **As implemented (2026-12-06).** A scene (or a Sump fragment) lists
+  `ladders: [{ name, at, yaw, width, height }]`: `at` the foot (middle of
+  the bottom rung line, on the floor), `yaw` the way the climber faces,
+  `height` up to the floor at the top. The bake writes them into
+  `<scene>.json` and stops if the foot has no ground or if 1 m past the
+  rungs at the top there is no floor with room for a player. `level.ladders`
+  is in `level.hash` (a level without ladders keeps its old hash).
+  `ladderAt(ladders, position)` in `shared/level.js` is the one test of
+  "on a ladder": the capsule's middle within the ladder's width, 0.9 m back
+  from the rungs to 0.1 m past them, and the FEET between the foot and the
+  top floor. Movement (`shared/movement.js`, "Ladders"): W up and S down at
+  `CLIMB_SPEED` 3 m/s, no key hangs still (a fixed point), and a moving
+  climber is drawn in to 0.3 m behind the rungs. Measured on the test
+  tower (3 m): 30 ticks of climbing, then the player leaves the top rising
+  at 3 m/s, peaks 0.4 m above the roof and lands about 1.5 m past the rungs
+  with W held. Prediction against a crowded server that also climbs, and
+  held inputs on the ladder, replay with `largestMismatch` 0; an acceptance
+  scenario on a mesh level has zero corrections.
+  - `DEFAULT` **The foot is floor.** Within 0.25 m (`LADDER_FOOT`) of the
+    foot a player walks as anywhere else, and only W while facing the
+    ladder within 60 degrees starts a climb. Without it, a climber at the
+    bottom could not walk away backwards (S only pressed them into the
+    floor), and walking along a wall past a ladder with W held lifted the
+    player up it.
+  - `DEFAULT` **A and D move along the ladder** at 3 m/s (left and right as
+    seen facing it), and carry the climber off its side, where they fall.
+    That is the only way to let go half way up.
+  - `DEFAULT` **Space on a ladder does nothing.** A push-off would land back
+    inside the volume a tick later and be caught, unless being on a ladder
+    were remembered, which is new motion state. A jump at the foot rises
+    past 0.25 m and the ladder catches the player, who then hangs; that is
+    the one surprise of the rule, and S takes them down in two ticks.
+  - **Getting on at the top:** back off the floor above the ladder; the
+    player drops into the volume and is caught. There is no "grab" key.
+  - A hanging climber has velocity (0, 0, 0), so `isGrounded` is true for
+    them. Animation must call `ladderAt` first (a remote climber is
+    recognised the same way from the interpolated position).
+  - The test yard has a 3 m tower with the ladder (`scenes/testyard.js`);
+    the Sump's ladders are the world stream's (fragments' `ladders`).
 
 ### D29. The Root's server room `DECIDED`
 
