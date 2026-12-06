@@ -44,6 +44,9 @@ export default {
   placements: [
     { asset: 'hab/podium', at: [-36.5, 0, 36], yaw: 0, seed: 3 },
     { asset: 'hab/r2', at: [-27, 0, 29.5], yaw: -90 * DEG },
+    // A sign on R2's south side, in the panel east of the shutter, facing
+    // the terrace and the plaza: the side's one strong light.
+    { asset: 'kit/neon-sign', at: [-40.5, 3, 28.25], yaw: 180 * DEG, seed: 21, params: { width: 2, height: 1.5, glow: 'neon.amber', accent: 'neon.magenta', lines: 3 } },
     { asset: 'hab/tower', at: [TOWER.x, 0, TOWER.z], yaw: 180 * DEG, seed: 7 },
     { asset: 'hab/sign', at: [SIGN_X, 15.5, TOWER.front], yaw: 180 * DEG, seed: 5 },
     // Small signs over the two service doors, inside the wall's set-back.

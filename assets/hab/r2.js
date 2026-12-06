@@ -17,7 +17,9 @@
 //   - the ramp is a sloping slab (pale, 0.75 m deep on edge) over a solid
 //     base, so nobody walks under it; the base is cut into recessed panels
 //     between piers every 3 m, with a store-room shutter in one of them
-//     and a sodium lamp on each upper pier;
+//     and a sodium lamp on each upper pier. The panels are stained concrete
+//     between pale piers: all pale, the side was the largest bright blank
+//     in every view of it from the plaza;
 //   - the wing has the podium's columns, deck edge and set-back wall
 //     (assets/hab/_hab.js), with a roller shutter at ground level;
 //   - an open railing (thin) runs the whole length, up the slope and along
@@ -56,13 +58,20 @@ export default {
     // Recessed panels in the south side, between piers every 3 m, from the
     // plinth (0.5 m) to 1 m under the slope.
     const panelCut = intersect(
-      translate([SIDE, 10.25, 1.5], repeat('z', 3, 6, box([0.5, 19.5, 2.25]))),
+      translate([SIDE, 10.25, 1.5], repeat('z', 3, 6, box([1, 19.5, 2.25]))),
       underSlope(-1),
     )
     // A store room under the ramp: a shutter in the panel at z 9.75 to 11.25.
     const shutterCut = translate([SIDE, 1.25, 10.5], box([1, 3, 1.5]))
     const shutter = translate([SIDE + 0.5, 1.25, 10.5], box([0.25, 2.5, 1.5], MATERIALS.shutter))
-    const base = subtract(ramp, panelCut, shutterCut)
+    // The panels' backs, stained: the cut goes 0.5 m in and a 0.25 m fill
+    // (two cells of the grid, so the mesher keeps it) takes back the inner
+    // half, leaving a 0.25 m recess. Clear of the shutter's opening.
+    const panelBack = intersect(
+      translate([SIDE + 0.375, 10.25, 1.5], repeat('z', 3, 6, box([0.25, 19.5, 2.25], 'concrete.stained'))),
+      underSlope(-1),
+    )
+    const base = union(subtract(ramp, panelCut, shutterCut), subtract(panelBack, shutterCut))
 
     // The wing: columns at its two corners, set-back wall between them with
     // a roller shutter and a window, and the deck on top (level with the
