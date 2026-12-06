@@ -28,6 +28,7 @@
 
 import { mergeMeshes, panel, railing, transformMesh, tube, cablePath } from '../../src/bake/thin.js'
 import { box, translate } from '../../src/bake/sdf.js'
+import { along, leaf, stem, stemPath, weighted } from '../foliage/_plant.js'
 
 // A closed box from thin geometry: centre and full size, in wall
 // coordinates. panel() extrudes a quad in the XY plane by `thickness` along
@@ -178,37 +179,38 @@ export function laundry(from, to, rng, { sag = 0.4 } = {}) {
   return mergeMeshes(parts)
 }
 
-// Vines climbing a wall from the ground: seeded strands of leafy blocks from
-// x0 to x1, up to `height`, thinning toward the top. Lying flat on the wall,
-// at most `proud` metres out, and never past x0 or x1: when those are a
-// wall's corners, a leaf past them would hang in the air beside the
-// building (it did, 1 m into the terrace lane).
+// Vines climbing a wall from the ground: seeded woody stems from x0 to x1,
+// up to `height` above `from`, each hung with small leaf quads (0.3 to 0.45
+// m, two triangles each, from assets/foliage/_plant.js, as foliage/creeper
+// is built). Lying close to the wall, at most `proud` metres out, and never
+// past x0 or x1: when those are a wall's corners, a leaf past them would
+// hang in the air beside the building (it did, 1 m into the terrace lane).
+// They used to be stacks of leafy boxes 0.8 to 1.8 m wide, which at a
+// player's height read as flat green slabs ("green Tetris"), not foliage.
+const VINE_GREENS = [['vine', 4], ['vine.dark', 2], ['leaf', 3], ['leaf.dark', 2], ['leaf.lime', 1], ['moss', 1]]
+const VINE_SPACING = 0.6 // metres between stems along the wall
 export function vines(x0, x1, height, rng, { proud = 0.3, from = 0 } = {}) {
-  const greens = ['vine', 'vine.dark', 'leaf', 'leaf.dark', 'moss', 'leaf.lime', 'fern']
   const parts = []
-  // A leaf block from a to b along the wall, cut to x0..x1 (dropped if
-  // nothing is left of it).
-  const leaf = (a, b, [y, h], [z, d], material) => {
-    const l = Math.max(a, x0)
-    const r = Math.min(b, x1)
-    if (r - l >= 0.05) parts.push(tbox([(l + r) / 2, y, z], [r - l, h, d], material))
-  }
-  let x = x0
-  while (x < x1 - 0.3) {
-    const strandWidth = rng.range(0.8, 1.8)
-    const top = from + height * rng.range(0.35, 1)
-    let y = from - 0.25
-    while (y < top) {
-      const h = rng.range(1, 2)
-      const taper = 1 - 0.6 * (y - from) / Math.max(height, 1)
-      const w = Math.max(0.2, strandWidth * taper * rng.range(0.6, 1.3))
-      const cx = x + strandWidth / 2 + rng.range(-0.25, 0.25)
-      leaf(cx - w / 2, cx + w / 2, [y + h / 2, h], [rng.range(0.06, proud / 2), rng.range(0.08, proud)], rng.pick(greens))
-      y += h * 0.85
-    }
-    // A stem down the middle of the strand.
-    leaf(x + strandWidth / 2 - 0.04, x + strandWidth / 2 + 0.04, [(from + top) / 2, top - from], [0.03, 0.06], 'bark.dark')
-    x += strandWidth + rng.range(-0.2, 0.6)
+  const zMax = Math.max(0.06, proud - 0.1)
+  for (let x = x0 + VINE_SPACING / 2; x < x1 - 0.2; x += VINE_SPACING * rng.range(0.7, 1.3)) {
+    const reach = height * rng.range(0.35, 1)
+    const points = stemPath(rng, [x, from - 0.25, rng.range(0.04, zMax)], [0, 1, 0], reach + 0.25, { step: 0.7, wander: 0.12, zMin: 0.04, zMax })
+      .map(([px, py, pz]) => [Math.min(x1 - 0.05, Math.max(x0 + 0.05, px)), py, pz])
+    parts.push(stem(points, 0.03, 'bark.dark'))
+    along(points, 0.24).forEach((p, k) => {
+      const side = k % 2 ? 1 : -1
+      const t = (p[1] - from) / Math.max(reach, 0.5)
+      if (t < 0.1 && rng.next() < 0.6) return // a bare woody foot
+      const lx = p[0] + side * rng.range(0.05, 0.15)
+      if (lx - 0.2 < x0 || lx + 0.2 > x1) return // keep every leaf on the wall
+      parts.push(leaf([lx, p[1], Math.min(proud, p[2] + 0.06)], {
+        facing: [rng.range(-0.5, 0.5), rng.range(-0.1, 0.6), 1],
+        up: [side * rng.range(0.3, 1), rng.range(-0.3, 0.6), 0],
+        length: rng.range(0.32, 0.45),
+        width: rng.range(0.24, 0.34),
+        material: weighted(rng, VINE_GREENS),
+      }))
+    })
   }
   return mergeMeshes(parts)
 }
