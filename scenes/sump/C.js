@@ -74,6 +74,11 @@ export default {
     'root-shrine': { x: 0, y: FLOOR, z: -5.5 },
     // The middle of the server room's floor (world +12, the ledge's top).
     'server-room': { x: 0, y: 12, z: 0 },
+    // Where the soccer ball rests (design.md D30, server/ball.js): on the
+    // open court floor 1 m in front of the spawn at (0, 8), which faces it.
+    // Without this point the server put it 2 m in front, at (0, 6), which is
+    // inside a shrub of the grove ring, and it could not be seen.
+    'ball-spot': { x: 0, y: FLOOR, z: 7 },
   },
   // The ladder up the stack's north face, from the balcony's deck (world +6)
   // to the ledge and the server room's door (+12). Its rungs are 4.35 m
