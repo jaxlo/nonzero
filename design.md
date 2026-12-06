@@ -936,6 +936,12 @@ deep) can walk round the stack on it; falling off lands on the balcony.
 - The ball returns to its spot if it falls below `FALL_RESET_Y` or leaves
   the plaza `DEFAULT`.
 
+As implemented (2026-12-06), the mesh: `assets/props/soccer-ball.js`, a
+truncated icosahedron (12 black pentagons, 20 white hexagons, 116
+triangles) written as triangles, since the grid cannot hold a 22 cm
+polyhedron. Its edge middles lie at 0.11 m; the vertices are 2% further
+out, the face centres 4 to 7% further in. Nothing collides.
+
 ### D31. A street-cleaner robot on the service lane `DECIDED`
 
 - A waist-high utility robot with brushes and an amber beacon drives the
@@ -945,6 +951,13 @@ deep) can walk round the stack on it; falling off lands on the balcony.
   function of the server time (the clock estimate the day already uses), so
   every client draws it in the same place with no wire change and the
   server knows nothing of it.
+
+As implemented (2026-12-06), the mesh and the route: `assets/props/street-cleaner.js`
+is 0.8 m wide, 1.1 m long and 1.11 m to the top of its `neon.amber`
+beacon, 1 558 triangles, `collision: false`. The brushes are static. The
+route is four points in `scenes/sump/SO.js`, `robot-route-0` to `-3`, the
+lane loop's corners on its centre line at (16, 0, -16), (16, 0, 16),
+(-16, 0, 16), (-16, 0, -16), in the direction the lane's arrows run.
 
 ### Unused assets placed `DECIDED`
 
