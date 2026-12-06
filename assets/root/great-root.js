@@ -12,9 +12,16 @@
 //
 // Keep it off the spawns: on a bearing 15 degrees from a spawn's (the
 // diagonals are), the root and its wiggle pass 2 m from the spawn's centre.
-// It is a wall a metre high that players walk round. It collides as one
-// plain box per segment of the spine, square to the asset's own axes, which
-// the sharp mesher makes exactly in a few triangles. As capsules it cost 816
+// Near the stack it is a hump a metre high that players walk round; from
+// 3 m out (7.5 m from the axis, just inside the ring of spawns) it sinks
+// into the ground and rides at most about 0.35 m above it, so players step
+// over it like the rootlets. It used to stay a metre-high wall all the way
+// to the plaza: that cut the court floor and the treads on both south
+// diagonals, left three spawns in a pocket, and made the treads where it
+// crossed them the costliest ground on the server (bots jammed on it). Only
+// the inner part collides, as one plain box per segment of the spine,
+// square to the asset's own axes, which the sharp mesher makes exactly in a
+// few triangles. As capsules it cost 816
 // collision triangles per root, and the server's per-player cost follows
 // the triangles under the capsule: with 200 walking bots the two roots were
 // the most expensive ground on the plaza. The rootlets are low (half a metre
@@ -39,9 +46,9 @@ export default {
       [-0.75, 2.5, 0.8],
       [1, 0.9, 0.85],
       [3, 0.3, 0.75],
-      [5.5, 0.2, 0.6],
-      [7, 0.25, 0.55],
-      [8.5, 0.2, 0.5],
+      [5.5, -0.25, 0.6],
+      [7, -0.25, 0.55],
+      [8.5, -0.3, 0.5],
       [reach, -0.6, 0.5],
     ].map(([z, h, r]) => [rng.range(-0.4, 0.4), ground(z) + h, z, r])
     spine[0][0] = 0
@@ -51,6 +58,9 @@ export default {
     for (let i = 1; i < spine.length; i++) {
       const [a, b] = [spine[i - 1], spine[i]]
       link(a, b, i < 3 ? 'bark' : 'root')
+      // Only the inner segments (to 3 m out) collide; beyond, the root is low
+      // enough to step over and drawn only.
+      if (i >= 3) continue
       // The segment's bounding box, from below the ground to the top of the
       // thicker end: a block the capsule stands in.
       const r = Math.min(a[3], b[3])
