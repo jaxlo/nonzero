@@ -70,6 +70,7 @@ import {
  * @property {string} [name]
  * @property {string} [hash]
  * @property {{ halfExtents: number[], position: number[], rotation?: {x:number,y:number,z:number,w:number} }[]} boxes
+ * @property {import('./level.js').Ladder[]} [ladders]  as in a mesh level; a test level may have them too
  */
 
 /** @typedef {BoxLevel | import('./level.js').MeshLevel} Level */
@@ -140,7 +141,7 @@ function triangleMesh(level) {
  * Create a Rapier World containing the static level.
  *
  * @param {Level} [level]  defaults to the flat floor
- * @returns {RAPIER.World}
+ * @returns {RAPIER.World}  with `ladders`, the level's ladders ([] for none)
  */
 export function createPhysicsWorld(level = FLAT_FLOOR) {
   const world = new RAPIER.World(new RAPIER.Vector3(GRAVITY.x, GRAVITY.y, GRAVITY.z))
@@ -154,6 +155,12 @@ export function createPhysicsWorld(level = FLAT_FLOOR) {
   // mesh level is that one collider by itself, with nothing beside it, and a
   // box level puts every box into a single compound.
   world.createCollider(level.boxes ? compoundOfBoxes(level.boxes) : triangleMesh(level))
+
+  // The ladders are not colliders: a ladder is a volume that changes how a
+  // player moves inside it (shared/movement.js, "Ladders"), looked up by
+  // position. They ride on the world because the world is what every
+  // character already holds, and a world is built from exactly one level.
+  world.ladders = level.ladders ?? []
 
   // Shape queries (which the character controller is made of) search a tree
   // that Rapier only rebuilds inside step(). Without this step the first

@@ -1,7 +1,8 @@
 // Reading the baked level from disk, for both server entry points.
 //
 // The bake writes a scene's collision mesh to `<name>.col.bin` and its spawn
-// points (among other things) to `<name>.json` (design.md D9). The server
+// points and ladders (among other things) to `<name>.json` (design.md D9,
+// D28). The server
 // reads the two files from a directory; the browser fetches the same two
 // files over HTTP (client/load-level.js). Both hand them to createLevel() in
 // shared/level.js, so both end up with the same collider, and the welcome
@@ -35,8 +36,8 @@ export async function loadLevelFromDisk(directory, { log = console.log } = {}) {
   try {
     const info = JSON.parse(await readFile(path.join(directory, `${name}.json`), 'utf8'))
     const mesh = decodeMesh(await readFile(path.join(directory, `${name}.col.bin`)))
-    const level = createLevel({ name, mesh, spawns: info.spawns })
-    log(`[server] Level "${name}" (hash ${level.hash}): ${level.indices.length / 3} collision triangles, ${level.spawns.length} spawn points, from ${directory}`)
+    const level = createLevel({ name, mesh, spawns: info.spawns, ladders: info.ladders })
+    log(`[server] Level "${name}" (hash ${level.hash}): ${level.indices.length / 3} collision triangles, ${level.spawns.length} spawn points, ${level.ladders.length} ladders, from ${directory}`)
     return level
   } catch (err) {
     const stars = '*'.repeat(72)

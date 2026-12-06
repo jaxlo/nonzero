@@ -5,7 +5,8 @@
 // How the player moves: a kinematic character
 // -------------------------------------------
 // The player's body is kinematic (shared/physics.js): the physics solver
-// never moves it, this file does. Each tick:
+// never moves it, this file does. Each tick (unless the player is on a
+// ladder, which replaces all of this; see "Ladders"):
 //
 //   1. Horizontal velocity moves toward the WASD direction times
 //      MOVEMENT_SPEED, by at most MOVEMENT_ACCELERATION * FIXED_DT. Setting
@@ -127,6 +128,42 @@
 // let go; that is Rapier's controller, and it happened to falling players
 // before there was a jump.
 //
+// Ladders
+// -------
+// A ladder is a volume in the level (design.md D28; ladderAt in
+// shared/level.js). A player inside one climbs instead of walking: W moves
+// them up and S down at CLIMB_SPEED, A and D along the ladder's width at the
+// same speed (left and right as seen by someone facing it, wherever the
+// camera looks), and with no key they hang still. While moving they are
+// drawn in to the ladder (LADDER_HOLD). There is no gravity on a ladder and
+// no ground check, and the controller still keeps the capsule out of the
+// wall. W means up whichever way the player looks (design.md D28).
+// Nothing new is stored: whether a player climbs is decided afresh every
+// tick from the position (and the input), as standing is decided from vy.
+// The velocity while climbing is what the keys ask for, so it is (0, 0, 0)
+// while hanging: a hanging player counts as "grounded" (vy === 0), which is
+// harmless, since nothing below reads it before the ladder has taken over.
+//
+// The ends follow from the volume:
+//   - The bottom is floor. Within LADDER_FOOT of the foot a player walks as
+//     usual, and only W while facing the ladder starts a climb. So walking
+//     past a ladder does not lift anybody, and a climber who comes down
+//     walks away with S like anyone else (the last tick of the climb leaves
+//     them falling 3 m/s for one tick, which the ground check ends).
+//   - The top: climbing on, the feet rise past `height` and the player
+//     leaves the volume still rising at CLIMB_SPEED. From there they are an
+//     ordinary airborne player: they rise another 0.46 m (CLIMB_SPEED^2 /
+//     2g) while W carries them forward over the edge onto the floor above.
+//     Going down, a player backs off the edge above a ladder, falls into its
+//     volume, and the ladder catches them.
+//   - Sideways: A or D carries the climber out of the volume's side, and
+//     they fall. That is the way to let go half way up.
+// Space on a ladder does nothing `DEFAULT`: a jump that pushed off would
+// land back in the volume a tick later and be caught, unless being on a
+// ladder were remembered, and that would be new motion state. A jump at the
+// foot of a ladder lifts the player past LADDER_FOOT, and the ladder catches
+// them; they climb on or come down with S.
+//
 // Why not the usual recipe (apply gravity every tick and let the controller
 // stop it, with Rapier's snap-to-ground)? Both were measured on this floor:
 //   - pushing a walking capsule into the floor every tick made it bob by up
@@ -170,16 +207,18 @@
 
 import RAPIER from '@dimforge/rapier3d-compat'
 import {
+  getBasis,
   orientationFromYawPitch,
   getGroundBasisFromQuaternion,
   assertValidBasis,
 } from './orientation.js'
 import { inputToMoveDirection } from './input.js'
+import { ladderAt } from './level.js'
 import {
   MOVEMENT_SPEED, MOVEMENT_ACCELERATION, FIXED_DT, GRAVITY, JUMP_SPEED,
   CHARACTER_SKIN, CHARACTER_SNAP_DISTANCE, CHARACTER_STEP_HEIGHT, CHARACTER_STEP_MIN_WIDTH,
   PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS, CHARACTER_SNAP_TOLERANCE, CHARACTER_GROUND_MIN_NORMAL_Y,
-  CHARACTER_MAX_CLIMB_ANGLE,
+  CHARACTER_MAX_CLIMB_ANGLE, CLIMB_SPEED, LADDER_FOOT, LADDER_START_ANGLE, LADDER_HOLD,
 } from './constants.js'
 
 const LEVEL_ONLY = RAPIER.QueryFilterFlags.ONLY_FIXED
@@ -193,6 +232,51 @@ const JUMP_RIDE_TOLERANCE = 0.001
 // The steepest surface a player may climb, as the y of its normal: a rising
 // move that touched anything steeper than this was riding up an edge.
 const MIN_CLIMB_NORMAL_Y = Math.cos(CHARACTER_MAX_CLIMB_ANGLE)
+// The least cosine between the player's facing and a ladder's at which W
+// starts a climb from the foot (see "Ladders").
+const MIN_START_COSINE = Math.cos(LADDER_START_ANGLE)
+
+/**
+ * The ladder this player climbs this tick, or null (see "Ladders"): the one
+ * whose volume holds the capsule, unless the feet are still at its foot and
+ * the player is not pressing W toward it.
+ */
+function climbedLadder(character, from, input, basis) {
+  const ladder = ladderAt(character.world.ladders, from)
+  if (!ladder) return null
+  if (from.y - STANDING_CENTRE - ladder.at[1] >= LADDER_FOOT) return ladder
+  const facing = getBasis(ladder.yaw).forward
+  const toward = basis.forward.x * facing.x + basis.forward.z * facing.z
+  return input.forward === true && input.backward !== true && toward >= MIN_START_COSINE ? ladder : null
+}
+
+/**
+ * One tick on a ladder: W up, S down, A and D along the ladder (to its
+ * right and left, whichever way the camera looks), at CLIMB_SPEED; no
+ * gravity, no ground check. While moving, the climber is also drawn toward
+ * LADDER_HOLD behind the rungs, at up to CLIMB_SPEED, so someone who started
+ * the climb at arm's length ends up against the ladder (and, for a ladder
+ * on a wall, a hair off the wall). A climber who wants to go nowhere is not
+ * moved at all, so hanging still is a fixed point without asking the
+ * controller, which could nudge a capsule that touches the wall.
+ */
+function climb(character, ladder, input, from) {
+  const { velocity } = character
+  const up = (input.forward === true ? 1 : 0) - (input.backward === true ? 1 : 0)
+  const side = (input.right === true ? 1 : 0) - (input.left === true ? 1 : 0)
+  if (up === 0 && side === 0) {
+    velocity.x = velocity.y = velocity.z = 0
+    return { x: from.x, y: from.y, z: from.z }
+  }
+  const { forward, right } = getBasis(ladder.yaw)
+  const ahead = (from.x - ladder.at[0]) * forward.x + (from.z - ladder.at[2]) * forward.z
+  const pull = Math.max(-CLIMB_SPEED, Math.min(CLIMB_SPEED, (-LADDER_HOLD - ahead) / FIXED_DT))
+  velocity.x = (right.x * side) * CLIMB_SPEED + forward.x * pull
+  velocity.y = up * CLIMB_SPEED
+  velocity.z = (right.z * side) * CLIMB_SPEED + forward.z * pull
+  const desired = { x: velocity.x * FIXED_DT, y: velocity.y * FIXED_DT, z: velocity.z * FIXED_DT }
+  return controllerMove(character, desired, from, false)
+}
 
 /**
  * True when the controller's last move rose further than the jump alone,
@@ -299,6 +383,14 @@ export function applyMovementInput(character, input) {
   const basis = getGroundBasisFromQuaternion(rotation)
   assertValidBasis(basis, 'movement') // dev-only: catches a broken convention immediately
 
+  // On a ladder the player climbs, and none of the walking below applies.
+  const from = body.translation()
+  const ladder = climbedLadder(character, from, input, basis)
+  if (ladder) {
+    body.setNextKinematicTranslation(climb(character, ladder, input, from))
+    return
+  }
+
   // 3. Move the horizontal velocity toward what the player wants, but by no
   //    more than one tick's worth of acceleration. The same rule covers
   //    speeding up, turning and braking, so releasing every key decelerates
@@ -332,7 +424,6 @@ export function applyMovementInput(character, input) {
   //    move is asked for again without it if the answer is one of
   //    auto-step's mistakes (see "Checking the controller's step").
   const desired = { x: velocity.x * FIXED_DT, y: wasGrounded ? 0 : velocity.y * FIXED_DT, z: velocity.z * FIXED_DT }
-  const from = body.translation()
   let next = controllerMove(character, desired, from, wasGrounded)
   if (velocity.y > 0 && rodeUpAnEdge(character, from, next, desired)) {
     next = controllerMove(character, { x: 0, y: desired.y, z: 0 }, from, false)

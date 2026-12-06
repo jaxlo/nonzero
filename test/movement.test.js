@@ -9,7 +9,7 @@ import { applyMovementInput, isGrounded } from '../src/shared/movement.js'
 import { createEmptyInput } from '../src/shared/input.js'
 import { createInputQueue } from '../src/server/input-queue.js'
 import {
-  MOVEMENT_SPEED, MOVEMENT_ACCELERATION, FIXED_DT, TICK_RATE_HZ, GRAVITY, JUMP_SPEED,
+  MOVEMENT_SPEED, MOVEMENT_ACCELERATION, FIXED_DT, TICK_RATE_HZ, GRAVITY, JUMP_SPEED, CLIMB_SPEED,
   PLAYER_CAPSULE_RADIUS, PLAYER_CAPSULE_HALF_HEIGHT, CHARACTER_SKIN,
 } from '../src/shared/constants.js'
 
@@ -150,6 +150,19 @@ test('no tick of a jump has a vertical velocity of exactly 0, and the discrete p
   assert.ok(nearestToZero > 0.001, `the nearest tick to vy = 0 is ${nearestToZero} m/s`)
   assert.ok(Math.abs(peak - 0.6) < 0.002, `discrete peak ${peak}`)
   assert.ok(peak < 1.1 - 0.5 * (1 - Math.SQRT1_2) - 0.3, 'at least 0.3 m under the height from which a 1.1 m railing could be ridden up')
+})
+
+// A climber who leaves the top of a ladder rises on at CLIMB_SPEED with
+// gravity (shared/movement.js, "Ladders"), so the same must hold for it.
+test('no tick after leaving the top of a ladder has a vertical velocity of exactly 0', () => {
+  let vy = CLIMB_SPEED
+  let nearestToZero = Infinity
+  for (let k = 1; k <= 3 * TICK_RATE_HZ; k++) {
+    vy += GRAVITY.y * FIXED_DT
+    assert.notEqual(Math.fround(vy), 0, `vy rounds to 0 in 32 bits on tick ${k}`)
+    nearestToZero = Math.min(nearestToZero, Math.abs(vy))
+  }
+  assert.ok(nearestToZero > 0.01, `the nearest tick to vy = 0 is ${nearestToZero} m/s`)
 })
 
 test('a jump on the flat floor rises 0.6 m, lands after 20 ticks and stands still again', () => {

@@ -15,9 +15,9 @@ import { isGrounded } from '../src/shared/movement.js'
 import { applyPlayerInput, settleAfterStep } from '../src/shared/rules.js'
 import { createEmptyInput } from '../src/shared/input.js'
 import { createPredictor } from '../src/client/prediction.js'
-import { TICK_RATE_HZ, FIXED_DT, GRAVITY, CHARACTER_STEP_HEIGHT, MOVEMENT_SPEED } from '../src/shared/constants.js'
+import { TICK_RATE_HZ, FIXED_DT, GRAVITY, CHARACTER_STEP_HEIGHT, MOVEMENT_SPEED, CLIMB_SPEED } from '../src/shared/constants.js'
 import {
-  TEST_LEVEL, STANDING, OBSTACLE_Z, RAMP_X, STEEP_X, KERB_X, WALL_X,
+  TEST_LEVEL, STANDING, OBSTACLE_Z, RAMP_X, STEEP_X, KERB_X, WALL_X, TOWER_X, TOWER_HEIGHT, TOWER_DEPTH,
   PLATFORM_HEIGHT, PLATFORM_Z, PLATFORM_DEPTH, KERB_HEIGHT, WALL_HEIGHT,
 } from './helpers/level.js'
 import { createLevel } from '../src/shared/level.js'
@@ -74,8 +74,8 @@ const near = (actual, expected, tolerance, what) =>
 // relaxed for the meshes: the assertions are the same lines of code.
 const VARIANTS = [
   { on: 'boxes', LEVEL: TEST_LEVEL, FLOOR: FLAT_FLOOR },
-  { on: 'mesh', LEVEL: meshLevelFromBoxes(TEST_LEVEL.boxes), FLOOR: meshLevelFromBoxes(FLAT_FLOOR.boxes) },
-  { on: 'fine mesh', LEVEL: meshLevelFromBoxes(TEST_LEVEL.boxes, { topCells: 8 }), FLOOR: meshLevelFromBoxes(FLAT_FLOOR.boxes, { topCells: 8 }) },
+  { on: 'mesh', LEVEL: meshLevelFromBoxes(TEST_LEVEL.boxes, { ladders: TEST_LEVEL.ladders }), FLOOR: meshLevelFromBoxes(FLAT_FLOOR.boxes) },
+  { on: 'fine mesh', LEVEL: meshLevelFromBoxes(TEST_LEVEL.boxes, { topCells: 8, ladders: TEST_LEVEL.ladders }), FLOOR: meshLevelFromBoxes(FLAT_FLOOR.boxes, { topCells: 8 }) },
 ]
 
 for (const { on, LEVEL, FLOOR } of VARIANTS) {
@@ -509,6 +509,158 @@ for (const { on, LEVEL, FLOOR } of VARIANTS) {
       sWorld.free(); cWorld.free()
     }
     assert.ok(corrected > 30, `most holds needed a correction (${corrected} of 60)`)
+  })
+
+  // --- Ladders (design.md D28, shared/movement.js "Ladders") ---------------
+  // The tower's ladder: its foot 0.2 m in front of the tower's south face
+  // (z = OBSTACLE_Z), facing +Z, so walking forward from z = 0 in its lane
+  // (yaw 0) leads straight to it.
+  const ON_ROOF = TOWER_HEIGHT + STANDING
+
+  test(`${on}: W at the foot of a ladder climbs it at CLIMB_SPEED, with no key the climber hangs still, and at the top W steps onto the roof`, () => {
+    const c = standingIn(TOWER_X)
+    let climbing = 0
+    for (let t = 0; t < 30; t++) {
+      tick(c, FORWARD, t)
+      if (c.velocity.y === CLIMB_SPEED) climbing++
+    }
+    assert.ok(climbing >= 15, `climbed for only ${climbing} ticks`)
+    assert.ok(position(c).y > STANDING + 1.5, `only reached y = ${position(c).y}`)
+    near(position(c).z, OBSTACLE_Z - 0.5, 0.05, 'held against the wall')
+
+    // Hanging is a fixed point, as standing is; Space does nothing on a ladder.
+    // The first tick without a key only brings the velocity to 0.
+    const before = getCharacterState(c)
+    tick(c, IDLE)
+    const hanging = getCharacterState(c)
+    assert.deepEqual([hanging.x, hanging.y, hanging.z, hanging.vx, hanging.vy, hanging.vz], [before.x, before.y, before.z, 0, 0, 0])
+    for (let t = 0; t < 2 * TICK_RATE_HZ; t++) {
+      tick(c, t % 10 === 0 ? { jump: true } : IDLE, t)
+      assert.deepEqual(getCharacterState(c), hanging, `moved on idle tick ${t}`)
+    }
+
+    // On up: the top is 3 m, 1.2 m (12 ticks) further, and the roof is 4 m deep.
+    run(c, FORWARD, 0.6)
+    run(c, IDLE, 0.5)
+    near(position(c).y, ON_ROOF, 1e-3, 'standing on the roof')
+    assert.ok(position(c).z > OBSTACLE_Z + 0.5 && position(c).z < OBSTACLE_Z + TOWER_DEPTH, `on the roof (z = ${position(c).z})`)
+    assert.ok(isGrounded(c))
+    c.world.free()
+  })
+
+  test(`${on}: backing off the roof above a ladder is caught by it, S climbs down, and at the foot S walks away`, () => {
+    const world = createPhysicsWorld(LEVEL)
+    const c = createCharacter(world, TOWER_X, ON_ROOF, OBSTACLE_Z + 1)
+    let fastestFall = 0
+    for (let t = 0; t < 3 * TICK_RATE_HZ; t++) {
+      tick(c, BACKWARD, t)
+      fastestFall = Math.min(fastestFall, c.velocity.y)
+    }
+    assert.ok(fastestFall >= -CLIMB_SPEED - 0.4, `fell at ${fastestFall} m/s: the ladder did not catch the player`)
+    near(position(c).y, STANDING, 1e-3, 'down on the floor')
+    assert.ok(position(c).z < OBSTACLE_Z - 3, `walked away from the foot (z = ${position(c).z})`)
+    assert.ok(isGrounded(c))
+    world.free()
+  })
+
+  test(`${on}: walking past the foot of a ladder along the wall does not climb it, and A or D carries a climber off its side`, () => {
+    const world = createPhysicsWorld(LEVEL)
+    const c = createCharacter(world, TOWER_X + 3, STANDING, OBSTACLE_Z - 0.6)
+    for (let t = 0; t < TICK_RATE_HZ; t++) {
+      tick(c, { forward: true, yaw: -Math.PI / 2 }, t) // faces -X, past the ladder
+      near(position(c).y, STANDING, 1e-3, `left the floor on tick ${t}`)
+    }
+    assert.ok(position(c).x < TOWER_X - 3, 'walked all the way past')
+
+    // Back to the ladder, up it 1.5 m, and off to the side (D at yaw 0 is -X).
+    setCharacterState(c, { x: TOWER_X, y: STANDING, z: OBSTACLE_Z - 0.6, vx: 0, vy: 0, vz: 0 })
+    run(c, FORWARD, 0.5)
+    const high = position(c).y
+    assert.ok(high > STANDING + 1, `climbed only to ${high}`)
+    run(c, { right: true }, 1.5)
+    near(position(c).y, STANDING, 1e-3, 'fell to the floor')
+    assert.ok(position(c).x < TOWER_X - 1, `stepped off the side (x = ${position(c).x})`)
+    world.free()
+  })
+
+  test(`${on}: climbing is predicted bit for bit against a crowded server, and a held input on the ladder is replayed exactly`, () => {
+    // Up the ladder, hang, a little down, on up and onto the roof, back off
+    // the edge and down to the floor, up again and off the side, turning a
+    // little all the way. The crowd starts around the ladder and climbs too.
+    const second = (s) => Math.round(s * TICK_RATE_HZ)
+    const script = (seq) => {
+      const input = { ...createEmptyInput(seq), seq, yaw: 0.05 * Math.sin(seq / 9) }
+      if (seq < second(0.7)) return { ...input, forward: true }
+      if (seq < second(1)) return { ...input, jump: seq % 3 === 0 }  // hangs; Space does nothing
+      if (seq < second(1.2)) return { ...input, backward: true }
+      if (seq < second(2.2)) return { ...input, forward: true }      // to the top and onto the roof
+      if (seq < second(2.6)) return input
+      if (seq < second(4)) return { ...input, backward: true }       // off the edge, caught, down, away
+      if (seq < second(5)) return { ...input, forward: true }
+      return { ...input, left: true }                                // off the side (A: toward +X)
+    }
+    const spawn = { x: TOWER_X, y: STANDING, z: 0 }
+    const serverWorld = createPhysicsWorld(LEVEL)
+    const clientWorld = createPhysicsWorld(LEVEL)
+    const serverMe = createCharacter(serverWorld, spawn.x, spawn.y, spawn.z)
+    const clientMe = createCharacter(clientWorld, spawn.x, spawn.y, spawn.z)
+    const predictor = createPredictor({ world: clientWorld, character: clientMe, spawn })
+    let seed = 4242
+    const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
+    const crowd = []
+    for (let i = 0; i < 12; i++) {
+      const s = { x: TOWER_X + (random() - 0.5) * 3, y: STANDING, z: random() * 3 }
+      crowd.push({ character: createCharacter(serverWorld, s.x, s.y, s.z), spawn: s, keys: {} })
+    }
+    const LAG = 3
+    let climbingTicks = 0
+    let highest = 0
+    for (let seq = 0; seq < second(7); seq++) {
+      predictor.step(script(seq))
+      if (Math.abs(clientMe.velocity.y) === CLIMB_SPEED) climbingTicks++
+      highest = Math.max(highest, position(clientMe).y)
+      if (seq < LAG) continue
+      const applied = seq - LAG
+      for (const other of crowd) {
+        if (applied % 20 === 0) other.keys = { forward: random() < 0.7, backward: random() < 0.2, left: random() < 0.2, yaw: (random() - 0.5) * 2 }
+        applyPlayerInput(other.character, { ...createEmptyInput(applied), ...other.keys }, other.spawn)
+      }
+      applyPlayerInput(serverMe, script(applied), spawn)
+      serverWorld.step()
+      for (const other of crowd) settleAfterStep(other.character, other.spawn)
+      settleAfterStep(serverMe, spawn)
+      if (applied % 3 === 0) {
+        assert.equal(predictor.reconcile(getCharacterState(serverMe), applied), null, `correction at ack ${applied}`)
+      }
+    }
+    assert.equal(predictor.stats.corrections, 0)
+    assert.equal(predictor.stats.largestMismatch, 0, 'identical code and inputs give identical floats')
+    assert.ok(climbingTicks > 60, `climbed for only ${climbingTicks} ticks`)
+    near(highest, ON_ROOF, 0.6, 'reached the roof')
+    serverWorld.free(); clientWorld.free()
+
+    // The server applies input k twice; the client, 6 ticks on, is corrected
+    // if that changed anything and must then land on the server's state.
+    const AHEAD = 6
+    for (let k = 0; k < second(6.5); k += 4) {
+      const sWorld = createPhysicsWorld(LEVEL)
+      const cWorld = createPhysicsWorld(LEVEL)
+      const server = createCharacter(sWorld, spawn.x, spawn.y, spawn.z)
+      const client = createCharacter(cWorld, spawn.x, spawn.y, spawn.z)
+      const replayer = createPredictor({ world: cWorld, character: client, spawn })
+      const serverTick = (input) => {
+        applyPlayerInput(server, input, spawn)
+        sWorld.step()
+        settleAfterStep(server, spawn)
+      }
+      for (let seq = 0; seq <= k + AHEAD; seq++) replayer.step(script(seq))
+      for (let seq = 0; seq <= k; seq++) serverTick(script(seq))
+      serverTick({ ...script(k), jump: false }) // the hold
+      replayer.reconcile(getCharacterState(server), k)
+      for (let seq = k + 1; seq <= k + AHEAD; seq++) serverTick(script(seq))
+      assert.deepEqual(getCharacterState(client), getCharacterState(server), `hold at ${k}: the replay missed the server's state`)
+      sWorld.free(); cWorld.free()
+    }
   })
 }
 

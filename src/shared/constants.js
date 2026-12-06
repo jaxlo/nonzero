@@ -132,6 +132,38 @@ export const GRAVITY = Object.freeze({ x: 0, y: -9.81, z: 0 })
 //     same arithmetic the game uses and checks every value.
 export const JUMP_SPEED = 3.6
 
+// --- Ladders (design.md D28; the volume test is ladderAt in shared/level.js) --
+// Climbing speed, up or down, in m/s: a 6 m ladder takes 2 s. A climber
+// who stops pressing W leaves the top of a ladder still rising at this speed
+// and gets no ground check until the vertical velocity is spent, so like
+// JUMP_SPEED it must never be a whole number of gravity ticks: 3 / 0.327 =
+// 9.17, and the tick nearest 0 is 0.057 m/s (test/movement.test.js).
+export const CLIMB_SPEED = 3
+// The climb volume of a ladder reaches this far from the rungs back toward
+// the climber, and LADDER_PAST_RUNGS past them toward the wall. A capsule
+// pressed against the wall behind a ladder has its centre 0.5 m (its radius)
+// plus the controller's gap from the wall, and rungs stand about 0.2 m off
+// the wall, so its centre is about 0.3 m behind the rungs: well inside.
+export const LADDER_REACH = 0.9
+export const LADDER_PAST_RUNGS = 0.1
+// Where a climber is held, as the distance of the capsule's centre behind
+// the rungs: 0.3 m is a capsule (radius 0.5) on a ladder whose rungs stand
+// 0.2 m off the wall, almost touching it. A climber who started at the back
+// of the volume is drawn in to it within a few ticks of climbing.
+export const LADDER_HOLD = 0.3
+// The bottom of a ladder is floor. While the feet are within this of the
+// ladder's foot, a player walks as anywhere else, and only W, facing the
+// ladder (within LADDER_START_ANGLE), starts a climb. Without it, a player
+// who climbed all the way down could not walk away backwards (S would only
+// press them into the floor), and anyone walking past the foot of a ladder
+// with W held would be lifted up it. 0.25 m is two and a half ticks of
+// climbing: a climber coming down crosses it in under 0.1 s.
+export const LADDER_FOOT = 0.25
+// How far (radians) a player at the foot of a ladder may face away from it
+// and still start to climb with W: 60 degrees takes in any honest approach
+// and leaves out walking along the wall past it (90 degrees).
+export const LADDER_START_ANGLE = Math.PI / 3
+
 // Player collider: an upright capsule. Used by the physics world AND by the
 // client meshes, so what you see is exactly what collides.
 export const PLAYER_CAPSULE_RADIUS = 0.5
