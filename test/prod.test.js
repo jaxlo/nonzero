@@ -131,7 +131,7 @@ test('plays on the baked level in the dist directory, and serves the same collis
     await client.opened
     const { level: announced, spawn } = await welcome
     assert.deepEqual(announced, { name: LEVEL_NAME, hash: level.hash })
-    assert.deepEqual(spawn, { x: 3, y: STANDING, z: -2 }, 'standing at the level spawn point')
+    assert.deepEqual(spawn, { x: 3, y: STANDING, z: -2, yaw: 0 }, 'standing at the level spawn point, facing its yaw')
   } finally {
     client.close()
     await client.closed

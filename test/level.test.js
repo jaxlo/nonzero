@@ -92,7 +92,7 @@ test('a mesh without triangles, a coordinate that is not a number and a broken s
 
 test('a spawn point is where the feet are; the character goes half a capsule and the hover gap above it', () => {
   const standing = PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN
-  assert.deepEqual(spawnToCharacterPosition({ x: 3, y: 1.5, z: -2, yaw: 1 }), { x: 3, y: 1.5 + standing, z: -2 })
+  assert.deepEqual(spawnToCharacterPosition({ x: 3, y: 1.5, z: -2, yaw: 1 }), { x: 3, y: 1.5 + standing, z: -2, yaw: 1 })
 })
 
 test('a client is told when its level is not the one the server announced', () => {

@@ -56,6 +56,7 @@ export function createPlayersRegistry(world, { log = console.log, random = Math.
       x: (random() - 0.5) * 2 * SPAWN_SPREAD,
       y: SPAWN_HEIGHT,
       z: (random() - 0.5) * 2 * SPAWN_SPREAD,
+      yaw: 0,
     }
   }
 

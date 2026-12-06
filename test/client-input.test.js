@@ -66,6 +66,15 @@ test('mouse movement turns the camera only while the pointer is locked, and pitc
   input.destroy()
 })
 
+test('setYaw (the facing of the spawn point, on welcome) sets the sampled yaw, wrapped into [0, 2PI)', () => {
+  const input = createInput(fakeBrowser())
+  input.setYaw(Math.PI)
+  assert.equal(input.sample(0).yaw, Math.PI)
+  input.setYaw(-Math.PI / 2)
+  assert.equal(input.getYaw(), 1.5 * Math.PI)
+  input.destroy()
+})
+
 test('a sample carries the live yaw at the moment it is taken', () => {
   const b = fakeBrowser()
   const input = createInput(b)

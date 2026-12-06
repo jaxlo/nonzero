@@ -111,7 +111,11 @@ network.onWelcome((msg) => {
   predictor.setSpawn(msg.spawn)
   predictor.reset()
   loop.snapToBody()
-  script?.start() // a debug script plays from the spawn point
+  // Face the way the spawn point faces (a ring round the Root faces it). A
+  // debug script plays from the spawn point, and from its yaw too.
+  const facing = msg.spawn.yaw ?? 0
+  if (script) script.start(facing)
+  else input.setYaw(facing)
 
   remotePlayers.clear()
   for (const p of msg.players) remotePlayers.addPlayer(p.playerId, p.color)

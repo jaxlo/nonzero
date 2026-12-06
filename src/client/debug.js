@@ -100,9 +100,13 @@ export function createScriptedInput(steps) {
     /**
      * Begin playing. Called when the welcome message has placed the player at
      * its spawn point, so a script always starts from there; until then the
-     * player stands still.
+     * player stands still. `startYaw` is the spawn point's yaw, so a scripted
+     * player starts facing the same way a real one does.
      */
-    start() { started = true },
+    start(startYaw = 0) {
+      started = true
+      yaw = ((startYaw % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)
+    },
 
     /** True once every step has been played. */
     done() { return index >= steps.length },

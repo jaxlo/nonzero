@@ -64,6 +64,13 @@ test('a script does nothing until start() and stands still after its last step',
   assert.equal(input.done(), true)
 })
 
+test('a script starts facing the yaw it is started with (the yaw of the spawn point)', () => {
+  const input = createScriptedInput(parseDebugParams('?debug&script=w:0.1').script)
+  input.start(Math.PI)
+  assert.equal(input.sample(0).yaw, Math.PI)
+  assert.equal(input.getYaw(), Math.PI)
+})
+
 test('snapshots have exactly the fields of the real input, and carry the seq they were asked for', () => {
   const { snapshots } = play('w:1', 2)
   assert.deepEqual(snapshots[1], { seq: 1, forward: true, backward: false, left: false, right: false, yaw: 0, reset: false })

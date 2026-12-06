@@ -447,8 +447,8 @@ test('ideal link on a triangle-mesh level with spawn points: ramp, kerb, R and a
     },
   })
   const [A, B] = clients
-  assert.deepEqual(serverPlayers.get(A.id).spawn, { x: -4, y: STANDING, z: 0 }, 'A spawned standing at the first spawn point')
-  assert.deepEqual(serverPlayers.get(B.id).spawn, { x: 4, y: STANDING, z: 0 }, 'B spawned standing at the second')
+  assert.deepEqual(serverPlayers.get(A.id).spawn, { x: -4, y: STANDING, z: 0, yaw: 0 }, 'A spawned standing at the first spawn point')
+  assert.deepEqual(serverPlayers.get(B.id).spawn, { x: 4, y: STANDING, z: 0, yaw: 0 }, 'B spawned standing at the second')
   for (const c of clients) {
     assert.equal(c.predictor.stats.corrections, 0, `${c.name} was corrected`)
     assert.equal(c.predictor.stats.largestMismatch, 0, `${c.name} saw a nonzero mismatch`)

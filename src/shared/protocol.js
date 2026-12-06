@@ -17,10 +17,14 @@
 //          measure round-trip time.
 //
 // Server -> Client
-//   welcome       { type:'welcome', playerId, color, spawn:{x,y,z}, players:[{playerId,color}], dayStart,
+//   welcome       { type:'welcome', playerId, color, spawn:{x,y,z,yaw}, players:[{playerId,color}], dayStart,
 //                   level:{name,hash} }
 //                 Sent once, on connect. `players` lists everyone already here,
 //                 so the client can create their meshes before any state arrives.
+//                 `spawn` is where the character starts (its centre) and
+//                 `spawn.yaw` the way it faces: the client starts its input's
+//                 yaw from it, so a player arrives looking where the level
+//                 meant (the Sump's ring of spawns faces the Root).
 //                 `dayStart` is the server time, in seconds on the same clock
 //                 as state.serverTime, at which a day began. The time of day
 //                 is never broadcast: every client derives it from this one

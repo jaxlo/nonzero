@@ -137,6 +137,9 @@ export function createInput({ canvas, win = globalThis.window, doc = globalThis.
     /** Live yaw for rendering (camera and local mesh); updates on every mouse move. */
     getYaw() { return yaw },
 
+    /** Face this way, e.g. the spawn point's yaw on welcome. Kept in [0, 2*PI) like a mouse turn. */
+    setYaw(value) { yaw = ((value % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) },
+
     /** Live pitch for rendering. Camera-only: never sent, never applied to the body. */
     getPitch() { return pitch },
 

@@ -154,13 +154,16 @@ export function createLevel({ name, mesh, spawns = [] }) {
  * the height of the ground, where the player's feet are; a character's
  * position is the centre of its capsule, which stands half a capsule plus the
  * hover gap above the ground (shared/movement.js). Placed there with no
- * velocity the player is standing from the first tick.
+ * velocity the player is standing from the first tick. The spawn's `yaw`
+ * (0 when it has none) is passed along: it is the way the player faces when
+ * it arrives, which the client starts its input from (design.md section 6:
+ * the Sump's players spawn in a ring facing the Root).
  *
- * @param {{x:number, y:number, z:number}} spawn
- * @returns {{x:number, y:number, z:number}}
+ * @param {{x:number, y:number, z:number, yaw?:number}} spawn
+ * @returns {{x:number, y:number, z:number, yaw:number}}
  */
 export function spawnToCharacterPosition(spawn) {
-  return { x: spawn.x, y: spawn.y + PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN, z: spawn.z }
+  return { x: spawn.x, y: spawn.y + PLAYER_CAPSULE_HALF_HEIGHT + PLAYER_CAPSULE_RADIUS + CHARACTER_SKIN, z: spawn.z, yaw: spawn.yaw ?? 0 }
 }
 
 /**

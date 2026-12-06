@@ -29,8 +29,9 @@ test('a player spawns standing on the ground at one of the level spawn points, a
   const players = createPlayersRegistry(world, { log: () => {}, random: draws(0.3, 0.0, 0.3, 0.99), spawns: level.spawns })
   const onFloor = players.add(fakeSocket)
   const onPlatform = players.add(fakeSocket)
-  assert.deepEqual(onFloor.spawn, { x: -5, y: STANDING, z: 2 })
-  assert.deepEqual(onPlatform.spawn, { x: 10, y: 3 + STANDING, z: 10 })
+  // The spawn point's yaw travels with it: the welcome message carries it.
+  assert.deepEqual(onFloor.spawn, { x: -5, y: STANDING, z: 2, yaw: 0 })
+  assert.deepEqual(onPlatform.spawn, { x: 10, y: 3 + STANDING, z: 10, yaw: 1 })
 
   for (const p of [onFloor, onPlatform]) {
     // Rapier keeps positions as 32-bit floats, so the body is at the spawn
@@ -54,6 +55,6 @@ test('without spawn points a player appears above the floor, at random near the 
   const world = createPhysicsWorld()
   const players = createPlayersRegistry(world, { log: () => {}, random: draws(0.3, 0.0, 0.75) })
   const p = players.add(fakeSocket)
-  assert.deepEqual(p.spawn, { x: -SPAWN_SPREAD, y: SPAWN_HEIGHT, z: SPAWN_SPREAD / 2 })
+  assert.deepEqual(p.spawn, { x: -SPAWN_SPREAD, y: SPAWN_HEIGHT, z: SPAWN_SPREAD / 2, yaw: 0 })
   world.free()
 })
