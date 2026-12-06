@@ -89,8 +89,6 @@
 // registerResolution (client/resolution.js, uses onFrame), registerWireframe
 // (client/renderer.js), registerCameraCollision (client/camera.js),
 // registerWorld (client/world.js, several features of one material).
-// registerAvatars (client/avatars.js) registers no feature; it only uses
-// onFrame to start every frame with an empty crowd.
 
 const BOOLEAN_WORDS = { 1: true, true: true, 0: false, false: false }
 

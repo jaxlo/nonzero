@@ -13,8 +13,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import * as THREE from 'three'
 import { bakeAvatarFiles } from '../scripts/bake-avatar.mjs'
-import { AVATAR_CAPACITY, createAvatars, loadAvatar, nearestPlayerEntry, registerAvatars } from '../src/client/avatars.js'
-import { createFeatures } from '../src/client/features.js'
+import { AVATAR_CAPACITY, createAvatars, loadAvatar, nearestEntry } from '../src/client/avatars.js'
 import { CHARACTER_SKIN, FIXED_DT, MOVEMENT_SPEED } from '../src/shared/constants.js'
 import { createEmptyInput } from '../src/shared/input.js'
 import { isGrounded } from '../src/shared/movement.js'
@@ -132,10 +131,10 @@ test('any colour becomes the nearest player entry of the palette, which the colo
   const { avatars } = setup()
   const entries = DATA.info.playerEntries
   const named = (hex) => entries.find((entry) => entry.color === hex)
-  assert.equal(nearestPlayerEntry('#e8352e', entries), named('#e8352e'), 'an entry is itself')
-  assert.equal(nearestPlayerEntry('#ff0000', entries), named('#e8352e'), 'pure red is player.red')
-  assert.equal(nearestPlayerEntry('#888888', entries), named('#8c9096'), 'the placeholder grey is player.grey')
-  assert.equal(nearestPlayerEntry('hsl(200, 80%, 60%)', entries), named('#35d4f0'), 'any other hue')
+  assert.equal(nearestEntry('#e8352e', entries), named('#e8352e'), 'an entry is itself')
+  assert.equal(nearestEntry('#ff0000', entries), named('#e8352e'), 'pure red is player.red')
+  assert.equal(nearestEntry('#888888', entries), named('#8c9096'), 'the placeholder grey is player.grey')
+  assert.equal(nearestEntry('hsl(200, 80%, 60%)', entries), named('#35d4f0'), 'any other hue')
 
   const figure = avatars.createFigure('#888888')
   assert.equal(figure.entry, named('#8c9096').index)
@@ -451,15 +450,10 @@ test('without a baked avatar nobody is drawn, and nothing throws', () => {
   assert.deepEqual(avatars.stats(), { drawn: 0 })
 })
 
-test('registerAvatars starts every frame with an empty crowd, and registers no feature', () => {
+test('beginFrame starts every frame with an empty crowd (main.js calls it first in a frame)', () => {
   const { avatars, figures } = setup()
-  const listeners = []
-  const features = createFeatures('')
-  registerAvatars({ features, avatars, onFrame: (listener) => { listeners.push(listener) } })
-  assert.deepEqual(features.list(), [])
-
   avatars.draw(avatars.createFigure('#ffffff'), 0, 1, 0, 0, false)
   assert.equal(figures.count, 1)
-  for (const listener of listeners) listener({ frameMs: 16, simMs: 0, sceneMs: 0, renderMs: 0 })
+  avatars.beginFrame(FRAME)
   assert.equal(figures.count, 0)
 })

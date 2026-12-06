@@ -27,8 +27,8 @@
 // API so small: the caller keeps one `figure` per player (createFigure) and
 // calls draw(figure, ...) once per frame for each player that should be
 // visible. Nobody has to be removed or hidden; a player that is not drawn
-// this frame is simply not there. Each frame starts with beginFrame() (wired
-// up in registerAvatars at the bottom), then client/loop.js draws the local
+// this frame is simply not there. Each frame starts with beginFrame() (called
+// from main.js's onFrame), then client/loop.js draws the local
 // player and client/remote-players.js the others.
 //
 // WHICH CLIP (animate() below)
@@ -211,7 +211,7 @@ const FRAGMENT_SHADER = /* glsl */ `
  * @param {{ index: number, color: string }[]} entries  avatar.json's playerEntries or skinEntries
  * @returns {{ index: number, color: string }} one of `entries`
  */
-export function nearestPlayerEntry(color, entries) {
+export function nearestEntry(color, entries) {
   const rgb = (value) => {
     const hex = new THREE.Color(value).getHex() // sRGB, 0xrrggbb
     return [hex >> 16, (hex >> 8) & 0xff, hex & 0xff]
@@ -370,13 +370,14 @@ export function createAvatars(scene, data, ladders = []) {
 
   /**
    * Give a figure the player entry nearest to `color` and the skin entry
-   * nearest to `skin`. Without a skin tone (an old server) it gets the
-   * middle one of the range.
+   * nearest to `skin`. Without a skin tone (the local figure before the
+   * welcome, or the placeholder for a player missing from the roster) it
+   * gets the middle one of the range.
    */
   function setColor(figure, color, skin) {
-    figure.entry = colorChoices.length > 0 ? nearestPlayerEntry(color, colorChoices).index : 0
+    figure.entry = colorChoices.length > 0 ? nearestEntry(color, colorChoices).index : 0
     const middle = skinChoices[skinChoices.length >> 1]
-    figure.skinEntry = skin && skinChoices.length > 0 ? nearestPlayerEntry(skin, skinChoices).index : (middle?.index ?? 0)
+    figure.skinEntry = skin && skinChoices.length > 0 ? nearestEntry(skin, skinChoices).index : (middle?.index ?? 0)
   }
 
   /**
@@ -561,19 +562,4 @@ export function createAvatars(scene, data, ladders = []) {
       return { drawn: count }
     },
   }
-}
-
-/**
- * Start every frame with an empty crowd. (No feature any more: the figures
- * are always drawn, design.md D24.)
- *
- * @param {object} context  see "Registering features" in client/features.js
- * @param {ReturnType<typeof createAvatars>} context.avatars
- * @param {(listener: (timings: { frameMs: number }) => void) => void} context.onFrame
- */
-export function registerAvatars({ avatars, onFrame }) {
-  // onFrame listeners run at the start of a frame, before the loop draws the
-  // local player and the remote players; frameMs is the time since the
-  // previous frame started, which is how long the drawn positions had to move.
-  onFrame(({ frameMs }) => avatars.beginFrame(frameMs / 1000))
 }

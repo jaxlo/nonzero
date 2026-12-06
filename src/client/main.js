@@ -47,7 +47,7 @@ import { createHud } from './hud.js'
 import { createFeatures } from './features.js'
 import { createProfiler, drawnTriangles } from './profiler.js'
 import { registerResolution } from './resolution.js'
-import { createAvatars, loadAvatar, registerAvatars } from './avatars.js'
+import { createAvatars, loadAvatar } from './avatars.js'
 import { registerWorld } from './world.js'
 import { registerMovers } from './movers.js'
 import { createGpuTimer } from './gpu-timer.js'
@@ -188,7 +188,6 @@ const context = {
 // function above and add its line at the end of this list.
 registerResolution(context)
 registerWireframe(context)
-registerAvatars(context)
 registerCameraCollision(context)
 registerCollisionView(context)
 const drawnWorld = registerWorld({ ...context, levelName: LEVEL_NAME })
@@ -242,6 +241,9 @@ const loop = startClientLoop({
   fixedCamera: debug?.camera,
   gpuTimer,
   onFrame: (timings) => {
+    // An empty crowd before anyone is drawn; frameMs is how long the drawn
+    // positions had to move since the last frame (client/avatars.js).
+    avatars.beginFrame(timings.frameMs / 1000)
     startLocalEmote()
     profiler.frame(timings)
     for (const listener of frameListeners) listener(timings)
