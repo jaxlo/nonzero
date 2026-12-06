@@ -988,6 +988,43 @@ removes its cost (a `#define`), with a slider as a uniform beside it.
 - The ball returns to its spot if it falls below `FALL_RESET_Y` or leaves
   the plaza `DEFAULT`.
 
+**As implemented (2026-12-06), server, wire and client data; not drawn yet.**
+
+- `src/server/ball.js`: a dynamic body, radius 0.11 m, 0.43 kg, a hollow
+  shell (inertia 2/3 m r^2), restitution 0.7 with the Max combine rule
+  (about half the drop height back), friction 0.6, linear and angular
+  damping 0.5 (a ball at 13 m/s rolls about 25 m), CCD. Its spot is the
+  scene point `ball-spot` if the scene has one (none does yet), else 2 m in
+  front of the first spawn point: on the Sump it rests on the court floor at
+  (0, -0.89, 6). `createLevel` now keeps the scene's `points` (not hashed).
+- **Leaves the plaza** `DEFAULT`: only the fall rule. The way out of the
+  Sump is the overlook's drop, which ends below `FALL_RESET_Y`. A ball that
+  stops somewhere unreachable stays until the server restarts.
+- **The contact margin** `DEFAULT`: Rapier finds a contact only between
+  colliders within 2 mm at the start of a step. A capsule at 10 m/s moves
+  0.33 m a tick, so it met the ball a tick late with its rounded bottom
+  over it, pressed it into the floor and walked through it (in about half
+  the run-ups). The server world's prediction distance is 0.4 m; a run-up
+  now sends the ball off at 11 to 14 m/s.
+- **Wire**: `state.ball = {x,y,z,vx,vy,vz,qx,qy,qz,qw,wx,wy,wz,air}`. Beyond
+  the decision: the angular velocity (`wx wy wz`), so the client can turn
+  the ball between states instead of in 10 Hz steps, and `air` (a ray down
+  from the ball's centre finds no level within 1.5 radii), so the client adds
+  gravity only in flight; on a ramp it would otherwise sink the ball.
+- `src/client/ball.js`: the newest state's ball, extrapolated to
+  `clock.serverNow()`, at most 0.25 s. `main.js` puts it in the features
+  context as `ball`; a drawer calls `ball.current()` once a frame.
+- **Proof that it moves nobody**: `test/ball.test.js` runs a game in which
+  two players kick the ball about for 12 s, and a lone world without it on
+  the same applied inputs: identical states every tick, on boxes and on a
+  triangle mesh (with the movement filter widened to `EXCLUDE_KINEMATIC` it
+  fails at tick 10). The acceptance test has a run into the ball with no
+  corrections; the drawn ball was at most 0.66 m from the server's.
+- **Cost**, the Sump with 20 players and the ball kicked every 2 s:
+  `world.step()` 0.10 ms instead of 0.05 ms, the snapshot's ray 0.01 ms per
+  broadcast, against about 5 ms for the whole tick. A sleeping ball costs
+  nothing measurable.
+
 ### D31. A street-cleaner robot on the service lane `DECIDED`
 
 - A waist-high utility robot with brushes and an amber beacon drives the
